@@ -1,0 +1,278 @@
+local _, ns = ...
+
+-- Chat text (/s, /y, /e, plain text) and Blizzard's secure commands (/cast, /target, ...) are
+-- protected: an addon may not send them, only a click or key press on a secure button may, the
+-- same way a macro does. Charades puts such a button where the click or key press lands:
+--   CharadesSecureOverlay  over the menu or quick-menu item under the mouse
+--   CharadesSecureWheel    over the whole wheel while it is open, and on the wheel key (Wheel.lua)
+--   CharadesSecureKeys     on the keys bound to favorites
+-- Secure buttons cannot be moved, shown or changed in combat, so in combat they step aside and
+-- the action runs without its protected steps.
+
+local MARKER = "/charadessent"
+
+local token = 0
+local sentToken -- the last marker the secure macro reached
+local combatCallbacks = {}
+
+local function SetMacro(button, macro)
+    button:SetAttribute("type", macro and "macro" or nil)
+    -- Clients that act on key release through a separate attribute
+    button:SetAttribute("typerelease", macro and "macro" or nil)
+    button:SetAttribute("macrotext", macro)
+end
+
+-- decide(button, mouseButton) returns the plan for this click: { action = ..., run = true } or
+-- any table finish understands; nil does nothing.
+-- finish(button, mouseButton, plan, handled) runs after the secure part; handled is true when
+-- the protected steps were taken care of here (sent, or reported as not sent).
+function ns.CreateSecureButton(name, decide, finish)
+    local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
+    -- Key bindings deliver a press and a release; acting only on the release works with every
+    -- setting of "cast on key down"
+    button:RegisterForClicks("AnyUp", "AnyDown")
+    button:SetAttribute("useOnKeyDown", false)
+
+    button:SetScript("PreClick", function(self, mouseButton, down)
+        self.plan, self.token = false, false
+        if InCombatLockdown() then
+            return
+        end
+        local plan = (not down) and decide(self, mouseButton) or false
+        local macro = plan and plan.run and ns.SecureMacroFor(plan.action)
+        if macro then
+            token = token + 1
+            self.token = token
+            -- The last line tells us the macro really ran
+            macro = macro .. "\n" .. MARKER .. " " .. token
+        end
+        SetMacro(self, macro or nil)
+        self.plan = plan
+    end)
+
+    button:SetScript("PostClick", function(self, mouseButton, down)
+        local plan = self.plan
+        self.plan = false
+        if down or not plan then
+            return
+        end
+        -- handled: the protected steps were sent here, or there was a reason to report it
+        local handled = self.token and true or false
+        if handled and sentToken ~= self.token then
+            ns.Print("the game did not run the chat text or protected commands of this action.")
+        end
+        finish(self, mouseButton, plan, handled)
+    end)
+
+    return button
+end
+
+-- Runs fn just before combat lockdown starts, while secure frames can still be changed
+function ns.OnCombatStart(fn)
+    table.insert(combatCallbacks, fn)
+end
+
+-- Overlay over menu items --------------------------------------------------------------------
+
+local overlay
+
+local function HideOverlay()
+    if not overlay or InCombatLockdown() then
+        return
+    end
+    if overlay.owner and overlay.owner.UnlockHighlight then
+        overlay.owner:UnlockHighlight()
+    end
+    overlay.owner, overlay.onClick = false, false
+    overlay:ClearAllPoints()
+    overlay:Hide()
+end
+
+local function CreateOverlay()
+    overlay = ns.CreateSecureButton("CharadesSecureOverlay",
+        function(self, mouseButton)
+            if not (self.owner and type(self.owner.action) == "string") then
+                return nil
+            end
+            if mouseButton ~= "LeftButton" and mouseButton ~= "RightButton" then
+                return nil
+            end
+            return { action = self.owner.action, run = mouseButton == "LeftButton" }
+        end,
+        function(self, mouseButton, _, handled)
+            local owner, onClick = self.owner, self.onClick
+            if owner and onClick then
+                onClick(owner, mouseButton, handled)
+            end
+        end)
+    overlay.owner, overlay.onClick = false, false
+    overlay:Hide()
+    -- The item underneath keeps its tooltip and highlight
+    overlay:SetScript("OnEnter", function(self)
+        local owner = self.owner
+        local onEnter = owner and owner:GetScript("OnEnter")
+        if onEnter then
+            onEnter(owner)
+        end
+    end)
+    overlay:SetScript("OnLeave", function(self)
+        local owner = self.owner
+        HideOverlay()
+        local onLeave = owner and owner:GetScript("OnLeave")
+        if onLeave then
+            onLeave(owner)
+        end
+    end)
+end
+
+-- Called when the mouse enters an item whose action is owner.action. If the action has
+-- protected steps, a secure button covers the item and takes the click; onClick(owner,
+-- mouseButton, handled) then does what the item's own click would.
+function ns.CoverWithSecureButton(owner, onClick)
+    if InCombatLockdown() then
+        return
+    end
+    if not overlay then
+        CreateOverlay()
+    end
+    if not (type(owner.action) == "string" and ns.SecureMacroFor(owner.action)) then
+        if overlay.owner == owner then
+            HideOverlay()
+        end
+        return
+    end
+    if overlay.owner == owner and overlay:IsShown() then
+        overlay.onClick = onClick
+        return
+    end
+    HideOverlay()
+    overlay.owner, overlay.onClick = owner, onClick
+    if not owner.charadesOverlayHooked then
+        owner.charadesOverlayHooked = true
+        owner:HookScript("OnHide", function(self)
+            if overlay.owner == self then
+                HideOverlay()
+            end
+        end)
+    end
+    overlay:SetFrameStrata(owner:GetFrameStrata())
+    overlay:SetFrameLevel(owner:GetFrameLevel() + 10)
+    overlay:SetAllPoints(owner)
+    overlay:Show()
+    if owner.LockHighlight then
+        owner:LockHighlight()
+    end
+end
+
+ns.OnCombatStart(function()
+    HideOverlay()
+end)
+
+-- Favorite keys ------------------------------------------------------------------------------
+
+local keys
+local appliedKeys = {}
+local keysPending = false
+
+local function SameKeys(a, b)
+    for key, value in pairs(a) do
+        if b[key] ~= value then
+            return false
+        end
+    end
+    for key in pairs(b) do
+        if a[key] == nil then
+            return false
+        end
+    end
+    return true
+end
+
+-- Keys of favorites with protected steps click the secure button; the others keep their
+-- normal binding
+function ns.UpdateSecureKeys()
+    if not keys or not ns.data then
+        return
+    end
+    if InCombatLockdown() then
+        keysPending = true
+        return
+    end
+    keysPending = false
+    local wanted = {}
+    for index = 1, ns.FAVORITE_BINDINGS do
+        local action = ns.data.favorites[index]
+        if action and ns.SecureMacroFor(action) then
+            local key1, key2 = GetBindingKey("CHARADES_FAV" .. index)
+            if key1 then
+                wanted[key1] = "Fav" .. index
+            end
+            if key2 then
+                wanted[key2] = "Fav" .. index
+            end
+        end
+    end
+    -- Changing override bindings fires UPDATE_BINDINGS, which calls this again
+    if SameKeys(wanted, appliedKeys) then
+        return
+    end
+    ClearOverrideBindings(keys)
+    for key, clickButton in pairs(wanted) do
+        SetOverrideBindingClick(keys, false, key, "CharadesSecureKeys", clickButton)
+    end
+    appliedKeys = wanted
+end
+
+local function CreateKeys()
+    keys = ns.CreateSecureButton("CharadesSecureKeys",
+        function(_, mouseButton)
+            local index = tonumber(string.match(mouseButton or "", "^Fav(%d+)$"))
+            local action = index and ns.data and ns.data.favorites[index]
+            if action then
+                return { action = action, run = true }
+            end
+            return nil
+        end,
+        function(_, _, plan, handled)
+            ns.RunAction(plan.action, handled)
+        end)
+    keys:Hide()
+end
+
+ns.OnCombatStart(function()
+    if keys and next(appliedKeys) then
+        ClearOverrideBindings(keys)
+        appliedKeys = {}
+        keysPending = true
+    end
+end)
+
+-- Setup --------------------------------------------------------------------------------------
+
+function ns.CreateSecureButtons()
+    SLASH_CHARADESSENT1 = MARKER
+    SlashCmdList.CHARADESSENT = function(message)
+        sentToken = tonumber(message)
+    end
+
+    CreateKeys()
+
+    local events = CreateFrame("Frame")
+    events:RegisterEvent("PLAYER_REGEN_DISABLED")
+    events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    events:RegisterEvent("UPDATE_BINDINGS")
+    events:RegisterEvent("PLAYER_LOGIN")
+    events:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_REGEN_DISABLED" then
+            for _, fn in ipairs(combatCallbacks) do
+                fn()
+            end
+        elseif event == "PLAYER_REGEN_ENABLED" then
+            if keysPending then
+                ns.UpdateSecureKeys()
+            end
+        else
+            ns.UpdateSecureKeys()
+        end
+    end)
+end

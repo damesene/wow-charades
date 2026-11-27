@@ -17,6 +17,7 @@ Core.lua
 GameIcons.lua
 Icons.lua
 Actions.lua
+Secure.lua
 Panel.lua
 Wheel.lua
 Transfer.lua

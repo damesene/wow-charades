@@ -66,21 +66,32 @@ local function ItemTooltipLines(self)
     return lines
 end
 
-local function OnItemClick(self, mouseButton)
+-- handled: the secure button over the item already took care of its chat text (Secure.lua)
+local function OnItemClick(self, mouseButton, handled)
     if mouseButton == "RightButton" then
         local added = ns.ToggleFavorite(self.action)
         ns.Print((added and "added to favorites: " or "removed from favorites: ") .. ns.LabelFor(self.action))
         ns.RefreshAll()
         return
     end
-    ns.PerformAction(self.action)
+    ns.PerformAction(self.action, handled)
+end
+
+-- The third argument of OnClick is "down", not "handled"
+local function OnItemButtonClick(self, mouseButton)
+    OnItemClick(self, mouseButton)
+end
+
+local function CoverItem(self)
+    ns.CoverWithSecureButton(self, OnItemClick)
 end
 
 local function CreateMenuFavoriteButton()
     local button = ns.CreateFavoriteButton(content, layout.buttonWidth, BUTTON_HEIGHT)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    button:SetScript("OnClick", OnItemClick)
+    button:SetScript("OnClick", OnItemButtonClick)
     ns.AddTooltip(button, function(self) return self.labelText end, ItemTooltipLines)
+    button:HookScript("OnEnter", CoverItem)
     return button
 end
 
@@ -104,8 +115,9 @@ local function CreateCategoryButton()
     star:SetAlpha(0.8)
     button.star = star
 
-    button:SetScript("OnClick", OnItemClick)
+    button:SetScript("OnClick", OnItemButtonClick)
     ns.AddTooltip(button, function(self) return self.labelText end, ItemTooltipLines)
+    button:HookScript("OnEnter", CoverItem)
     return button
 end
 

@@ -29,8 +29,10 @@ Emotes, commands and roleplay text at your fingertips: a searchable menu, a radi
 
 ## Limitations
 
-- Protected Blizzard commands (`/cast`, `/use`, `/target`) cannot be run by addons.
-- Outside instances the game may block chat text that is not sent directly by a click or key press, so text in later steps of a sequence can be dropped. Emotes are not affected.
+- The game only lets chat text (`/s`, `/y`, `/e`, text without a slash) and protected commands (`/cast`, `/use`, `/target`) be sent by a click or key press, the way a macro sends them. Charades sends them right when you click an item, release the wheel key or press a favorite's key. Because of that:
+  - In a sequence they are sent at the start, together with the first step; `/wait` only delays the other steps.
+  - They are not sent in combat, and not when an item is used with Enter in the search box.
+- Emotes such as `/dance` are not affected and work everywhere, including in combat.
 
 ## Credits
 

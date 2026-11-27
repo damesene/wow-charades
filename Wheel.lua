@@ -15,6 +15,9 @@ local NODE_HOVER_PADDING = 6
 
 local wheel
 local catcher -- invisible full-screen frame under the wheel that receives clicks outside the boxes
+-- Secure full-screen button over the wheel, out of combat only: takes every click and the
+-- release of the wheel key, so chat text in the chosen item can be sent (Secure.lua)
+local secureCatcher
 local nodes, items = {}, {}
 local sources = {}
 local openIndex
@@ -283,7 +286,15 @@ local function OnUpdate()
     SelectItem(best)
 end
 
-local function CloseWheel(runSelected)
+local function ReleaseSecureCatcher()
+    if secureCatcher and not InCombatLockdown() then
+        ClearOverrideBindings(secureCatcher)
+        secureCatcher:Hide()
+    end
+end
+
+-- secureHandled: the secure catcher already took care of the chat text of the item
+local function CloseWheel(runSelected, secureHandled)
     if not wheel:IsShown() then
         return
     end
@@ -291,8 +302,59 @@ local function CloseWheel(runSelected)
     selectedItem = nil
     wheel:Hide()
     catcher:Hide()
+    ReleaseSecureCatcher()
     if action then
-        ns.RunAction(action)
+        ns.RunAction(action, secureHandled)
+    end
+end
+
+local function ItemUnderMouse()
+    for index = 1, itemCount do
+        if items[index]:IsMouseOver() then
+            return items[index]
+        end
+    end
+    return nil
+end
+
+-- What a click on the secure catcher, or the release of the wheel key, does
+local function DecideSecureClick(_, mouseButton)
+    if mouseButton == "WheelKey" then
+        -- With click-to-confirm, releasing the key only closes the wheel
+        local run = not ns.db.wheelConfirmClick and selectedItem ~= nil
+        return { close = true, run = run, action = run and selectedItem.action or nil }
+    elseif mouseButton == "RightButton" then
+        if ns.db.wheelRightClickCancels then
+            return { close = true }
+        end
+    elseif mouseButton == "LeftButton" then
+        local item = ItemUnderMouse()
+        if item then
+            SelectItem(item)
+        end
+        -- A click on an item uses it; with click-to-confirm a click anywhere uses the selected one
+        if selectedItem and (item or ns.db.wheelConfirmClick) then
+            return { close = true, run = true, action = selectedItem.action }
+        end
+    end
+    return nil
+end
+
+local function FinishSecureClick(_, _, plan, handled)
+    if plan.close then
+        CloseWheel(plan.run, handled)
+    end
+end
+
+local function ShowSecureCatcher()
+    if not secureCatcher or InCombatLockdown() then
+        return
+    end
+    secureCatcher:Show()
+    -- Until the wheel closes, releasing its key clicks the secure catcher
+    local key1, key2 = GetBindingKey("CHARADES_WHEEL")
+    for _, key in ipairs({ key1, key2 }) do
+        SetOverrideBindingClick(secureCatcher, true, key, "CharadesSecureWheel", "WheelKey")
     end
 end
 
@@ -342,9 +404,11 @@ local function OpenWheel()
     OpenCategory(1)
     catcher:Show()
     wheel:Show()
+    ShowSecureCatcher()
 end
 
--- Called from the key binding with keystate "down" or "up"
+-- Called from the key binding with keystate "down" or "up". Out of combat the release usually
+-- goes to the secure catcher instead, and the wheel is already closed when this runs.
 function Charades_Wheel(keystate)
     if not wheel then
         return
@@ -371,7 +435,10 @@ function ns.CreateWheel()
     wheel:SetFrameLevel(10)
     wheel:Hide()
     wheel:SetScript("OnUpdate", OnUpdate)
-    wheel:SetScript("OnHide", function() catcher:Hide() end)
+    wheel:SetScript("OnHide", function()
+        catcher:Hide()
+        ReleaseSecureCatcher()
+    end)
     -- Escape closes the wheel without doing anything
     table.insert(UISpecialFrames, "CharadesWheel")
 
@@ -414,6 +481,14 @@ function ns.CreateWheel()
         item:Hide()
         items[index] = item
     end
+
+    secureCatcher = ns.CreateSecureButton("CharadesSecureWheel", DecideSecureClick, FinishSecureClick)
+    secureCatcher:SetAllPoints(UIParent)
+    secureCatcher:SetFrameStrata("FULLSCREEN_DIALOG")
+    secureCatcher:SetFrameLevel(100)
+    secureCatcher:Hide()
+    -- In combat the wheel keeps working without it
+    ns.OnCombatStart(ReleaseSecureCatcher)
 
     ns.wheel = wheel
 end

@@ -3,9 +3,13 @@ local _, ns = ...
 -- An action is what an item does when used:
 --   "/dance"             emote (with its animation)
 --   "/any command args"  any slash command, including other addons' commands
---   "/e waves happily"   chat commands (/s, /y, /e) are sent directly
+--   "/e waves happily"   chat commands (/s, /y, /e) send their text
 --   "Hello there"        text without a slash is said aloud (/say)
 --   "/bow; /wait 1; Hi"  steps separated by ";", /wait N changes the pause before the next step
+--
+-- Chat text and Blizzard's secure commands (/cast, /target, ...) are protected: only a click or
+-- key press on a secure button may send them, the way a macro does (see Secure.lua). They are
+-- sent right at that click, every other step keeps its timing.
 
 local DEFAULT_STEP_GAP = 2
 
@@ -22,25 +26,27 @@ local emoteByCommand
 local function BuildEmoteList()
     emoteList = {}
     emoteByCommand = {}
+    local listed = {}
     for index = 1, 1000 do
         local token = _G["EMOTE" .. index .. "_TOKEN"]
         if type(token) == "string" then
+            local aliases = {}
             for commandIndex = 1, 4 do
                 local command = _G["EMOTE" .. index .. "_CMD" .. commandIndex]
                 if type(command) == "string" then
-                    emoteByCommand[string.lower(command)] = token
+                    command = string.lower(command)
+                    -- Some clients define the same command under two tokens: the first one wins
+                    if not emoteByCommand[command] then
+                        emoteByCommand[command] = token
+                    end
+                    table.insert(aliases, command)
                 end
             end
             local primary = _G["EMOTE" .. index .. "_CMD1"]
-            if type(primary) == "string" then
-                local aliases = {}
-                for commandIndex = 1, 4 do
-                    local command = _G["EMOTE" .. index .. "_CMD" .. commandIndex]
-                    if type(command) == "string" then
-                        table.insert(aliases, string.lower(command))
-                    end
-                end
-                table.insert(emoteList, { token = token, command = string.lower(primary), aliases = aliases })
+            if type(primary) == "string" and not listed[string.lower(primary)] then
+                primary = string.lower(primary)
+                listed[primary] = true
+                table.insert(emoteList, { token = token, command = primary, aliases = aliases })
             end
         end
     end
@@ -76,14 +82,6 @@ local function EmoteTokenFor(command)
     return emoteByCommand[command]
 end
 
-local function SendChat(message, chatType)
-    if not message or message == "" then
-        return
-    end
-    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-    send(message, chatType)
-end
-
 local function ListHasCommand(list, command)
     if type(list) ~= "table" then
         return false
@@ -104,6 +102,33 @@ local function ListHasCommand(list, command)
     return false
 end
 
+-- Steps that only a secure click may send: chat text and Blizzard's secure commands
+local function NeedsSecure(step)
+    if string.match(step, "^/wait%s+[%d%.]+$") then
+        return false
+    end
+    if not string.find(step, "^/") then
+        return true
+    end
+    local command = string.lower(string.match(step, "^(%S+)"))
+    if CHAT_TYPES[command] then
+        return true
+    end
+    return (ListHasCommand(SecureCmdList, command))
+end
+
+-- The step as a macro line; text without a slash is said aloud
+local function MacroLine(step)
+    if not string.find(step, "^/") then
+        return "/s " .. step
+    end
+    local command, rest = string.match(step, "^(%S+)%s*(.-)$")
+    if CHAT_TYPES[string.lower(command)] and rest == "" then
+        return nil -- nothing to say
+    end
+    return step
+end
+
 -- Lets the chat box handle the command exactly as if it was typed
 local function SendViaChatBox(text)
     if not (ChatEdit_ChooseBoxForSend and ChatEdit_SendText) then
@@ -119,29 +144,12 @@ local function SendViaChatBox(text)
 end
 
 local function ExecuteStep(step)
-    if not string.find(step, "^/") then
-        SendChat(step, "SAY")
-        return
-    end
-
     local command, rest = string.match(step, "^(%S+)%s*(.-)$")
     command = string.lower(command)
-
-    local chatType = CHAT_TYPES[command]
-    if chatType then
-        SendChat(rest, chatType)
-        return
-    end
 
     local token = EmoteTokenFor(command)
     if token then
         DoEmote(token)
-        return
-    end
-
-    -- /cast, /use, /target and similar are protected; calling them from an addon only triggers a block
-    if ListHasCommand(SecureCmdList, command) then
-        ns.Print(command .. " is a protected Blizzard command, addons cannot run it.")
         return
     end
 
@@ -169,6 +177,24 @@ function ns.SplitSteps(action)
     return steps
 end
 
+-- The macro a secure button runs for this action: its chat text and secure commands, in order.
+-- nil when the action has none, so it can run without a secure button.
+function ns.SecureMacroFor(action)
+    local lines = {}
+    for _, step in ipairs(ns.SplitSteps(action)) do
+        if NeedsSecure(step) then
+            local line = MacroLine(step)
+            if line then
+                table.insert(lines, line)
+            end
+        end
+    end
+    if #lines == 0 then
+        return nil
+    end
+    return table.concat(lines, "\n")
+end
+
 local pendingTimers = {}
 
 local function CancelPending()
@@ -178,9 +204,20 @@ local function CancelPending()
     pendingTimers = {}
 end
 
-function ns.RunAction(action)
+-- secureHandled: a secure button already sent (or reported) the protected steps of this action
+function ns.RunAction(action, secureHandled)
     -- A new action interrupts a sequence that is still running
     CancelPending()
+
+    local protected = ns.SecureMacroFor(action)
+    if protected and not secureHandled then
+        local first = string.match(protected, "^[^\n]+")
+        if InCombatLockdown() then
+            ns.Print("chat text and protected commands cannot be sent from Charades in combat: " .. first)
+        else
+            ns.Print("chat text and protected commands are only sent by a click on the item or its key binding, not from here: " .. first)
+        end
+    end
 
     local delay = 0
     local first = true
@@ -197,7 +234,9 @@ function ns.RunAction(action)
             end
             gap = nil
             first = false
-            if delay <= 0 then
+            if NeedsSecure(step) then
+                -- Sent by the secure button at the click (or not at all), never from here
+            elseif delay <= 0 then
                 ExecuteStep(step)
             else
                 table.insert(pendingTimers, C_Timer.NewTimer(delay, function() ExecuteStep(step) end))
@@ -207,13 +246,14 @@ function ns.RunAction(action)
 end
 
 -- Used by the menu: runs the action and hides the menu when "hide after use" is on
-function ns.PerformAction(action)
-    ns.RunAction(action)
+function ns.PerformAction(action, secureHandled)
+    ns.RunAction(action, secureHandled)
     if ns.db.hideAfterUse and ns.panel then
         ns.panel:Hide()
     end
 end
 
+-- Without a secure button for its key (in combat, or nothing protected in it)
 function Charades_RunFavorite(index)
     local action = ns.data and ns.data.favorites[index]
     if action then

@@ -7,6 +7,12 @@ local function Widget(name)
     return function(self, ...)
       local a = {...}
       if k == "SetScript" then self.scripts[a[1]] = a[2]; return end
+      if k == "HookScript" then local old, fn = self.scripts[a[1]], a[2]; self.scripts[a[1]] = function(...) if old then old(...) end fn(...) end return end
+      if k == "SetAttribute" then rawset(self, "attrs", rawget(self, "attrs") or {}); self.attrs[a[1]] = a[2]; return end
+      if k == "GetAttribute" then return (rawget(self, "attrs") or {})[a[1]] end
+      if k == "IsMouseOver" then return rawget(self, "mouseOver") end
+      if k == "GetFrameLevel" then return 5 end
+      if k == "GetFrameStrata" then return "MEDIUM" end
       if k == "GetScript" then return self.scripts[a[1]] end
       if k == "Show" then self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end return end
       if k == "Hide" then self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end return end
@@ -57,15 +63,36 @@ SlashCmdList = {}; SecureCmdList = { CAST = function() end }; SLASH_CAST1 = "/ca
 StaticPopupDialogs = {}; YES = "Yes"; NO = "No"; CLOSE = "Close"
 local popup
 StaticPopup_Show = function(name, a, b, data) popup = { name = name, data = data } end
-InCombatLockdown = function() return false end
 UnitName = function() return "Ondra" end
 ChatEdit_ChooseBoxForSend = function() return Widget() end
 ChatEdit_SendText = function(box) table.insert(log, "CHATBOX:" .. box.text) end
+local inCombat = false
+InCombatLockdown = function() return inCombat end
+local overrides = {}
+SetOverrideBindingClick = function(owner, priority, key, name, button) overrides[key] = { owner = owner, name = name, button = button } end
+ClearOverrideBindings = function(owner) for key, o in pairs(overrides) do if o.owner == owner then overrides[key] = nil end end end
+-- What SecureActionButtonTemplate does with a press and release: PreClick, the macro, PostClick
+local function runMacro(text)
+  for line in text:gmatch("[^\n]+") do
+    local cmd, rest = line:match("^(%S+)%s*(.-)$")
+    if cmd == "/charadessent" then SlashCmdList.CHARADESSENT(rest) else table.insert(log, "MACRO:" .. line) end
+  end
+end
+local function secureClick(b, button, skipMacro)
+  for _, down in ipairs({ true, false }) do
+    if b.scripts.PreClick then b.scripts.PreClick(b, button, down) end
+    local attrs = rawget(b, "attrs") or {}
+    if attrs.type == "macro" and not skipMacro then runMacro(attrs.macrotext) end
+    if b.scripts.PostClick then b.scripts.PostClick(b, button, down) end
+  end
+end
 local timers = {}
 C_Timer = { NewTimer = function(d, fn) local t = { d = d, fn = fn, Cancel = function(self) self.cancelled = true end }; table.insert(timers, t); return t end }
 EMOTE1_TOKEN = "DANCE"; EMOTE1_CMD1 = "/dance"; EMOTE2_TOKEN = "WAVE"; EMOTE2_CMD1 = "/wave"
 EMOTE3_TOKEN = "BOW"; EMOTE3_CMD1 = "/bow"; EMOTE4_TOKEN = "CHEER"; EMOTE4_CMD1 = "/cheer"; EMOTE5_TOKEN = "ROAR"; EMOTE5_CMD1 = "/roar"
 EMOTE7_TOKEN = "SILLY"; EMOTE7_CMD1 = "/silly"; EMOTE7_CMD2 = "/joke2"
+-- the same command under two tokens, as some clients define /incoming
+EMOTE8_TOKEN = "INCOMING"; EMOTE8_CMD1 = "/incoming"; EMOTE9_TOKEN = "INCOMING2"; EMOTE9_CMD1 = "/Incoming"
 local bindings, saved = {}, 0
 SetBinding = function(key, action) bindings[key] = action end
 GetBindingKey = function(action) local keys = {} for k, a in pairs(bindings) do if a == action then table.insert(keys, k) end end table.sort(keys) return keys[1], keys[2] end
@@ -90,7 +117,7 @@ local function last() return log[#log] end
 -- 2.x saved data to test migration
 CharadesDB = { minimapAngle = 10, closeAfterUse = true, categories = { { title = "Pozdravy", emotes = { { token = "WAVE", label = "Zamávat" } } }, { title = "Moje", emotes = { { token = "ROAR", label = "Řev" } } } }, favorites = { "ROAR" } }
 local ns = {}
-for _, f in ipairs({ "Defaults.lua", "Core.lua", "GameIcons.lua", "Icons.lua", "Actions.lua", "Panel.lua", "Wheel.lua", "Transfer.lua", "General.lua", "KeyBindings.lua", "Editor.lua", "MinimapMenu.lua", "Charades.lua" }) do
+for _, f in ipairs({ "Defaults.lua", "Core.lua", "GameIcons.lua", "Icons.lua", "Actions.lua", "Secure.lua", "Panel.lua", "Wheel.lua", "Transfer.lua", "General.lua", "KeyBindings.lua", "Editor.lua", "MinimapMenu.lua", "Charades.lua" }) do
   assert(loadfile(f))("Charades", ns)
 end
 local loader
@@ -108,16 +135,22 @@ check("binding name", BINDING_NAME_CHARADES_FAV1 == "Favorite 1: Řev" and BINDI
 
 ns.RunAction("/roar"); check("emote", last() == "EMOTE:ROAR")
 ns.RunAction("/joke2"); check("emote alias CMD2", last() == "EMOTE:SILLY")
-ns.RunAction("Ahoj všichni"); check("plain text says", last() == "SAY:Ahoj všichni")
-ns.RunAction("/e mává"); check("custom emote", last() == "EMOTE:mává")
-ns.RunAction("/y Pozor!"); check("yell", last() == "YELL:Pozor!")
-ns.RunAction("/cast Fireball"); check("secure blocked", last():find("protected") ~= nil)
+check("plain text macro", ns.SecureMacroFor("Ahoj všichni") == "/s Ahoj všichni")
+check("custom emote macro", ns.SecureMacroFor("/e mává") == "/e mává")
+check("yell macro", ns.SecureMacroFor("/Y Pozor!") == "/Y Pozor!")
+check("secure command macro", ns.SecureMacroFor("/cast Fireball") == "/cast Fireball")
+check("emotes need no macro", ns.SecureMacroFor("/roar; /wait 2; /dance") == nil)
+check("chat steps collected in order", ns.SecureMacroFor("/curtsey; /wait 1; /e Hello!; Hi; /e") == "/e Hello!\n/s Hi")
+ns.RunAction("Ahoj všichni"); check("chat never sent directly", last():find("only sent by a click") ~= nil)
+local count = #log
+ns.RunAction("/y Pozor!", true); check("no hint when the secure button handled it", #log == count)
 ns.RunAction("/someaddon go"); check("chatbox for other", last() == "CHATBOX:/someaddon go")
 timers = {}
 ns.RunAction("/bow; /wait 1.5; Ahoj; /wave")
 check("sequence first immediate", last() == "EMOTE:BOW")
-check("sequence timers", #timers == 2 and timers[1].d == 1.5 and timers[2].d == 3.5)
-timers[1].fn(); check("sequence step 2", last() == "SAY:Ahoj")
+check("sequence timers skip chat", #timers == 1 and timers[1].d == 3.5)
+timers[1].fn(); check("sequence step 3", last() == "EMOTE:WAVE")
+ns.RunAction("/bow; /wait 1; /wave")
 ns.RunAction("/dance"); check("new action cancels", timers[2].cancelled == true)
 
 -- panel + search
@@ -140,9 +173,13 @@ Charades_Toggle(); if not CharadesPanel.shown then Charades_Toggle() end
 local function visibleAll() local list = {} for _, w in ipairs(all) do if type(rawget(w, "action")) == "string" and w.shown and rawget(w, "icon") and rawget(w, "star") then list[#list + 1] = w end end return list end
 CharadesPanel.viewButton.scripts.OnClick(CharadesPanel.viewButton)
 check("view switch", ns.db.panelView == "all" and CharadesPanel.title.text == "All emotes" and CharadesPanel.filterButton.shown)
-check("animated only default", #visibleAll() == 5)
+check("animated only default", #visibleAll() == 6)
 CharadesPanel.filterButton.scripts.OnClick(CharadesPanel.filterButton)
-check("filter off shows all", #visibleAll() == 6 and ns.db.animatedOnly == false)
+check("filter off shows all", #visibleAll() == 7 and ns.db.animatedOnly == false)
+local incoming = 0
+for _, e in ipairs(ns.GetEmoteList()) do if e.command == "/incoming" then incoming = incoming + 1 end end
+check("duplicate emote command listed once", incoming == 1)
+ns.RunAction("/incoming"); check("duplicate command uses the first token", last() == "EMOTE:INCOMING")
 CharadesPanel.search:SetText("joke2")
 local silly = visibleAll()
 check("search aliases", #silly == 1 and silly[1].action == "/silly")
@@ -215,13 +252,19 @@ Charades_Toggle()
 table.insert(ns.data.favorites, "Ahoj"); ns.RefreshAll()
 local function at(angle, r) cursor = { 500 + math.cos(math.rad(angle)) * r, 400 + math.sin(math.rad(angle)) * r }; CharadesWheel.scripts.OnUpdate(CharadesWheel) end
 cursor = { 500, 400 }
+SetBinding("F5", "CHARADES_WHEEL")
 Charades_Wheel("down")
 check("favorites open by default", CharadesWheel.center.text == "Favorites")
 check("wheel opens below cursor", CharadesWheel.cx == 500 and CharadesWheel.cy < 400)
 at(102, 400); check("fan item 1 (up-left)", CharadesWheel.center.text == "Řev")
 at(78, 400); check("fan item 2 (up-right)", CharadesWheel.center.text == "Ahoj")
 at(-90, 400); check("away from fan selects nothing", CharadesWheel.center.text == "Favorites")
-at(78, 400); Charades_Wheel("up"); check("wheel release runs", last() == "SAY:Ahoj" and CharadesWheel.shown == false)
+check("wheel key goes to the secure catcher", CharadesSecureWheel.shown and overrides["F5"] ~= nil and overrides["F5"].button == "WheelKey")
+at(78, 400); secureClick(CharadesSecureWheel, "WheelKey")
+check("wheel release sends chat via macro", last() == "MACRO:/s Ahoj" and CharadesWheel.shown == false)
+check("secure catcher released", not CharadesSecureWheel.shown and overrides["F5"] == nil)
+local count2 = #log
+Charades_Wheel("up"); check("late release does nothing more", #log == count2)
 -- switch category by pointing at its node
 Charades_Wheel("down")
 local node
@@ -243,16 +286,16 @@ Charades_Wheel("up"); check("release after cancel does nothing", #log == before)
 ns.db.wheelRightClickCancels = false
 Charades_Wheel("down"); at(78, 400); catcherW.scripts.OnMouseDown(catcherW, "RightButton")
 check("right-click ignored when off", CharadesWheel.shown)
-Charades_Wheel("up"); check("release still runs", last() == "SAY:Ahoj")
+secureClick(CharadesSecureWheel, "WheelKey"); check("release still runs", last() == "MACRO:/s Ahoj")
 ns.db.wheelRightClickCancels = true
 -- click to confirm mode
 ns.db.wheelConfirmClick = true
 before = #log
-Charades_Wheel("down"); at(78, 400); Charades_Wheel("up")
+Charades_Wheel("down"); at(78, 400); secureClick(CharadesSecureWheel, "WheelKey")
 check("confirm mode: release closes without running", not CharadesWheel.shown and #log == before)
 Charades_Wheel("down"); at(78, 400)
-catcherW.scripts.OnMouseDown(catcherW, "LeftButton")
-check("confirm mode: left click while holding runs", last() == "SAY:Ahoj" and not CharadesWheel.shown)
+secureClick(CharadesSecureWheel, "LeftButton")
+check("confirm mode: left click while holding runs", last() == "MACRO:/s Ahoj" and not CharadesWheel.shown)
 before = #log
 Charades_Wheel("up")
 check("confirm mode: release after click does nothing more", #log == before)
@@ -260,6 +303,63 @@ ns.db.wheelConfirmClick = false
 
 Charades_RunFavorite(1); check("favorite binding", last() == "EMOTE:ROAR")
 Charades_RunFavorite(9); check("empty favorite binding", last() == "EMOTE:ROAR")
+
+-- wheel item click without click-to-confirm, emote item: no macro
+Charades_Wheel("down"); at(102, 400)
+local roarItem
+for _, w in ipairs(all) do if rawget(w, "labelText") == "Řev" and w.shown and rawget(w, "angle") then roarItem = w end end
+rawset(roarItem, "mouseOver", true)
+secureClick(CharadesSecureWheel, "LeftButton")
+check("wheel click on emote item runs it", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
+rawset(roarItem, "mouseOver", nil)
+
+-- the game ignores the secure click: reported, not sent another way
+Charades_Wheel("down"); at(78, 400); secureClick(CharadesSecureWheel, "WheelKey", true)
+check("unconfirmed macro reported", last():find("did not run") ~= nil and not CharadesWheel.shown)
+
+-- in combat the wheel works without the secure catcher
+local secureEvents
+for _, w in ipairs(all) do if w.scripts.OnEvent and w ~= loader and w.scripts.OnEvent ~= loader.scripts.OnEvent then secureEvents = secureEvents or w end end
+Charades_Wheel("down")
+secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
+inCombat = true
+check("combat start releases the secure catcher", not CharadesSecureWheel.shown and overrides["F5"] == nil and CharadesWheel.shown)
+at(78, 400); Charades_Wheel("up")
+check("combat: chat reported, not sent", last():find("in combat") ~= nil and not CharadesWheel.shown)
+inCombat = false
+secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
+
+SetBinding("F5")
+
+-- favorite keys with chat text click the secure button
+SetBinding("F6", "CHARADES_FAV2"); SetBinding("F7", "CHARADES_FAV1")
+ns.UpdateSecureKeys()
+check("chat favorite key overridden", overrides["F6"] ~= nil and overrides["F6"].name == "CharadesSecureKeys" and overrides["F6"].button == "Fav2")
+check("emote favorite key keeps its binding", overrides["F7"] == nil)
+secureClick(CharadesSecureKeys, "Fav2"); check("favorite key sends chat", last() == "MACRO:/s Ahoj")
+secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
+check("favorite override cleared for combat", overrides["F6"] == nil)
+secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
+check("favorite override back after combat", overrides["F6"] ~= nil)
+SetBinding("F6"); SetBinding("F7"); ns.UpdateSecureKeys()
+check("override removed with the binding", overrides["F6"] == nil)
+
+-- menu items with chat text get the secure overlay
+Charades_Toggle(); if not CharadesPanel.shown then Charades_Toggle() end
+local chatButton
+for _, w in ipairs(all) do if rawget(w, "action") == "Ahoj" and w.shown and w.scripts.OnEnter and rawget(w, "parent") ~= nil and rawget(w, "labelText") then chatButton = w end end
+chatButton.scripts.OnEnter(chatButton)
+check("overlay covers chat item", CharadesSecureOverlay.shown and CharadesSecureOverlay.owner == chatButton)
+secureClick(CharadesSecureOverlay, "LeftButton"); check("overlay click sends chat", last() == "MACRO:/s Ahoj")
+secureClick(CharadesSecureOverlay, "RightButton"); check("overlay right-click toggles favorite", not ns.IsFavorite("Ahoj"))
+ns.ToggleFavorite("Ahoj"); ns.RefreshAll()
+CharadesSecureOverlay.scripts.OnLeave(CharadesSecureOverlay)
+check("overlay hides on leave", not CharadesSecureOverlay.shown)
+local emoteButton
+for _, w in ipairs(all) do if rawget(w, "action") == "/roar" and w.shown and w.scripts.OnEnter and rawget(w, "labelText") then emoteButton = w end end
+emoteButton.scripts.OnEnter(emoteButton)
+check("emote items are not covered", not CharadesSecureOverlay.shown)
+Charades_Toggle()
 
 -- editor, picker, add free text item
 ns.OpenEditor()

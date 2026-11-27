@@ -69,7 +69,7 @@ local function AcquireRow(frame, index)
     return row
 end
 
--- entries: { kind = "action" | "category" | "separator" | "title", label, icon, font, onClick, category }
+-- entries: { kind = "action" | "category" | "separator" | "title", label, icon, font, onClick, action, category }
 local function Fill(frame, entries, width, onEnterRow)
     local columns = math.max(1, math.ceil(#entries / MAX_ROWS_PER_COLUMN))
     local perColumn = math.ceil(#entries / columns)
@@ -97,8 +97,18 @@ local function Fill(frame, entries, width, onEnterRow)
             row.label:SetPoint("RIGHT", entry.kind == "category" and -18 or -6, 0)
             row.label:SetText(entry.label)
         end
-        row:SetScript("OnClick", entry.onClick)
-        row:SetScript("OnEnter", function(self) onEnterRow(self) end)
+        row.action = entry.action
+        row:SetScript("OnClick", function(self, mouseButton)
+            entry.onClick(self, mouseButton)
+        end)
+        row:SetScript("OnEnter", function(self)
+            onEnterRow(self)
+            ns.CoverWithSecureButton(self, function(owner, mouseButton, handled)
+                if mouseButton == "LeftButton" then
+                    owner.entry.onClick(owner, mouseButton, handled)
+                end
+            end)
+        end)
         row:Show()
     end
     for index = #entries + 1, #frame.rows do
@@ -129,9 +139,9 @@ local function CloseMenu()
     closing = false
 end
 
-local function RunAndClose(action)
+local function RunAndClose(action, secureHandled)
     CloseMenu()
-    ns.RunAction(action)
+    ns.RunAction(action, secureHandled)
 end
 
 local function ShowSubmenu(row)
@@ -150,7 +160,8 @@ local function ShowSubmenu(row)
             label = item.label,
             icon = item.icon,
             font = source.favorite and ns.fonts.favorite or ns.fonts.buttonHighlight,
-            onClick = function() RunAndClose(item.action) end,
+            action = item.action,
+            onClick = function(_, _, handled) RunAndClose(item.action, handled) end,
         })
     end
     Fill(submenu, entries, SUBMENU_WIDTH, function() end)
@@ -191,7 +202,8 @@ local function BuildMainEntries()
             label = ns.LabelFor(action),
             icon = ns.IconFor(action),
             font = ns.fonts.favorite,
-            onClick = function() RunAndClose(action) end,
+            action = action,
+            onClick = function(_, _, handled) RunAndClose(action, handled) end,
         })
     end
     table.insert(entries, { kind = "separator" })

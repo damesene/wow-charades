@@ -793,7 +793,7 @@ local ACTION_HELP = {
     "|cffffd200Hello!|r  text without a slash is said aloud",
     "|cffffd200/bow; /wait 1; Hello|r  sequence, steps separated by ;",
     "Steps are 2 s apart by default, /wait N changes the pause.",
-    "Protected commands (/cast, /use, /target) cannot be run by addons.",
+    "Chat text and /cast, /use, /target are sent at the click, not in combat.",
 }
 
 local function HasSettingsApi()

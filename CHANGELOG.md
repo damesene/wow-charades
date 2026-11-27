@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: chat text (`/e`, `/s`, `/y`, text without a slash) caused an ADDON_ACTION_BLOCKED error on clients that protect chat. It is now sent through a secure button, like a macro, when you click an item in the menu, the quick menu or the wheel, release the wheel key, or press a favorite's key. In a sequence it is sent at the start; it is not sent in combat.
+- `/cast`, `/use`, `/target` and other protected commands now work the same way, outside combat.
+- Fixed: emotes that the client defines twice (such as `/incoming`) appeared twice in the All emotes view.
+
 ## 1.0.0
 
 First public release.

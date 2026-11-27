@@ -488,6 +488,9 @@ function ns.RefreshAll()
         ns.RefreshEditor()
     end
     ns.UpdateBindingNames()
+    if ns.UpdateSecureKeys then
+        ns.UpdateSecureKeys()
+    end
 end
 
 -- UI helpers ---------------------------------------------------------------
