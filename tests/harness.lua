@@ -1648,6 +1648,45 @@ ns.InitDatabase()
 end
 
 do
+-- a whole 1.0 profile keeps everything after updating to 1.1
+local savedDB, savedCharDB = CharadesDB, CharadesCharDB
+CharadesDB = {
+  minimapAngle = 90, hideMinimapButton = true, hideAfterUse = true, showIcons = false, panelView = "all",
+  wheelRightClickCancels = false, wheelConfirmClick = true, animatedOnly = false,
+  shared = { version = 8, favorites = { "/dance", "/e bows deeply.; /wait 2; Well met!", "/hug" }, categories = {
+    { title = "My Social", defaultId = "greetings", collapsed = true, items = {
+      { label = "Wave", action = "/wave", icon = "@wave" },
+      { label = "Long hello", action = "/bow; /wait 1; Hello there, friend!", icon = 132092 },
+    } },
+    { title = "RP", items = {
+      { label = "Smile", action = "/e smiles :)", icon = "@smile" },
+      { label = "OOC", action = "(OOC: brb; back soon)", icon = false },
+    } },
+  } },
+}
+CharadesCharDB = { useOwn = true, data = { version = 8, favorites = { "/cheer" }, categories = {
+  { title = "Alt stuff", items = { { label = "Cheer", action = "/cheer" } } },
+} } }
+ns.InitDatabase()
+local db = CharadesDB
+check("1.0 settings stay", db.minimapAngle == 90 and db.hideMinimapButton == true and db.hideAfterUse == true and db.showIcons == false
+    and db.panelView == "all" and db.wheelRightClickCancels == false and db.wheelConfirmClick == true and db.animatedOnly == false)
+check("new settings get their defaults", db.theme == "MODERN" and db.showRecent ~= nil and db.recentCount ~= nil)
+local shared = db.shared
+check("1.0 favorites stay", #shared.favorites == 3 and shared.favorites[2] == "/e bows deeply.; /wait 2; Well met!")
+check("1.0 categories stay", #shared.categories == 2 and shared.categories[1].title == "My Social" and shared.categories[1].collapsed == true
+    and shared.categories[2].title == "RP")
+check("1.0 items stay", #shared.categories[1].items == 2 and shared.categories[1].items[2].action == "/bow; /wait 1; Hello there, friend!"
+    and shared.categories[1].items[2].icon == 132092 and shared.categories[2].items[2].icon == false)
+check("1.0 text in parentheses still says the same", ns.SecureMacroFor(ns.PickVariant(shared.categories[2].items[2].action)) == "/s (OOC: brb; back soon)"
+    and ns.SecureMacroFor(ns.PickVariant(shared.categories[2].items[1].action)) == "/e smiles :)")
+check("a 1.0 character profile stays", ns.IsUsingOwnProfile() and ns.data == CharadesCharDB.data and ns.data.categories[1].title == "Alt stuff"
+    and ns.data.favorites[1] == "/cheer")
+CharadesDB, CharadesCharDB = savedDB, savedCharDB
+ns.InitDatabase()
+end
+
+do
 -- the icon picker explains the custom field with a "?"
 ns.OpenIconPicker(UIParent, function() end)
 check("custom icon field has a help icon", CharadesIconPicker.customHelp ~= nil and CharadesIconPicker.customHelp.scripts.OnEnter ~= nil)
