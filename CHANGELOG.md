@@ -1,10 +1,34 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
-- Fixed: chat text (`/e`, `/s`, `/y`, text without a slash) caused an ADDON_ACTION_BLOCKED error on clients that protect chat. It is now sent through a secure button, like a macro, when you click an item in the menu, the quick menu or the wheel, release the wheel key, or press a favorite's key. In a sequence it is sent at the start; it is not sent in combat.
-- `/cast`, `/use`, `/target` and other protected commands now work the same way, outside combat.
-- Fixed: emotes that the client defines twice (such as `/incoming`) appeared twice in the All emotes view.
+### Fixed
+
+- Chat text (`/e`, `/s`, `/y`, text without a slash) caused an ADDON_ACTION_BLOCKED error on clients that protect chat. It is now sent through a secure button, the way a macro sends it: when you click an item in the menu, the quick menu or the wheel, release the wheel key, or press a favorite's key. Party, guild, officer, raid, raid warning, instance, whisper, reply and channel messages (`/p`, `/g`, `/o`, `/raid`, `/rw`, `/i`, `/w`, `/r`, `/1` to `/9`) work the same way; before, they were only put into the chat box. `/cast`, `/use`, `/target` and other protected commands now work too, outside combat.
+- Export and import broke some accented letters (such as í and č) in names and texts.
+- Emotes that the client defines twice (such as `/incoming`) appeared twice in the All emotes view.
+- Clicking a category row in the minimap quick menu raised a Lua error.
+
+### New
+
+- **Sequence panel and waiting steps.** Chat text after a pause in a sequence can only be sent by a click or key press, so the sequence stops there and waits for you instead of sending it early; the next steps follow after it. Continue with the panel's *Continue* button, the new *Continue the sequence* key binding, or by using the same action again; *Cancel* (button or key binding) stops the sequence. `/queue <step>` makes any step wait for you. The panel shows every step (done, running, counting down, waiting for you); show it when needed (default), while running or always, with an optional soft sound when a step waits. In combat, waiting chat text waits until combat ends.
+- **Recent**: the last used items, right next to Favorites: its own section in the menu, a node beside Favorites in the wheel and a submenu with Favorites in the quick menu. Turn it on or off and set how many items (1 to 20, default 8, also typed) on the General page; *Clear recent* empties it. Kept in the profile, not exported.
+- **Arrange the wheel.** *Arrange in wheel* (in the editor above the categories, or `/charades wheel`) opens the wheel in the middle of the screen: drag categories along the ring (15° steps); other categories move aside right away, and a new category never moves the ones you placed. Click a category there to show its actions and drag them into a new order (the same order as in the menu and the editor). *Reset layout* puts the built-in categories back to their default places. The sequence panel can be moved there too. Kept in the profile and in export.
+- **Arrange and Options icons in the wheel**: hold a key (Shift by default; Ctrl or Alt on the General page) in the open wheel to see two icons in the middle, Arrange and a round Options button. Click one, or release the wheel key right on it. Can be turned off; hidden in combat.
+- **Themes** for the wheel and the sequence panel: Modern (default), Classic and Blizzard, with a Preview of the wheel on the General page.
+- **Icon colours**: every item and category can have its own icon colour from a palette next to its icon in the editor (the first row holds the icons' own colours), its default colour, or None for the symbol alone without a tile. The Modern theme draws icon tiles flat. Kept in the profile and in export.
+- **100 new bundled icons** (food and drink, weather and nature, animals, fantasy and adventure, gestures and moods, music and things), 276 in all.
+- **Variants**: a step can offer several versions separated by `|`, and one is picked at random each time: `/dance; Hello there | Well met | Hi` dances, then says one of the greetings. Parentheses make a whole sequence one version: `(/bow; Well met) | (/wave; Hi)`, and `/queue (/bow; Hi) | (/wave; Hello)` waits for you before the picked one. `\|` and `\(` are those characters inside the text. Parentheses in ordinary text (such as `:)` or `(waves)`) stay text, and so does `(OOC: brb; back soon)` on its own; as one of several versions, or with a command such as `/bow` inside, parentheses with `;` inside are a sequence. Item links, colours and other game codes in an action stay as they are.
+- *Try* in the editor runs the typed action without saving it; an icon button next to the Action field opens it in a larger field, one step per line; a whole sequence used as a variant spreads over lines between `(` and `)`, and nothing else in the action changes.
+- Item tooltips say when an item has variants or sends chat text.
+- `%t` (your target's name) in chat text is documented.
+
+### Changed
+
+- Wheel: the actions of a category stand in a curved column beside it (Favorites to the left, Recent to the right), up to 8 per column, filled in order so adding an action moves nothing else. A category opens as soon as the cursor moves slowly over it or stops on it; a quick flick across it on the way to an action does not switch. The ring is never too small for a few categories, and the wheel shows up to 12 categories and 24 actions per category. The built-in categories have default places (Signals and Reactions on the left; Social, Moods and Rest on the right); places you set yourself are kept, saved as clock degrees (0 at the top, clockwise). Boxes show the icon on the left and the text on the right; the Favorites node shows a star.
+- Editor: categories have move and delete buttons in their rows; selecting a category puts its name in the field, ready to rename with Enter; one Add / Save button and *New item*; example text in empty fields; a "?" with the action help; a scroll bar for long lists; lines where the wheel starts a new column or stops showing actions, and a note when it has no room for a category. *Restore* next to a built-in category's actions restores it; *Restore* next to Categories restores all built-in categories and brings back deleted ones, without touching your own categories or favorites.
+- General page in two columns with short descriptions; choices are dropdowns (theme, how to use an item in the wheel, the icon key, the sequence panel, the profile). *Restore all* is now *Restore items and favorites*.
+- The icon picker has a scroll bar.
 
 ## 1.0.0
 

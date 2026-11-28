@@ -3,6 +3,8 @@ local addonName, ns = ...
 BINDING_HEADER_CHARADES = "Charades"
 BINDING_NAME_CHARADES_TOGGLE = "Open/close menu"
 BINDING_NAME_CHARADES_WHEEL = "Wheel (hold, point, release)"
+BINDING_NAME_CHARADES_CONTINUE = "Continue the sequence (send the waiting step)"
+BINDING_NAME_CHARADES_CANCEL = "Cancel the sequence"
 for index = 1, ns.FAVORITE_BINDINGS do
     _G["BINDING_NAME_CHARADES_FAV" .. index] = "Favorite " .. index
 end
@@ -103,12 +105,14 @@ local function HandleSlashCommand(input)
         ns.db.hideAfterUse = not ns.db.hideAfterUse
         ns.RefreshAll()
         ns.Print(ns.db.hideAfterUse and "menu hides after use." or "menu stays open after use.")
+    elseif command == "wheel" then
+        ns.ArrangeWheel()
     elseif command == "export" then
         ns.ShowExport()
     elseif command == "import" then
         ns.ShowImport()
     elseif command == "help" then
-        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades minimap, /charades autohide")
+        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades wheel (arrange the wheel), /charades minimap, /charades autohide")
     else
         Charades_Toggle()
     end
@@ -127,6 +131,7 @@ loader:SetScript("OnEvent", function(self, _, loadedAddon)
     ns.CreatePanel()
     ns.CreateSecureButtons()
     ns.CreateWheel()
+    ns.CreateSequencePanel()
     ns.CreateEditor()
     ns.UpdateBindingNames()
 

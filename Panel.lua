@@ -58,6 +58,7 @@ end
 
 local function ItemTooltipLines(self)
     local lines = { "|cff999999" .. self.action .. "|r", "Left-click: use" }
+    ns.AddActionNotes(lines, self.action)
     if ns.IsFavorite(self.action) then
         table.insert(lines, "Right-click: remove from favorites")
     else
@@ -66,18 +67,18 @@ local function ItemTooltipLines(self)
     return lines
 end
 
--- handled: the secure button over the item already took care of its chat text (Secure.lua)
-local function OnItemClick(self, mouseButton, handled)
+-- secureVariant: set when the secure button over the item already sent its chat text (Secure.lua)
+local function OnItemClick(self, mouseButton, secureVariant)
     if mouseButton == "RightButton" then
         local added = ns.ToggleFavorite(self.action)
         ns.Print((added and "added to favorites: " or "removed from favorites: ") .. ns.LabelFor(self.action))
         ns.RefreshAll()
         return
     end
-    ns.PerformAction(self.action, handled)
+    ns.PerformAction(self.action, secureVariant)
 end
 
--- The third argument of OnClick is "down", not "handled"
+-- The third argument of OnClick is "down", not a variant
 local function OnItemButtonClick(self, mouseButton)
     OnItemClick(self, mouseButton)
 end
@@ -192,7 +193,7 @@ local function LayoutGrid(entries, y)
         local button
         if entry.favorite then
             button = Acquire("favorite", CreateMenuFavoriteButton)
-            ns.SetFavoriteButtonContent(button, entry.label, entry.icon)
+            ns.SetFavoriteButtonContent(button, entry.label, entry.icon, entry.iconColor)
         else
             button = Acquire("category", CreateCategoryButton)
             button:SetText(entry.label)
@@ -202,7 +203,7 @@ local function LayoutGrid(entries, y)
             text:SetPoint("LEFT", ns.TextOffset(6), 0)
             text:SetPoint("RIGHT", -8, 0)
             text:SetWordWrap(false)
-            ns.SetIcon(button.icon, entry.icon)
+            ns.SetIcon(button.icon, entry.icon, entry.iconColor)
             button.star:SetShown(ns.IsFavorite(entry.action))
         end
         button:SetWidth(layout.buttonWidth)
@@ -235,7 +236,7 @@ end
 local function FavoriteEntries()
     local entries = {}
     for _, action in ipairs(ns.data.favorites) do
-        table.insert(entries, { label = ns.LabelFor(action), action = action, icon = ns.IconFor(action), favorite = true })
+        table.insert(entries, { label = ns.LabelFor(action), action = action, icon = ns.IconFor(action), iconColor = ns.IconColorFor(action), favorite = true })
     end
     return entries
 end
@@ -244,21 +245,21 @@ end
 local function SearchEntries(query)
     local folded = ns.Fold(query)
     local entries, seen = {}, {}
-    local function Consider(label, action, icon, favorite)
+    local function Consider(label, action, icon, favorite, iconColor)
         if seen[action] then
             return
         end
         if string.find(ns.Fold(label), folded, 1, true) or string.find(ns.Fold(action), folded, 1, true) then
             seen[action] = true
-            table.insert(entries, { label = label, action = action, icon = icon, favorite = favorite })
+            table.insert(entries, { label = label, action = action, icon = icon, iconColor = iconColor, favorite = favorite })
         end
     end
     for _, action in ipairs(ns.data.favorites) do
-        Consider(ns.LabelFor(action), action, ns.IconFor(action), true)
+        Consider(ns.LabelFor(action), action, ns.IconFor(action), true, ns.IconColorFor(action))
     end
     for _, category in ipairs(ns.data.categories) do
         for _, item in ipairs(category.items) do
-            Consider(item.label, item.action, item.icon, false)
+            Consider(item.label, item.action, item.icon, false, item.iconColor)
         end
     end
     return entries
@@ -279,27 +280,65 @@ local function AddFavoritesSection(y)
     return y - 14
 end
 
+local function CreateSectionIcon()
+    local icon = content:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(14, 14)
+    return icon
+end
+
+-- Recently used actions: a section of its own right under Favorites. It is updated each time
+-- the window opens, so the list does not jump under the cursor while you click.
+local function AddRecentSection(y)
+    local actions = ns.RecentActions()
+    if #actions == 0 then
+        return y
+    end
+    local top = y + 4
+    local header = Acquire("goldText", CreateGoldText)
+    header:SetPoint("TOPLEFT", 20, y)
+    header:SetText("Recent")
+    local icon = Acquire("sectionIcon", CreateSectionIcon)
+    icon:SetPoint("RIGHT", header, "LEFT", -4, 0)
+    ns.SetIcon(icon, ns.RECENT_ICON)
+    y = y - 20
+    local entries = {}
+    for _, action in ipairs(actions) do
+        table.insert(entries, { label = ns.LabelFor(action), action = action, icon = ns.IconFor(action), iconColor = ns.IconColorFor(action) })
+    end
+    y = LayoutGrid(entries, y)
+    local band = Acquire("band", CreateBand)
+    band:SetColorTexture(0.2, 0.7, 0.75, 0.08)
+    band:SetPoint("TOPLEFT", content, "TOPLEFT", -6, top)
+    band:SetPoint("BOTTOMRIGHT", content, "TOPRIGHT", 4, y - 2)
+    return y - 14
+end
+
+local function AddCategory(y, category)
+    local header = Acquire("header", CreateCategoryHeader)
+    header.category = category
+    header:SetWidth(layout.width)
+    header:SetPoint("TOPLEFT", 0, y)
+    header.icon:SetTexture(category.collapsed and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+    ns.SetIcon(header.categoryIcon, category.icon, category.iconColor)
+    header.label:ClearAllPoints()
+    header.label:SetPoint("LEFT", ns.TextOffset(18), 0)
+    header.label:SetText(category.title .. "  |cff999999(" .. #category.items .. ")|r")
+    y = y - 20
+
+    if not category.collapsed and #category.items > 0 then
+        local entries = {}
+        for _, item in ipairs(category.items) do
+            table.insert(entries, { label = item.label, action = item.action, icon = item.icon, iconColor = item.iconColor })
+        end
+        y = LayoutGrid(entries, y)
+    end
+    return y - 6
+end
+
+
 local function AddCategories(y)
     for _, category in ipairs(ns.data.categories) do
-        local header = Acquire("header", CreateCategoryHeader)
-        header.category = category
-        header:SetWidth(layout.width)
-        header:SetPoint("TOPLEFT", 0, y)
-        header.icon:SetTexture(category.collapsed and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
-        ns.SetIcon(header.categoryIcon, category.icon)
-        header.label:ClearAllPoints()
-        header.label:SetPoint("LEFT", ns.TextOffset(18), 0)
-        header.label:SetText(category.title .. "  |cff999999(" .. #category.items .. ")|r")
-        y = y - 20
-
-        if not category.collapsed and #category.items > 0 then
-            local entries = {}
-            for _, item in ipairs(category.items) do
-                table.insert(entries, { label = item.label, action = item.action, icon = item.icon })
-            end
-            y = LayoutGrid(entries, y)
-        end
-        y = y - 6
+        y = AddCategory(y, category)
     end
     return y
 end
@@ -359,7 +398,7 @@ local function AddAllEmotes(y, query)
     for _, entry in ipairs(allEmoteEntries) do
         if (not ns.db.animatedOnly or entry.animated)
             and (folded == "" or string.find(entry.search, folded, 1, true) or string.find(ns.Fold(entry.label), folded, 1, true)) then
-            table.insert(entries, { label = entry.label, action = entry.action, icon = entry.icon })
+            table.insert(entries, { label = entry.label, action = entry.action, icon = entry.icon, iconColor = entry.iconColor })
         end
     end
     searchResults = entries
@@ -503,6 +542,7 @@ function ns.RefreshPanel()
     else
         searchResults = {}
         y = AddFavoritesSection(y)
+        y = AddRecentSection(y)
         y = AddCategories(y)
     end
 

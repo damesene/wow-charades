@@ -11,10 +11,14 @@ local MAX_ICON = 200
 
 -- JSON writer ------------------------------------------------------------------
 
+-- Control characters spelled out: "%c" follows the C locale, and in some locales it also
+-- matches bytes of UTF-8 letters such as "í" or "č", which then got escaped one byte at a time
+local CONTROL = "%z\1-\31\127"
+
 local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 
 local function EncodeString(value)
-    value = string.gsub(value, '[%c"\\|]', function(char)
+    value = string.gsub(value, '[' .. CONTROL .. '"\\|]', function(char)
         -- "|" is escaped too: WoW edit boxes treat it as the start of a colour or link code
         return ESCAPES[char] or string.format("\\u%04x", string.byte(char))
     end)
@@ -212,7 +216,7 @@ end
 
 -- Export -------------------------------------------------------------------------
 
-local KEY_ORDER = { "format", "version", "favorites", "categories", "title", "defaultId", "label", "action", "icon", "collapsed", "items" }
+local KEY_ORDER = { "format", "version", "favorites", "categories", "title", "defaultId", "label", "action", "icon", "iconColor", "collapsed", "wheelAngle", "items" }
 
 local function IconValue(icon)
     if type(icon) == "number" or type(icon) == "string" then
@@ -230,13 +234,15 @@ function ns.ExportData(data)
     for _, category in ipairs(data.categories) do
         local items = { __array = true }
         for _, item in ipairs(category.items) do
-            table.insert(items, { label = item.label, action = item.action, icon = IconValue(item.icon) })
+            table.insert(items, { label = item.label, action = item.action, icon = IconValue(item.icon), iconColor = item.iconColor })
         end
         table.insert(categories, {
             title = category.title,
             defaultId = category.defaultId,
             icon = IconValue(category.icon),
+            iconColor = category.iconColor,
             collapsed = category.collapsed and true or nil,
+            wheelAngle = category.wheelAngle,
             items = items,
         })
     end
@@ -250,7 +256,7 @@ local function Text(value, maxLength)
     if type(value) ~= "string" then
         return nil
     end
-    value = strtrim(string.gsub(value, "[%c]", " "))
+    value = strtrim(string.gsub(value, "[" .. CONTROL .. "]", " "))
     if value == "" then
         return nil
     end
@@ -287,6 +293,13 @@ local function ImportJson(text)
         local title = type(source) == "table" and Text(source.title, MAX_LABEL)
         if title and #data.categories < MAX_CATEGORIES then
             local category = { title = title, icon = Icon(source.icon) or false, collapsed = source.collapsed == true or nil, items = {} }
+            if ns.IsIconColor(source.iconColor) then
+                category.iconColor = string.lower(source.iconColor)
+            end
+            local angle = tonumber(source.wheelAngle)
+            if angle and angle >= 0 and angle < 360 and angle % 15 == 0 then
+                category.wheelAngle = angle
+            end
             if type(source.defaultId) == "string" and ns.FindDefaultCategory(source.defaultId) then
                 category.defaultId = source.defaultId
             end
@@ -297,6 +310,7 @@ local function ImportJson(text)
                         label = Text(entry.label, MAX_LABEL) or ns.DefaultLabel(action),
                         action = action,
                         icon = Icon(entry.icon) or false,
+                        iconColor = ns.IsIconColor(entry.iconColor) and string.lower(entry.iconColor) or nil,
                     })
                 end
             end
@@ -443,16 +457,200 @@ local function CreateDialog()
     end)
     clear:SetPoint("LEFT", selectAll, "RIGHT", 6, 0)
     dialog.clearButton = clear
+
+    -- Only for editing an action (ns.ShowActionEditor)
+    dialog.doneButton = CreateTextButton("Done", 120, function()
+        local onDone = dialog.onDone
+        dialog.onDone = nil
+        dialog:Hide()
+        if onDone then
+            onDone(ns.LinesToAction(input:GetText()))
+        end
+    end)
+    dialog.doneButton:SetPoint("RIGHT", closeButton, "LEFT", -6, 0)
+    dialog.doneButton:Hide()
+end
+
+-- The Edit action window shows the action exactly as it is, only with its steps on lines of
+-- their own: nothing is added or taken away. A step whose variants include a sequence in
+-- parentheses spreads over lines, with the parentheses on lines of their own:
+--   (
+--   /dance
+--   Hello | Hi
+--   ) | test
+-- A step the rules below would misread ("Hello |", "(", ") | x") shares a line with its
+-- neighbour, separated by ";" as in the action.
+-- Back from lines, three rules:
+--   1. a line break is ";"
+--   2. not after a line that is "(" or ends with "| (", nor before a line that is ")" or
+--      starts with ") |": there the parenthesis starts or ends a group
+--   3. a line ending with "|" goes on with the next variant on the next line
+
+-- A "|" at the end that separates variants: not an escaped "\|" ("\||") nor part of a code
+local function EndsWithPipe(text)
+    local body = string.match(text, "^(.-)|+$")
+    return body ~= nil and not string.find(body, "\\$")
+end
+
+local function OpensGroup(line)
+    if line == "(" then
+        return true
+    end
+    local before = string.match(line, "^(.-)%s*%($")
+    return before ~= nil and EndsWithPipe(before)
+end
+
+local function ClosesGroup(line)
+    return line == ")" or string.find(line, "^%)%s*|") ~= nil
+end
+
+-- A plain step the rules would read as more than a step ("Hello |", "(", ") | x") cannot have
+-- a line of its own: it shares one with the step after it (NeedsNext) or before it
+local function NeedsNext(line)
+    return EndsWithPipe(line) or OpensGroup(line)
+end
+
+local AddStepLines
+
+-- The lines of a step with a sequence among its variants, or nil when it stays on one line
+local function BlockLines(step)
+    local variants, seps = ns.SplitVariants(step)
+    -- "/queue (...) | (...)" stays on one line, so /queue stays with the whole step
+    if #variants < 2 or string.find(string.lower(step), "^/queue") then
+        return nil
+    end
+    local hasGroup = false
+    for _, variant in ipairs(variants) do
+        if ns.GroupInner(variant) then
+            hasGroup = true
+        end
+    end
+    if not hasGroup then
+        return nil
+    end
+    local lines, current = {}, ""
+    for index, variant in ipairs(variants) do
+        if index > 1 then
+            current = current .. seps[index - 1]
+        end
+        local inner = ns.GroupInner(variant)
+        if inner then
+            local innerLines = AddStepLines(inner)
+            -- the first and last lines inside must not read as part of the parentheses
+            if ClosesGroup(innerLines[1]) or NeedsNext(innerLines[#innerLines]) then
+                return nil
+            end
+            table.insert(lines, current .. "(")
+            for _, line in ipairs(innerLines) do
+                table.insert(lines, line)
+            end
+            current = ")"
+        else
+            current = current .. variant
+        end
+    end
+    table.insert(lines, current)
+    return lines
+end
+
+function AddStepLines(text)
+    local steps = ns.SplitSteps(text)
+    local blocks = {}
+    for index, step in ipairs(steps) do
+        blocks[index] = BlockLines(step) or false
+    end
+    -- A plain step that must share its line keeps its neighbour on one line too
+    local changed = true
+    while changed do
+        changed = false
+        for index, step in ipairs(steps) do
+            if not blocks[index] then
+                if NeedsNext(step) and blocks[index + 1] then
+                    blocks[index + 1] = false
+                    changed = true
+                end
+                if ClosesGroup(step) and blocks[index - 1] then
+                    blocks[index - 1] = false
+                    changed = true
+                end
+            end
+        end
+    end
+    local lines = {}
+    local lastPlain = false
+    for index, step in ipairs(steps) do
+        if blocks[index] then
+            for _, line in ipairs(blocks[index]) do
+                table.insert(lines, line)
+            end
+            lastPlain = false
+        else
+            if lastPlain and (NeedsNext(lines[#lines]) or ClosesGroup(step)) then
+                lines[#lines] = lines[#lines] .. "; " .. step
+            else
+                table.insert(lines, step)
+            end
+            lastPlain = true
+        end
+    end
+    return lines
+end
+
+function ns.ActionToLines(action)
+    return table.concat(AddStepLines(action or ""), "\n")
+end
+
+function ns.LinesToAction(text)
+    local parts = {}
+    local previous
+    for line in string.gmatch((text or "") .. "\n", "([^\n]*)\n") do
+        line = strtrim(line)
+        if line ~= "" then
+            if previous then
+                if OpensGroup(previous) or ClosesGroup(line) then
+                    table.insert(parts, "")
+                elseif EndsWithPipe(previous) then
+                    table.insert(parts, " ")
+                else
+                    table.insert(parts, "; ")
+                end
+            end
+            table.insert(parts, line)
+            previous = line
+        end
+    end
+    return table.concat(parts)
+end
+
+local function SetMode(title, hint, mode)
+    dialog.title:SetText(title)
+    dialog.hint:SetText(hint)
+    dialog.importButton:SetShown(mode == "import")
+    dialog.clearButton:SetShown(mode ~= "export")
+    dialog.doneButton:SetShown(mode == "action")
+    if mode ~= "action" then
+        dialog.onDone = nil
+    end
+end
+
+-- A large field for a long action: one step per line. onDone(action) gets the result.
+function ns.ShowActionEditor(action, onDone)
+    if not dialog then
+        CreateDialog()
+    end
+    SetMode("Edit action", "One step per line (instead of separating them with ;). A line ending with | goes on with the next variant. A sequence used as a variant goes between a line ending with ( and a line starting with ), one step per line. Nothing else changes. Done puts the action back into the Action field; it is saved with Add or Save.", "action")
+    dialog.onDone = onDone
+    dialog.input:SetText(ns.ActionToLines(action))
+    dialog.scroll:SetVerticalScroll(0)
+    dialog:Show()
+    dialog.input:SetFocus()
 end
 
 function ns.ShowExport()
     if not dialog then
         CreateDialog()
     end
-    dialog.title:SetText("Export")
-    dialog.hint:SetText("The items, categories and favorites of the active profile as JSON. Click Select all, then press Ctrl+C to copy.")
-    dialog.importButton:Hide()
-    dialog.clearButton:Hide()
+    SetMode("Export", "The items, categories and favorites of the active profile as JSON. Click Select all, then press Ctrl+C to copy.", "export")
     dialog.input:SetText(ns.ExportData(ns.data))
     dialog.scroll:SetVerticalScroll(0)
     dialog:Show()
@@ -464,10 +662,7 @@ function ns.ShowImport()
     if not dialog then
         CreateDialog()
     end
-    dialog.title:SetText("Import")
-    dialog.hint:SetText("Paste a Charades export (JSON) with Ctrl+V and click Import. Only import from people you trust: items can run commands.")
-    dialog.importButton:Show()
-    dialog.clearButton:Show()
+    SetMode("Import", "Paste a Charades export (JSON) with Ctrl+V and click Import. Only import from people you trust: items can run commands.", "import")
     dialog.input:SetText("")
     dialog.scroll:SetVerticalScroll(0)
     dialog:Show()

@@ -7,17 +7,24 @@ Emotes, commands and roleplay text at your fingertips: a searchable menu, a radi
 ## Features
 
 - **Menu** with favorites (gold) and collapsible categories. Resizable, scrollable, with search.
+- **Recent**: the items you used last, right next to Favorites in the menu, the wheel and the quick menu. Turn it on or off and set how many items on the General page.
 - **All emotes view**: every emote the game knows, with an *Animated only* filter. Left-click to use, right-click to add to favorites.
-- **Radial wheel**: hold the wheel key, point at an item, release. Categories sit on the inner ring, Favorites open by default right under the cursor. Optional click-to-confirm (release the key to cancel) and right-click to cancel.
+- **Themes**: Modern, Classic or Blizzard for the wheel and the sequence panel.
+- **Radial wheel**: hold the wheel key, point at an item, release. Categories sit on the inner ring, Favorites open by default right under the cursor. Optional click-to-confirm (release the key to cancel) and right-click to cancel. *Arrange in wheel* (in the editor above the categories, or `/charades wheel`) lets you drag the categories along the ring, for example all to the left; click a category there to drag its actions into a new order. In the open wheel, hold Shift (or the modifier chosen on the General page) to get two icons in the middle: Arrange, and a round Options button for the addon settings.
 - **Actions are flexible**:
   - `/dance` plays an emote with its animation
   - `/anycommand` runs any slash command, including other addons' commands
   - `/e waves happily` sends a custom text emote (`/s` and `/y` work too)
   - `Hello there!` (no slash) is said aloud
   - `/bow; /wait 1; Well met!` runs a sequence
+  - `/wave; /queue /e Nice to meet you.; /queue /bow` waits for you before each queued step
+  - `/dance; Hello there | Well met | Hi` dances, then says one of the greetings, picked at random each time
+  - `(/bow; Well met) | (/wave; Hi)` picks one of two whole sequences; `/queue (/bow; Hi) | (/wave; Hello)` waits for you before the picked one; write `\|` or `\(` for a `|` or `(` inside the text
+  - `/e waves at %t` puts your target's name in chat text
+- **Sequence panel**: shows a running action step by step. A step that waits for you (chat text after a pause, or `/queue`) is sent with *Continue*, its key, or by using the action again; *Cancel* stops the sequence. Shown when needed, while running or always (General page); move it while arranging the wheel.
 - **55 animated emotes built in**, sorted into Social, Moods, Rest, Reactions and Signals.
-- **Icons** for everything: 175 bundled icons made for emotes and roleplay, plus the classic game icons, all searchable.
-- **In-game editor** (Options > AddOns > Charades): add, edit and drag items and categories, favorites, restore defaults.
+- **Icons** for everything: 276 bundled icons made for emotes and roleplay, plus the classic game icons, all searchable. Give any item or category its own icon colour, or no background at all.
+- **In-game editor** (Options > AddOns > Charades): add, edit and drag items and categories, favorites, restore defaults. *Try* runs the typed action without saving it.
 - **Profiles**: shared across the account or separate per character. Export and import as readable JSON.
 - **Key bindings** for the menu, the wheel and favorites 1 to 10, set right in the addon's options.
 
@@ -29,9 +36,8 @@ Emotes, commands and roleplay text at your fingertips: a searchable menu, a radi
 
 ## Limitations
 
-- The game only lets chat text (`/s`, `/y`, `/e`, text without a slash) and protected commands (`/cast`, `/use`, `/target`) be sent by a click or key press, the way a macro sends them. Charades sends them right when you click an item, release the wheel key or press a favorite's key. Because of that:
-  - In a sequence they are sent at the start, together with the first step; `/wait` only delays the other steps.
-  - They are not sent in combat, and not when an item is used with Enter in the search box.
+- The game only lets chat text (`/s`, `/y`, `/e`, `/p`, `/g`, `/raid`, `/w`, channels like `/2`, text without a slash) and protected commands (`/cast`, `/use`, `/target`) be sent by a click or key press, the way a macro sends them. Charades sends the ones at the start of an action with the click that starts it. Later ones (after a `/wait` or the 2 s pause between steps) cannot go on their own: the sequence stops there and waits until you continue it in the sequence panel, with its key, or by using the action again.
+  - In combat they wait until combat ends.
 - Emotes such as `/dance` are not affected and work everywhere, including in combat.
 
 ## Credits

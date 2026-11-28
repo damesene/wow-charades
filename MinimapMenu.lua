@@ -90,7 +90,7 @@ local function Fill(frame, entries, width, onEnterRow)
         if isSeparator then
             ns.SetIcon(row.icon, nil)
         else
-            ns.SetIcon(row.icon, entry.icon)
+            ns.SetIcon(row.icon, entry.icon, entry.iconColor)
             row.label:SetFontObject(entry.font or ns.fonts.buttonHighlight)
             row.label:ClearAllPoints()
             row.label:SetPoint("LEFT", ns.TextOffset(4), 0)
@@ -98,14 +98,18 @@ local function Fill(frame, entries, width, onEnterRow)
             row.label:SetText(entry.label)
         end
         row.action = entry.action
-        row:SetScript("OnClick", function(self, mouseButton)
-            entry.onClick(self, mouseButton)
-        end)
+        if entry.onClick then
+            row:SetScript("OnClick", function(self, mouseButton)
+                entry.onClick(self, mouseButton)
+            end)
+        else
+            row:SetScript("OnClick", nil)
+        end
         row:SetScript("OnEnter", function(self)
             onEnterRow(self)
-            ns.CoverWithSecureButton(self, function(owner, mouseButton, handled)
+            ns.CoverWithSecureButton(self, function(owner, mouseButton, secureVariant)
                 if mouseButton == "LeftButton" then
-                    owner.entry.onClick(owner, mouseButton, handled)
+                    owner.entry.onClick(owner, mouseButton, secureVariant)
                 end
             end)
         end)
@@ -139,9 +143,9 @@ local function CloseMenu()
     closing = false
 end
 
-local function RunAndClose(action, secureHandled)
+local function RunAndClose(action, secureVariant)
     CloseMenu()
-    ns.RunAction(action, secureHandled)
+    ns.RunAction(action, secureVariant)
 end
 
 local function ShowSubmenu(row)
@@ -159,9 +163,10 @@ local function ShowSubmenu(row)
             kind = "action",
             label = item.label,
             icon = item.icon,
+            iconColor = item.iconColor,
             font = source.favorite and ns.fonts.favorite or ns.fonts.buttonHighlight,
             action = item.action,
-            onClick = function(_, _, handled) RunAndClose(item.action, handled) end,
+            onClick = function(_, _, secureVariant) RunAndClose(item.action, secureVariant) end,
         })
     end
     Fill(submenu, entries, SUBMENU_WIDTH, function() end)
@@ -201,10 +206,20 @@ local function BuildMainEntries()
             kind = "action",
             label = ns.LabelFor(action),
             icon = ns.IconFor(action),
+            iconColor = ns.IconColorFor(action),
             font = ns.fonts.favorite,
             action = action,
-            onClick = function(_, _, handled) RunAndClose(action, handled) end,
+            onClick = function(_, _, secureVariant) RunAndClose(action, secureVariant) end,
         })
+    end
+    -- Recent sits with Favorites, apart from the categories, as a submenu
+    local recentActions = ns.RecentActions()
+    if #recentActions > 0 then
+        local source = { title = "Recent", entries = {} }
+        for _, recentAction in ipairs(recentActions) do
+            table.insert(source.entries, { label = ns.LabelFor(recentAction), action = recentAction, icon = ns.IconFor(recentAction), iconColor = ns.IconColorFor(recentAction) })
+        end
+        table.insert(entries, { kind = "category", label = "Recent", icon = ns.RECENT_ICON, category = source })
     end
     table.insert(entries, { kind = "separator" })
 
@@ -212,9 +227,9 @@ local function BuildMainEntries()
     for _, category in ipairs(ns.data.categories) do
         local source = { title = category.title, entries = {} }
         for _, item in ipairs(category.items) do
-            table.insert(source.entries, { label = item.label, action = item.action, icon = item.icon })
+            table.insert(source.entries, { label = item.label, action = item.action, icon = item.icon, iconColor = item.iconColor })
         end
-        table.insert(entries, { kind = "category", label = category.title, icon = category.icon, category = source })
+        table.insert(entries, { kind = "category", label = category.title, icon = category.icon, iconColor = category.iconColor, category = source })
     end
     return entries
 end

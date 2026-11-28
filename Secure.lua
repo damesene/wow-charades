@@ -24,9 +24,11 @@ end
 
 -- decide(button, mouseButton) returns the plan for this click: { action = ..., run = true } or
 -- any table finish understands; nil does nothing.
--- finish(button, mouseButton, plan, handled) runs after the secure part; handled is true when
--- the protected steps were taken care of here (sent, or reported as not sent).
-function ns.CreateSecureButton(name, decide, finish)
+-- finish(button, mouseButton, plan, secureVariant) runs after the secure part. When the click
+-- used the action, secureVariant is the variant picked here (its chat text at the very start was
+-- sent), or ns.CONTINUED when the click continued a waiting sequence; pass it on to ns.RunAction.
+-- onPress(button, mouseButton), optional, runs on the press (the action itself runs on release).
+function ns.CreateSecureButton(name, decide, finish, onPress)
     local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
     -- Key bindings deliver a press and a release; acting only on the release works with every
     -- setting of "cast on key down"
@@ -38,8 +40,23 @@ function ns.CreateSecureButton(name, decide, finish)
         if InCombatLockdown() then
             return
         end
+        if down and onPress then
+            onPress(self, mouseButton)
+        end
         local plan = (not down) and decide(self, mouseButton) or false
-        local macro = plan and plan.run and ns.SecureMacroFor(plan.action)
+        local macro
+        if plan and plan.run then
+            if plan.continue or ns.IsWaitingFor(plan.action) then
+                -- The sequence of this action waits for you: this click continues it
+                plan.continue = true
+                macro = ns.ContinueMacro()
+            else
+                -- Pick the variant now, so the macro and the other steps use the same one; the
+                -- action itself stays (Recent and continuing the sequence need it)
+                plan.variant = ns.PickVariant(plan.action)
+                macro = ns.StartMacro(plan.variant)
+            end
+        end
         if macro then
             token = token + 1
             self.token = token
@@ -56,12 +73,17 @@ function ns.CreateSecureButton(name, decide, finish)
         if down or not plan then
             return
         end
-        -- handled: the protected steps were sent here, or there was a reason to report it
-        local handled = self.token and true or false
-        if handled and sentToken ~= self.token then
-            ns.Print("the game did not run the chat text or protected commands of this action.")
+        local failed = self.token and sentToken ~= self.token
+        if failed then
+            ns.Print("the game did not send the chat text; it waits in the sequence panel.")
         end
-        finish(self, mouseButton, plan, handled)
+        local secureVariant
+        if plan.run and plan.continue then
+            secureVariant = failed and ns.CONTINUE_FAILED or ns.CONTINUED
+        elseif plan.run then
+            secureVariant = failed and { variant = plan.variant } or plan.variant
+        end
+        finish(self, mouseButton, plan, secureVariant)
     end)
 
     return button
@@ -97,12 +119,13 @@ local function CreateOverlay()
             if mouseButton ~= "LeftButton" and mouseButton ~= "RightButton" then
                 return nil
             end
-            return { action = self.owner.action, run = mouseButton == "LeftButton" }
+            -- owner.isContinue: the Continue button of the sequence panel
+            return { action = self.owner.action, run = mouseButton == "LeftButton", continue = self.owner.isContinue == true or nil }
         end,
-        function(self, mouseButton, _, handled)
+        function(self, mouseButton, _, secureVariant)
             local owner, onClick = self.owner, self.onClick
             if owner and onClick then
-                onClick(owner, mouseButton, handled)
+                onClick(owner, mouseButton, secureVariant)
             end
         end)
     overlay.owner, overlay.onClick = false, false
@@ -127,7 +150,7 @@ end
 
 -- Called when the mouse enters an item whose action is owner.action. If the action has
 -- protected steps, a secure button covers the item and takes the click; onClick(owner,
--- mouseButton, handled) then does what the item's own click would.
+-- mouseButton, secureVariant) then does what the item's own click would.
 function ns.CoverWithSecureButton(owner, onClick)
     if InCombatLockdown() then
         return
@@ -135,7 +158,7 @@ function ns.CoverWithSecureButton(owner, onClick)
     if not overlay then
         CreateOverlay()
     end
-    if not (type(owner.action) == "string" and ns.SecureMacroFor(owner.action)) then
+    if not (type(owner.action) == "string" and ns.HasProtectedSteps(owner.action)) then
         if overlay.owner == owner then
             HideOverlay()
         end
@@ -189,7 +212,8 @@ local function SameKeys(a, b)
 end
 
 -- Keys of favorites with protected steps click the secure button; the others keep their
--- normal binding
+-- normal binding. The wheel key always clicks the wheel's secure button (Wheel.lua): press and
+-- release must reach the same binding, so it cannot be switched over while the key is held.
 function ns.UpdateSecureKeys()
     if not keys or not ns.data then
         return
@@ -202,14 +226,31 @@ function ns.UpdateSecureKeys()
     local wanted = {}
     for index = 1, ns.FAVORITE_BINDINGS do
         local action = ns.data.favorites[index]
-        if action and ns.SecureMacroFor(action) then
+        if action and ns.HasProtectedSteps(action) then
             local key1, key2 = GetBindingKey("CHARADES_FAV" .. index)
             if key1 then
-                wanted[key1] = "Fav" .. index
+                wanted[key1] = "CharadesSecureKeys:Fav" .. index
             end
             if key2 then
-                wanted[key2] = "Fav" .. index
+                wanted[key2] = "CharadesSecureKeys:Fav" .. index
             end
+        end
+    end
+    -- The Continue key sends chat text waiting in the sequence
+    local continue1, continue2 = GetBindingKey("CHARADES_CONTINUE")
+    if continue1 then
+        wanted[continue1] = "CharadesSecureKeys:Continue"
+    end
+    if continue2 then
+        wanted[continue2] = "CharadesSecureKeys:Continue"
+    end
+    if CharadesSecureWheel then
+        local key1, key2 = GetBindingKey("CHARADES_WHEEL")
+        if key1 then
+            wanted[key1] = "CharadesSecureWheel:WheelKey"
+        end
+        if key2 then
+            wanted[key2] = "CharadesSecureWheel:WheelKey"
         end
     end
     -- Changing override bindings fires UPDATE_BINDINGS, which calls this again
@@ -217,8 +258,9 @@ function ns.UpdateSecureKeys()
         return
     end
     ClearOverrideBindings(keys)
-    for key, clickButton in pairs(wanted) do
-        SetOverrideBindingClick(keys, false, key, "CharadesSecureKeys", clickButton)
+    for key, target in pairs(wanted) do
+        local buttonName, clickButton = string.match(target, "^([^:]+):(.+)$")
+        SetOverrideBindingClick(keys, false, key, buttonName, clickButton)
     end
     appliedKeys = wanted
 end
@@ -226,6 +268,9 @@ end
 local function CreateKeys()
     keys = ns.CreateSecureButton("CharadesSecureKeys",
         function(_, mouseButton)
+            if mouseButton == "Continue" then
+                return { run = true, continue = true }
+            end
             local index = tonumber(string.match(mouseButton or "", "^Fav(%d+)$"))
             local action = index and ns.data and ns.data.favorites[index]
             if action then
@@ -233,8 +278,12 @@ local function CreateKeys()
             end
             return nil
         end,
-        function(_, _, plan, handled)
-            ns.RunAction(plan.action, handled)
+        function(_, _, plan, secureVariant)
+            if plan.continue then
+                ns.ContinueSequence(secureVariant == ns.CONTINUED)
+            else
+                ns.RunAction(plan.action, secureVariant)
+            end
         end)
     keys:Hide()
 end
@@ -267,10 +316,12 @@ function ns.CreateSecureButtons()
             for _, fn in ipairs(combatCallbacks) do
                 fn()
             end
+            ns.RefreshSequence(true)
         elseif event == "PLAYER_REGEN_ENABLED" then
             if keysPending then
                 ns.UpdateSecureKeys()
             end
+            ns.RefreshSequence(false)
         else
             ns.UpdateSecureKeys()
         end

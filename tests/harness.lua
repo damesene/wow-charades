@@ -40,6 +40,10 @@ local function Widget(name)
       if k == "GetWidth" then return rawget(self, "w") or 460 end
       if k == "GetCenter" then return 500, 400 end
       if k == "GetEffectiveScale" then return 1 end
+      if k == "CreateTexture" then local t = Widget(); rawset(t, "parent", self); return t end
+      if k == "SetTexture" then rawset(self, "tex", a[1]); return end
+      if k == "SetColorTexture" then rawset(self, "colorTex", { a[1], a[2], a[3], a[4] }); rawset(self, "tex", nil); return end
+      if k == "SetVertexColor" then rawset(self, "vertex", { a[1], a[2], a[3], a[4] }); return end
       if k:match("^Create") or k:match("^Get") then return Widget() end
       return nil
     end
@@ -78,6 +82,13 @@ local function runMacro(text)
     if cmd == "/charadessent" then SlashCmdList.CHARADESSENT(rest) else table.insert(log, "MACRO:" .. line) end
   end
 end
+-- One half of a key press: down (press) or up (release)
+local function secureHalf(b, button, down)
+  if b.scripts.PreClick then b.scripts.PreClick(b, button, down) end
+  local attrs = rawget(b, "attrs") or {}
+  if attrs.type == "macro" then runMacro(attrs.macrotext) end
+  if b.scripts.PostClick then b.scripts.PostClick(b, button, down) end
+end
 local function secureClick(b, button, skipMacro)
   for _, down in ipairs({ true, false }) do
     if b.scripts.PreClick then b.scripts.PreClick(b, button, down) end
@@ -87,7 +98,10 @@ local function secureClick(b, button, skipMacro)
   end
 end
 local timers = {}
-C_Timer = { NewTimer = function(d, fn) local t = { d = d, fn = fn, Cancel = function(self) self.cancelled = true end }; table.insert(timers, t); return t end }
+local nextFrame = {}
+C_Timer = { NewTimer = function(d, fn) local t = { d = d, fn = fn, Cancel = function(self) self.cancelled = true end }; table.insert(timers, t); return t end,
+  After = function(d, fn) table.insert(nextFrame, fn) end }
+local function runNextFrame() local list = nextFrame; nextFrame = {}; for _, fn in ipairs(list) do fn() end end
 EMOTE1_TOKEN = "DANCE"; EMOTE1_CMD1 = "/dance"; EMOTE2_TOKEN = "WAVE"; EMOTE2_CMD1 = "/wave"
 EMOTE3_TOKEN = "BOW"; EMOTE3_CMD1 = "/bow"; EMOTE4_TOKEN = "CHEER"; EMOTE4_CMD1 = "/cheer"; EMOTE5_TOKEN = "ROAR"; EMOTE5_CMD1 = "/roar"
 EMOTE7_TOKEN = "SILLY"; EMOTE7_CMD1 = "/silly"; EMOTE7_CMD2 = "/joke2"
@@ -110,14 +124,15 @@ Settings = {
   RegisterAddOnCategory = function() end,
   OpenToCategory = function() registered:Show() end,
 }
-GetTime = function() return os.clock() * 1000 end
+local clockShift = 0
+GetTime = function() return os.clock() * 1000 + clockShift end
 local function check(name, cond) print((cond and "OK   " or "FAIL ") .. name) end
 local function last() return log[#log] end
 
 -- 2.x saved data to test migration
 CharadesDB = { minimapAngle = 10, closeAfterUse = true, categories = { { title = "Pozdravy", emotes = { { token = "WAVE", label = "Zamávat" } } }, { title = "Moje", emotes = { { token = "ROAR", label = "Řev" } } } }, favorites = { "ROAR" } }
 local ns = {}
-for _, f in ipairs({ "Defaults.lua", "Core.lua", "GameIcons.lua", "Icons.lua", "Actions.lua", "Secure.lua", "Panel.lua", "Wheel.lua", "Transfer.lua", "General.lua", "KeyBindings.lua", "Editor.lua", "MinimapMenu.lua", "Charades.lua" }) do
+for _, f in ipairs({ "Defaults.lua", "Core.lua", "Themes.lua", "GameIcons.lua", "Icons.lua", "Actions.lua", "Secure.lua", "Panel.lua", "Wheel.lua", "SequencePanel.lua", "Transfer.lua", "General.lua", "KeyBindings.lua", "Editor.lua", "MinimapMenu.lua", "Charades.lua" }) do
   assert(loadfile(f))("Charades", ns)
 end
 local loader
@@ -139,19 +154,50 @@ check("plain text macro", ns.SecureMacroFor("Ahoj všichni") == "/s Ahoj všichn
 check("custom emote macro", ns.SecureMacroFor("/e mává") == "/e mává")
 check("yell macro", ns.SecureMacroFor("/Y Pozor!") == "/Y Pozor!")
 check("secure command macro", ns.SecureMacroFor("/cast Fireball") == "/cast Fireball")
+check("party, guild, whisper and channels go through the macro too",
+  ns.SecureMacroFor("/p Ready") == "/p Ready" and ns.SecureMacroFor("/G hi") == "/G hi"
+  and ns.SecureMacroFor("/w Ondra hi") == "/w Ondra hi" and ns.SecureMacroFor("/2 LFG") == "/2 LFG"
+  and ns.SecureMacroFor("/rw Pull!") == "/rw Pull!")
+check("an empty chat command is skipped", ns.SecureMacroFor("/p") == nil)
+check("other commands still run directly", ns.SecureMacroFor("/someaddon go") == nil and ns.SecureMacroFor("/22 x") == nil)
 check("emotes need no macro", ns.SecureMacroFor("/roar; /wait 2; /dance") == nil)
 check("chat steps collected in order", ns.SecureMacroFor("/curtsey; /wait 1; /e Hello!; Hi; /e") == "/e Hello!\n/s Hi")
-ns.RunAction("Ahoj všichni"); check("chat never sent directly", last():find("only sent by a click") ~= nil)
+ns.RunAction("Ahoj všichni")
+check("chat without a secure click waits for you", ns.GetSequence().steps[1].status == "ready" and not last():find("^SAY"))
+ns.CancelSequence()
 local count = #log
-ns.RunAction("/y Pozor!", true); check("no hint when the secure button handled it", #log == count)
+ns.RunAction("/y Pozor!", "/y Pozor!"); check("chat sent by the starting click is done", #log == count and ns.GetSequence().done)
+
+-- variants: "|" separates, "||" from an edit box too, "\|" is a literal pipe
+check("variant count", ns.VariantCount("Hi | Well met || /wave") == 3 and ns.VariantCount("/wave") == 1)
+check("first variant names the item", ns.DefaultLabel("Hello there | Well met") == "Hello there")
+local picks = {}
+for _ = 1, 60 do picks[ns.PickVariant("/roar | /wave | /bow")] = true end
+check("variants all get picked", picks["/roar"] and picks["/wave"] and picks["/bow"])
+check("picked variant is stable", ns.PickVariant("/wave") == "/wave")
+check("escaped pipe stays in one variant", ns.VariantCount("A \\| B") == 1 and ns.VariantCount("A \\|| B") == 1)
+check("escaped pipe is sent doubled", ns.SecureMacroFor(ns.PickVariant("/e a \\| b")) == "/e a || b")
+check("protected in any variant", ns.HasProtectedSteps("/wave | Hello") and not ns.HasProtectedSteps("/wave | /bow"))
+ns.RunAction("/roar | /roar"); check("variant runs one emote", last() == "EMOTE:ROAR")
+ns.RunAction("/wave | Hello", "/wave"); check("secure variant is used as given", last() == "EMOTE:WAVE")
+local notes = {}
+ns.AddActionNotes(notes, "Hi | /e waves")
+check("tooltip notes variants and chat", #notes == 2 and notes[1]:find("2 variants") ~= nil and notes[2]:find("chat text") ~= nil)
+notes = {}
+ns.AddActionNotes(notes, "/dance")
+check("no notes for a plain emote", #notes == 0)
 ns.RunAction("/someaddon go"); check("chatbox for other", last() == "CHATBOX:/someaddon go")
 timers = {}
 ns.RunAction("/bow; /wait 1.5; Ahoj; /wave")
 check("sequence first immediate", last() == "EMOTE:BOW")
-check("sequence timers skip chat", #timers == 1 and timers[1].d == 3.5)
-timers[1].fn(); check("sequence step 3", last() == "EMOTE:WAVE")
+check("pause before the chat step", #timers == 1 and timers[1].d == 1.5)
+timers[1].fn()
+check("chat after a pause waits for you", ns.GetSequence().steps[2].status == "ready" and #timers == 1)
+ns.ContinueSequence(true)
+check("after continuing, the next pause runs from now", #timers == 2 and timers[2].d == 2)
+timers[2].fn(); check("sequence step 3", last() == "EMOTE:WAVE" and ns.GetSequence().done)
 ns.RunAction("/bow; /wait 1; /wave")
-ns.RunAction("/dance"); check("new action cancels", timers[2].cancelled == true)
+ns.RunAction("/dance"); check("new action cancels", timers[3].cancelled == true)
 
 -- panel + search
 Charades_Toggle()
@@ -251,49 +297,86 @@ Charades_Toggle()
 -- wheel: favorites open by default, fanned around the top node
 table.insert(ns.data.favorites, "Ahoj"); ns.RefreshAll()
 local function at(angle, r) cursor = { 500 + math.cos(math.rad(angle)) * r, 400 + math.sin(math.rad(angle)) * r }; CharadesWheel.scripts.OnUpdate(CharadesWheel) end
+-- opens a General page dropdown and picks a choice
+local function pick(dropdown, key)
+  dropdown.scripts.OnClick(dropdown)
+  for _, row in ipairs(dropdown.rows) do
+    if row.key == key then row.scripts.OnClick(row) end
+  end
+end
+-- points the cursor at the shown wheel item with this label (the mock wheel centre is 500, 400)
+local function pointAt(label)
+  for _, w in ipairs(all) do
+    if rawget(w, "labelText") == label and w.shown and rawget(w, "angle") and rawget(w, "parent") == CharadesWheel and not rawget(w, "index") then
+      cursor = { 500 + w.x, 400 + w.y }; CharadesWheel.scripts.OnUpdate(CharadesWheel); return w
+    end
+  end
+end
 cursor = { 500, 400 }
-SetBinding("F5", "CHARADES_WHEEL")
+-- these wheel checks use the classic layout with Favorites centred (Recent is tested later)
+ns.db.showRecent = false
+SetBinding("F5", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+check("wheel key bound to the secure catcher from the start", overrides["F5"] ~= nil and overrides["F5"].name == "CharadesSecureWheel" and overrides["F5"].button == "WheelKey")
+-- press opens the wheel, release runs the item pointed at: both reach the secure catcher
+secureHalf(CharadesSecureWheel, "WheelKey", true)
+check("wheel key press opens the wheel", CharadesWheel.shown and CharadesSecureWheel.shown)
+secureHalf(CharadesSecureWheel, "WheelKey", true)
+check("key repeat keeps the wheel where it is", CharadesWheel.shown)
+pointAt("Řev"); secureHalf(CharadesSecureWheel, "WheelKey", false)
+check("wheel key release runs the item", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
+cursor = { 500, 400 }
 Charades_Wheel("down")
 check("favorites open by default", CharadesWheel.center.text == "Favorites")
 check("wheel opens below cursor", CharadesWheel.cx == 500 and CharadesWheel.cy < 400)
-at(102, 400); check("fan item 1 (up-left)", CharadesWheel.center.text == "Řev")
-at(78, 400); check("fan item 2 (up-right)", CharadesWheel.center.text == "Ahoj")
+pointAt("Řev"); check("fan item 1 (up-left)", CharadesWheel.center.text == "Řev")
+pointAt("Ahoj"); check("fan item 2 (up-right)", CharadesWheel.center.text == "Ahoj")
 at(-90, 400); check("away from fan selects nothing", CharadesWheel.center.text == "Favorites")
-check("wheel key goes to the secure catcher", CharadesSecureWheel.shown and overrides["F5"] ~= nil and overrides["F5"].button == "WheelKey")
-at(78, 400); secureClick(CharadesSecureWheel, "WheelKey")
+pointAt("Ahoj"); secureClick(CharadesSecureWheel, "WheelKey")
 check("wheel release sends chat via macro", last() == "MACRO:/s Ahoj" and CharadesWheel.shown == false)
-check("secure catcher released", not CharadesSecureWheel.shown and overrides["F5"] == nil)
+check("secure catcher hidden, key stays bound", not CharadesSecureWheel.shown and overrides["F5"] ~= nil)
 local count2 = #log
 Charades_Wheel("up"); check("late release does nothing more", #log == count2)
 -- switch category by pointing at its node
 Charades_Wheel("down")
 local node
 for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "x") and l and l.text == "Moje" and w.shown then node = w end end
+-- a quick pass over a node does not switch; resting on it does
+local realGetTime = GetTime
+GetTime = function() return 4999.99 end
+cursor = { 500, 400 }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+GetTime = function() return 5000 end
 cursor = { 500 + node.x, 400 + node.y }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("a quick flick over a node does not switch", CharadesWheel.center.text ~= "Moje")
+GetTime = function() return 5000.02 end; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("stopping on a node switches at once", CharadesWheel.center.text == "Moje")
 check("hover opens category", CharadesWheel.center.text == "Moje")
-at(node.angle, 400); check("category item selected", CharadesWheel.center.text == "Řev")
+GetTime = realGetTime
+local firstItem
+for _, w in ipairs(all) do if rawget(w, "labelText") == "Řev" and w.shown and rawget(w, "angle") and not rawget(w, "index") then firstItem = w end end
+cursor = { 500 + firstItem.x, 400 + firstItem.y }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("category item selected", CharadesWheel.center.text == "Řev")
 Charades_Wheel("up"); check("category item runs", last() == "EMOTE:ROAR")
 Charades_Wheel("down"); at(0, 5); Charades_Wheel("up")
 check("dead zone does nothing", last() == "EMOTE:ROAR")
 -- right-click cancels (default on), anywhere
 local catcherW = CharadesWheelCatcher
-Charades_Wheel("down"); at(78, 400)
+Charades_Wheel("down"); pointAt("Ahoj")
 check("catcher shown with wheel", catcherW.shown)
 local before = #log
 catcherW.scripts.OnMouseDown(catcherW, "RightButton")
 check("right-click cancels", not CharadesWheel.shown and not catcherW.shown and #log == before)
 Charades_Wheel("up"); check("release after cancel does nothing", #log == before)
 ns.db.wheelRightClickCancels = false
-Charades_Wheel("down"); at(78, 400); catcherW.scripts.OnMouseDown(catcherW, "RightButton")
+Charades_Wheel("down"); pointAt("Ahoj"); catcherW.scripts.OnMouseDown(catcherW, "RightButton")
 check("right-click ignored when off", CharadesWheel.shown)
 secureClick(CharadesSecureWheel, "WheelKey"); check("release still runs", last() == "MACRO:/s Ahoj")
 ns.db.wheelRightClickCancels = true
 -- click to confirm mode
 ns.db.wheelConfirmClick = true
 before = #log
-Charades_Wheel("down"); at(78, 400); secureClick(CharadesSecureWheel, "WheelKey")
+Charades_Wheel("down"); pointAt("Ahoj"); secureClick(CharadesSecureWheel, "WheelKey")
 check("confirm mode: release closes without running", not CharadesWheel.shown and #log == before)
-Charades_Wheel("down"); at(78, 400)
+Charades_Wheel("down"); pointAt("Ahoj")
 secureClick(CharadesSecureWheel, "LeftButton")
 check("confirm mode: left click while holding runs", last() == "MACRO:/s Ahoj" and not CharadesWheel.shown)
 before = #log
@@ -305,7 +388,7 @@ Charades_RunFavorite(1); check("favorite binding", last() == "EMOTE:ROAR")
 Charades_RunFavorite(9); check("empty favorite binding", last() == "EMOTE:ROAR")
 
 -- wheel item click without click-to-confirm, emote item: no macro
-Charades_Wheel("down"); at(102, 400)
+Charades_Wheel("down"); pointAt("Řev")
 local roarItem
 for _, w in ipairs(all) do if rawget(w, "labelText") == "Řev" and w.shown and rawget(w, "angle") then roarItem = w end end
 rawset(roarItem, "mouseOver", true)
@@ -314,8 +397,10 @@ check("wheel click on emote item runs it", last() == "EMOTE:ROAR" and not Charad
 rawset(roarItem, "mouseOver", nil)
 
 -- the game ignores the secure click: reported, not sent another way
-Charades_Wheel("down"); at(78, 400); secureClick(CharadesSecureWheel, "WheelKey", true)
-check("unconfirmed macro reported", last():find("did not run") ~= nil and not CharadesWheel.shown)
+Charades_Wheel("down"); pointAt("Ahoj"); secureClick(CharadesSecureWheel, "WheelKey", true)
+check("unconfirmed macro reported", last():find("did not send") ~= nil and not CharadesWheel.shown)
+check("unconfirmed macro: the chat waits instead of counting as sent", ns.GetSequence() and ns.GetSequence().steps[1].status == "ready")
+ns.CancelSequence()
 
 -- in combat the wheel works without the secure catcher
 local secureEvents
@@ -323,11 +408,13 @@ for _, w in ipairs(all) do if w.scripts.OnEvent and w ~= loader and w.scripts.On
 Charades_Wheel("down")
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
 inCombat = true
-check("combat start releases the secure catcher", not CharadesSecureWheel.shown and overrides["F5"] == nil and CharadesWheel.shown)
-at(78, 400); Charades_Wheel("up")
-check("combat: chat reported, not sent", last():find("in combat") ~= nil and not CharadesWheel.shown)
+check("combat start closes the wheel and frees its key", not CharadesSecureWheel.shown and overrides["F5"] == nil and not CharadesWheel.shown)
+Charades_Wheel("down"); pointAt("Ahoj"); Charades_Wheel("up")
+check("combat: chat waits until after combat", ns.GetSequence().steps[1].note == "after combat" and not CharadesWheel.shown)
 inCombat = false
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
+check("after combat the waiting chat is ready", ns.GetSequence().steps[1].status == "ready" and ns.GetSequence().steps[1].note == nil)
+ns.CancelSequence()
 
 SetBinding("F5")
 
@@ -343,6 +430,18 @@ secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
 check("favorite override back after combat", overrides["F6"] ~= nil)
 SetBinding("F6"); SetBinding("F7"); ns.UpdateSecureKeys()
 check("override removed with the binding", overrides["F6"] == nil)
+
+-- variants through a secure button: the macro and the other steps use the same variant
+SetBinding("F6", "CHARADES_FAV2"); ns.data.favorites[2] = "(/roar; Grr) | (/wave; Hi)"; ns.UpdateSecureKeys()
+for _ = 1, 10 do
+  ns.CancelSequence()
+  secureClick(CharadesSecureKeys, "Fav2")
+  local seqV = ns.GetSequence()
+  if not ((last() == "EMOTE:ROAR" and seqV.steps[2].text == "Grr") or (last() == "EMOTE:WAVE" and seqV.steps[2].text == "Hi")) then picks.mismatch = true end
+end
+ns.CancelSequence()
+check("secure click keeps one variant", not picks.mismatch)
+ns.data.favorites[2] = "Ahoj"; SetBinding("F6"); ns.UpdateSecureKeys()
 
 -- menu items with chat text get the secure overlay
 Charades_Toggle(); if not CharadesPanel.shown then Charades_Toggle() end
@@ -360,6 +459,393 @@ for _, w in ipairs(all) do if rawget(w, "action") == "/roar" and w.shown and w.s
 emoteButton.scripts.OnEnter(emoteButton)
 check("emote items are not covered", not CharadesSecureOverlay.shown)
 Charades_Toggle()
+
+-- clicking a category row in the quick menu does nothing (it has no click action)
+mm.scripts.OnClick(mm, "LeftButton")
+local catRow2 = rowWith(qm, ns.data.categories[2].title)
+check("category row click is harmless", catRow2.scripts.OnClick == nil and qm.shown)
+CharadesMinimapMenuCatcher.scripts.OnMouseDown(CharadesMinimapMenuCatcher)
+
+-- Recent: newest first, no duplicates, limited by the setting, not from Try
+ns.db.showRecent = true
+ns.ClearRecent()
+check("recent starts empty", #ns.RecentActions() == 0)
+ns.RunAction("/roar"); ns.RunAction("/wave"); ns.RunAction("/roar")
+local recentNow = ns.RecentActions()
+check("recent newest first, no duplicates", #recentNow == 2 and recentNow[1] == "/roar" and recentNow[2] == "/wave")
+ns.db.recentCount = 2
+ns.RunAction("/bow")
+recentNow = ns.RecentActions()
+check("recent limited by the setting", #recentNow == 2 and recentNow[1] == "/bow" and recentNow[2] == "/roar" and #ns.data.recent == 2)
+ns.db.showRecent = false
+ns.RunAction("/dance")
+check("recent off records nothing and shows nothing", #ns.RecentActions() == 0 and ns.data.recent[1] == "/bow")
+ns.db.showRecent = true
+ns.db.recentCount = 8
+check("recent not exported", ns.ExportData(ns.data):find('"recent"', 1, true) == nil)
+
+-- Recent next to Favorites, apart from the categories
+ns.db.showRecent = true
+cursor = { 500, 400 }
+Charades_Wheel("down")
+local wheelNodes = {}
+for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "x") and rawget(w, "angle") and l and w.shown and rawget(w, "style") then wheelNodes[l.text] = w end end
+local rn, fn = wheelNodes["Recent"], wheelNodes["Favorites"]
+check("wheel: Favorites and Recent side by side, centred", rn ~= nil and fn ~= nil and rn.style == "recent" and math.abs(rn.y - fn.y) < 0.01 and rn.x - fn.x > 104 and math.abs(rn.x + fn.x) < 0.01)
+check("wheel: opens with Favorites under the cursor", math.abs(CharadesWheel.cx + fn.x - 500) < 0.01 and math.abs(CharadesWheel.cy + fn.y - 400) < 0.01)
+local touching = false
+for name, w in pairs(wheelNodes) do if w ~= rn and w ~= fn and math.abs(w.x - rn.x) < 108 and math.abs(w.y - rn.y) < 26 then touching = name end end
+check("wheel: nothing overlaps Recent", not touching)
+CharadesWheel:Hide()
+ns.db.showRecent = false
+Charades_Wheel("down")
+for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "x") and rawget(w, "angle") and l and w.shown and l.text == "Favorites" and rawget(w, "style") then fn = w end end
+check("wheel: without Recent, Favorites is centred", math.abs(fn.x) < 0.01)
+CharadesWheel:Hide()
+ns.db.showRecent = true
+mm.scripts.OnClick(mm, "LeftButton")
+local recentRow, categoriesRow
+for index, r in ipairs(qm.rows) do if r.shown and r.entry then if r.entry.label == "Recent" then recentRow = index elseif r.entry.label == "Categories" then categoriesRow = index end end end
+check("quick menu: Recent with Favorites, before Categories", recentRow ~= nil and categoriesRow ~= nil and recentRow < categoriesRow and qm.rows[recentRow].entry.kind == "category")
+CharadesMinimapMenuCatcher.scripts.OnMouseDown(CharadesMinimapMenuCatcher)
+Charades_Toggle(); if not CharadesPanel.shown then Charades_Toggle() end
+local recentTitle, favoritesTitle
+for _, w in ipairs(all) do if w.shown and w.text == "Recent" and rawget(w, "px") == 20 then recentTitle = w end; if w.shown and w.text == "Favorites" and rawget(w, "px") == 16 then favoritesTitle = w end end
+check("window: Recent section under Favorites", recentTitle ~= nil and favoritesTitle ~= nil and recentTitle.py < favoritesTitle.py)
+Charades_Toggle()
+ns.db.showRecent = false
+Charades_Toggle(); if not CharadesPanel.shown then Charades_Toggle() end
+recentTitle = nil
+for _, w in ipairs(all) do if w.shown and w.text == "Recent" and rawget(w, "px") == 20 then recentTitle = w end end
+check("window: no Recent when off", recentTitle == nil)
+Charades_Toggle()
+ns.db.showRecent = true
+
+-- General page: checkbox, count buttons and clear
+local general = ns.generalPage
+general.scripts.OnShow(general)
+check("checkbox shows the setting", general.recentCheck.checked == true)
+general.recentCheck.checked = false; general.recentCheck.scripts.OnClick(general.recentCheck)
+check("checkbox turns Recent off", ns.db.showRecent == false)
+general.recentCheck.checked = true; general.recentCheck.scripts.OnClick(general.recentCheck)
+ns.db.recentCount = 1
+general.recentMore.scripts.OnClick(general.recentMore)
+check("plus raises the count", ns.db.recentCount == 2 and general.recentInput.text == "2")
+general.recentInput:SetText("12"); general.recentInput.scripts.OnEnterPressed(general.recentInput)
+check("a typed number sets the count", ns.db.recentCount == 12)
+general.recentInput:SetText("99"); general.recentInput.scripts.OnEnterPressed(general.recentInput)
+check("a typed number is kept within 1 to 20", ns.db.recentCount == ns.RECENT_MAX and general.recentInput.text == tostring(ns.RECENT_MAX))
+general.recentInput:SetText(""); general.recentInput.scripts.OnEnterPressed(general.recentInput)
+check("an empty field keeps the count", ns.db.recentCount == ns.RECENT_MAX)
+ns.db.recentCount = 1; general.scripts.OnShow(general)
+general.recentFewer.scripts.OnClick(general.recentFewer); general.recentFewer.scripts.OnClick(general.recentFewer)
+check("minus stops at 1", ns.db.recentCount == 1 and #ns.data.recent <= 1)
+for _ = 1, 30 do general.recentMore.scripts.OnClick(general.recentMore) end
+check("plus stops at the maximum", ns.db.recentCount == ns.RECENT_MAX)
+ns.db.recentCount = 8
+ns.RunAction("/roar"); general.recentClear.scripts.OnClick(general.recentClear)
+check("clear empties recent", #ns.RecentActions() == 0)
+
+-- Fans: rows of at most 130 degrees, nothing overlapping; Favorites and Recent fan apart
+local function shownItems()
+  local list = {}
+  for _, w in ipairs(all) do if rawget(w, "labelText") and w.shown and rawget(w, "angle") and rawget(w, "parent") == CharadesWheel and not rawget(w, "index") then list[#list + 1] = w end end
+  return list
+end
+local function overlapping(list)
+  for i = 1, #list do for j = i + 1, #list do
+    if math.abs(list[i].x - list[j].x) < 124 and math.abs(list[i].y - list[j].y) < 24 then return true end
+  end end
+  return false
+end
+local big = { title = "Big", items = {} }
+for i = 1, 15 do big.items[i] = { label = "Item " .. i, action = "/wave", icon = nil } end
+table.insert(ns.data.categories, big)
+cursor = { 500, 400 }
+Charades_Wheel("down")
+local bigNode
+for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "index") and l and l.text == "Big" and w.shown then bigNode = w end end
+cursor = { 500 + bigNode.x, 400 + bigNode.y }
+CharadesWheel.scripts.OnUpdate(CharadesWheel); clockShift = clockShift + 1; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+local bigItems = shownItems()
+local radii, maxSpread = {}, 0
+for _, w in ipairs(bigItems) do
+  radii[math.floor(w.radius + 0.5)] = true
+  local d = math.abs(((w.angle - bigNode.angle + 180) % 360) - 180)
+  if d > maxSpread then maxSpread = d end
+end
+local rowCount = 0
+for _ in pairs(radii) do rowCount = rowCount + 1 end
+check("big category: all items shown", #bigItems == 15)
+check("big category: several rows", rowCount >= 2)
+check("big category: rows stay near the node", maxSpread <= 65.01)
+check("big category: no items overlap", not overlapping(bigItems))
+CharadesWheel:Hide()
+table.remove(ns.data.categories)
+
+ns.db.showRecent = true
+ns.RunAction("/roar"); ns.RunAction("/wave"); ns.RunAction("/bow")
+cursor = { 500, 400 }
+Charades_Wheel("down")
+local favItems = shownItems()
+local allLeft = #favItems > 0
+for _, w in ipairs(favItems) do if w.angle < 90 then allLeft = false end end
+check("with Recent, Favorites fans to the left", allLeft)
+local recentNode2
+for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "index") and l and l.text == "Recent" and w.shown then recentNode2 = w end end
+cursor = { 500 + recentNode2.x, 400 + recentNode2.y } -- the mock wheel centre is always 500, 400
+CharadesWheel.scripts.OnUpdate(CharadesWheel); clockShift = clockShift + 1; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+local recentItems = shownItems()
+local allRight = #recentItems > 0
+for _, w in ipairs(recentItems) do if w.angle > 90 then allRight = false end end
+check("Recent fans to the right", allRight and not overlapping(recentItems))
+CharadesWheel:Hide()
+ns.ClearRecent()
+
+-- Arranging the wheel: drag categories along the ring, snapped to 15 degrees
+local function wheelNode(title)
+  for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "angle") and rawget(w, "style") and l and l.text == title and w.shown and rawget(w, "index") then return w end end
+end
+local function dragTo(node, angle)
+  node.scripts.OnDragStart(node)
+  local r = rawget(node, "radius")
+  cursor = { 500 + math.cos(math.rad(angle)) * r, 400 + math.sin(math.rad(angle)) * r }
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  node.scripts.OnDragStop(node)
+end
+local catA, catB = ns.data.categories[1], ns.data.categories[2]
+ns.ArrangeWheel()
+check("arrange opens the wheel without items", CharadesWheel.shown and CharadesWheel.arrangeBar.shown and not CharadesSecureWheel.shown and CharadesWheel.center.text:find("Drag") ~= nil)
+local itemShown = false
+for _, w in ipairs(all) do if rawget(w, "labelText") and w.shown and rawget(w, "angle") and rawget(w, "parent") == CharadesWheel and not rawget(w, "index") then itemShown = true end end
+check("arrange shows no items", not itemShown)
+local nodeA = wheelNode(catA.title)
+nodeA.scripts.OnClick(nodeA)
+check("clicking a node while arranging opens nothing", CharadesWheel.center.text:find("Drag") ~= nil)
+dragTo(nodeA, 181)
+check("drop snaps and is saved", catA.wheelAngle == 270 and math.abs((wheelNode(catA.title).angle % 360) - 180) < 0.01)
+local nodeB = wheelNode(catB.title)
+local beforeB = catB.wheelAngle
+dragTo(nodeB, 180)
+check("a taken slot is refused", catB.wheelAngle == beforeB)
+dragTo(nodeB, 90)
+check("the top stays for Favorites", catB.wheelAngle == beforeB)
+dragTo(nodeB, 195)
+check("a free slot next to it may be refused when the boxes touch", catB.wheelAngle == nil or catB.wheelAngle == 255)
+local radiusBefore = rawget(wheelNode(catA.title), "radius")
+dragTo(nodeB, 270)
+check("bottom slot accepted", catB.wheelAngle == 180)
+check("the ring keeps its size while arranging", math.abs(rawget(wheelNode(catA.title), "radius") - radiusBefore) < 0.01 and radiusBefore >= 150)
+-- while dragging over a category that has no fixed place, it moves aside at once
+for index = 1, #ns.data.categories do ns.data.categories[index].wheelAngle = nil end
+CharadesWheel:Hide(); ns.ArrangeWheel()
+local mover = wheelNode(ns.data.categories[1].title)
+local sitter = wheelNode(ns.data.categories[3].title)
+local target = math.floor((sitter.angle % 360) / 15 + 0.5) * 15
+mover.scripts.OnDragStart(mover)
+cursor = { 500 + math.cos(math.rad(target)) * mover.radius, 400 + math.sin(math.rad(target)) * mover.radius }
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+local during = {}
+for _, w in ipairs(all) do if rawget(w, "index") and rawget(w, "style") and w.shown and rawget(w, "x") then during[#during + 1] = w end end
+local overlapDuring = false
+for i = 1, #during do for j = i + 1, #during do
+  if math.abs(during[i].x - during[j].x) < 108 and math.abs(during[i].y - during[j].y) < 26 then overlapDuring = true end
+end end
+check("dragging onto a free-floating category moves it aside at once", math.abs((mover.angle % 360) - target) < 0.01 and not overlapDuring)
+mover.scripts.OnDragStop(mover)
+check("drop keeps the previewed place", ns.data.categories[1].wheelAngle == (90 - target) % 360)
+
+-- many drops in a row: the ring keeps its size and nothing overlaps
+math.randomseed(7)
+local steady, clean = true, true
+for _ = 1, 60 do
+  local category = ns.data.categories[math.random(#ns.data.categories)]
+  local node = wheelNode(category.title)
+  if node then dragTo(node, math.random(0, 23) * 15) end
+  if math.abs(rawget(wheelNode(catA.title), "radius") - radiusBefore) > 0.01 then steady = false end
+  local shown = {}
+  for _, w in ipairs(all) do if rawget(w, "index") and rawget(w, "style") and w.shown and rawget(w, "x") then shown[#shown + 1] = w end end
+  for i = 1, #shown do for j = i + 1, #shown do
+    if math.abs(shown[i].x - shown[j].x) < 108 and math.abs(shown[i].y - shown[j].y) < 26 then clean = false end
+  end end
+end
+check("many drops: the ring keeps its size", steady)
+check("many drops: nothing overlaps", clean)
+catA.wheelAngle = 270; catB.wheelAngle = 180
+for index = 3, #ns.data.categories do ns.data.categories[index].wheelAngle = nil end
+ns.ArrangeWheel()
+local favNode = wheelNode("Favorites")
+favNode.scripts.OnDragStart(favNode); favNode.scripts.OnDragStop(favNode)
+check("Favorites cannot be dragged", not rawget(favNode, "dropAngle"))
+CharadesWheel.arrangeBar.done.scripts.OnClick(CharadesWheel.arrangeBar.done)
+check("done closes", not CharadesWheel.shown and not CharadesWheel.arrangeBar.shown)
+
+-- the normal wheel uses the arrangement
+cursor = { 500, 400 }
+Charades_Wheel("down")
+check("normal wheel keeps arranged angles", math.abs((wheelNode(catA.title).angle % 360) - 180) < 0.01 and math.abs((wheelNode(catB.title).angle % 360) - 270) < 0.01)
+local overlap = false
+local shownNodes = {}
+for _, w in ipairs(all) do if rawget(w, "index") and rawget(w, "style") and w.shown and rawget(w, "x") then shownNodes[#shownNodes + 1] = w end end
+for i = 1, #shownNodes do for j = i + 1, #shownNodes do
+  if math.abs(shownNodes[i].x - shownNodes[j].x) < 108 and math.abs(shownNodes[i].y - shownNodes[j].y) < 26 then overlap = true end
+end end
+check("no nodes overlap", not overlap and #shownNodes >= 3)
+check("arrange bar hidden in the normal wheel", not CharadesWheel.arrangeBar.shown)
+CharadesWheel:Hide()
+
+-- the same angle twice (an edited import): the second category moves to a free slot
+catB.wheelAngle = 270
+Charades_Wheel("down")
+check("duplicate angle resolved", math.abs((wheelNode(catA.title).angle % 360) - 180) < 0.01 and math.abs((wheelNode(catB.title).angle % 360) - 180) > 1)
+CharadesWheel:Hide()
+catB.wheelAngle = 180
+
+-- Shift in the open wheel: the middle shows the arrange icon; using exactly it opens Arrange
+cursor = { 500, 400 }
+Charades_Wheel("down")
+local wheelCenterX, wheelCenterY = 500, 400
+cursor = { wheelCenterX, wheelCenterY }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("without Shift the middle shows text", CharadesWheel.center.shown and not CharadesWheel.arrangeIcon.shown)
+mods.shift = true; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("Shift shows the arrange icon", CharadesWheel.arrangeIcon.shown and not CharadesWheel.center.shown)
+check("caption only while on an icon", CharadesWheel.arrangeLabel.shown and CharadesWheel.arrangeLabel.text == "Arrange")
+cursor = { wheelCenterX + 30, wheelCenterY }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("no caption next to the icons", not CharadesWheel.arrangeLabel.shown)
+secureClick(CharadesSecureWheel, "WheelKey")
+check("releasing next to the icon does not arrange", not CharadesWheel.shown or not CharadesWheel.arrangeBar.shown)
+CharadesWheel:Hide()
+Charades_Wheel("down"); cursor = { wheelCenterX + 5, wheelCenterY - 5 }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+secureClick(CharadesSecureWheel, "WheelKey")
+check("releasing on the icon opens Arrange", CharadesWheel.shown and CharadesWheel.arrangeBar.shown and not CharadesWheel.arrangeIcon.shown)
+secureClick(CharadesSecureWheel, "WheelKey")
+check("the wheel key does not end Arrange", CharadesWheel.shown and CharadesWheel.arrangeBar.shown)
+CharadesWheel:Hide()
+ns.db.wheelConfirmClick = true
+Charades_Wheel("down"); cursor = { wheelCenterX, wheelCenterY }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+secureClick(CharadesSecureWheel, "WheelKey")
+check("click-to-confirm: releasing on the icon only closes", not CharadesWheel.shown)
+Charades_Wheel("down"); cursor = { wheelCenterX, wheelCenterY }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+secureClick(CharadesSecureWheel, "LeftButton")
+check("click-to-confirm: clicking the icon opens Arrange", CharadesWheel.shown and CharadesWheel.arrangeBar.shown)
+CharadesWheel:Hide()
+ns.db.wheelConfirmClick = false
+mods.shift = false
+
+-- the round Options button under the arrange icon
+mods.shift = true
+Charades_Wheel("down"); cursor = { wheelCenterX, wheelCenterY - 41 }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("modifier shows the Options button", CharadesWheel.settingsIcon.shown and CharadesWheel.arrangeLabel.text == "Options")
+registered:Hide()
+secureClick(CharadesSecureWheel, "WheelKey")
+check("releasing on Options opens the options", not CharadesWheel.shown and registered.shown)
+registered:Hide()
+Charades_Wheel("down"); cursor = { wheelCenterX + 14, wheelCenterY - 41 }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+secureClick(CharadesSecureWheel, "WheelKey")
+check("next to the round button does not open the options", not registered.shown)
+CharadesWheel:Hide()
+-- in combat the icons stay hidden
+Charades_Wheel("down"); inCombat = true; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("no modifier icons in combat", not CharadesWheel.arrangeIcon.shown and not CharadesWheel.settingsIcon.shown and CharadesWheel.center.shown)
+inCombat = false; CharadesWheel:Hide()
+mods.shift = false
+
+-- the icons can be turned off: holding the modifier then does nothing
+local generalM = ns.generalPage
+generalM.scripts.OnShow(generalM)
+check("modifier icons on by default", generalM.modifierIconsCheck.checked == true and ns.db.wheelModifierIcons == true)
+generalM.modifierIconsCheck.checked = false; generalM.modifierIconsCheck.scripts.OnClick(generalM.modifierIconsCheck)
+Charades_Wheel("down"); cursor = { wheelCenterX, wheelCenterY }
+mods.shift = true; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("icons off: holding the modifier shows nothing", not CharadesWheel.arrangeIcon.shown and CharadesWheel.center.shown)
+secureClick(CharadesSecureWheel, "WheelKey")
+check("icons off: releasing in the middle does not arrange", not CharadesWheel.arrangeBar.shown)
+mods.shift = false; CharadesWheel:Hide()
+generalM.modifierIconsCheck.checked = true; generalM.modifierIconsCheck.scripts.OnClick(generalM.modifierIconsCheck)
+
+-- the modifier is a setting: Shift, Ctrl or Alt
+local general2 = ns.generalPage
+general2.scripts.OnShow(general2)
+check("modifier dropdown shows Shift", general2.modifierDropdown.text.text == "Shift")
+general2.modifierDropdown.scripts.OnClick(general2.modifierDropdown)
+check("the dropdown opens its list", general2.modifierDropdown.list.shown and #general2.modifierDropdown.rows == 3)
+general2.modifierDropdown.scripts.OnClick(general2.modifierDropdown)
+check("clicking it again closes the list", not general2.modifierDropdown.list.shown)
+pick(general2.modifierDropdown, "CTRL")
+check("modifier switches to Ctrl", ns.db.wheelModifier == "CTRL" and general2.modifierDropdown.text.text == "Ctrl" and not general2.modifierDropdown.list.shown)
+Charades_Wheel("down"); cursor = { wheelCenterX, wheelCenterY }
+mods.shift = true; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("Shift does nothing with Ctrl chosen", not CharadesWheel.arrangeIcon.shown)
+mods.shift = false; mods.ctrl = true; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("Ctrl shows the icons", CharadesWheel.arrangeIcon.shown and CharadesWheel.settingsIcon.shown)
+mods.ctrl = false; CharadesWheel:Hide()
+pick(general2.modifierDropdown, "SHIFT")
+check("modifier back to Shift", ns.db.wheelModifier == "SHIFT")
+
+check("arrange icon path", ns.IconPath("@arrange") == "Interface\\AddOns\\Charades\\Icons\\arrange")
+-- a single backslash in a texture path (as in "\a" or "\I") silently breaks the texture in game
+local function hasSingleBackslash(path) return (path:gsub("\\\\", "")):find("\\", 1, true) ~= nil end
+-- the files are read as source text, where a correct path shows doubled backslashes
+check("single backslash check works", hasSingleBackslash([[Interface\\AddOns\\x]]) == false and hasSingleBackslash([[Interface\AddOns\x]]) == true)
+local badPath
+for _, f in ipairs({ "Actions.lua", "Charades.lua", "Core.lua", "Editor.lua", "General.lua", "Icons.lua", "KeyBindings.lua", "MinimapMenu.lua", "Panel.lua", "Secure.lua", "SequencePanel.lua", "Transfer.lua", "Wheel.lua" }) do
+  local text = io.open(f):read("*a")
+  for path in text:gmatch('"(Interface[^"]*)"') do if hasSingleBackslash(path) then badPath = f .. ": " .. path end end
+end
+check("texture paths use double backslashes", badPath == nil)
+
+-- export and import keep the arrangement; bad values are dropped
+local exported = ns.ExportData(ns.data)
+check("export has wheel angles", exported:find('"wheelAngle": 270', 1, true) ~= nil)
+local imported = ns.ImportData(exported)
+check("import keeps wheel angles", imported and imported.categories[1].wheelAngle == 270 and imported.categories[2].wheelAngle == 180)
+local bad = ns.ImportData((exported:gsub('"wheelAngle": 270', '"wheelAngle": 17')))
+check("import drops a bad angle", bad and bad.categories[1].wheelAngle == nil)
+
+-- reset, combat, slash command and General page button
+ns.ArrangeWheel()
+CharadesWheel.arrangeBar.reset.scripts.OnClick(CharadesWheel.arrangeBar.reset)
+check("reset puts built-in categories back to their default places", catA.wheelAngle == ns.FindDefaultCategory(catA.defaultId).wheelAngle and catB.wheelAngle == nil)
+local offGrid = false
+for _, w in ipairs(all) do if rawget(w, "index") and rawget(w, "style") == "normal" and w.shown and rawget(w, "angle") then
+  local r = (w.angle % 360) % 15; if r > 0.01 and r < 14.99 then offGrid = true end
+end end
+check("reset layout sits on the same 15 degree grid as dragging", not offGrid)
+CharadesWheel:Hide()
+inCombat = true
+ns.ArrangeWheel(); check("no arranging in combat", not CharadesWheel.shown and last():find("combat") ~= nil)
+inCombat = false
+SlashCmdList.CHARADES("wheel"); check("/charades wheel arranges", CharadesWheel.shown and CharadesWheel.arrangeBar.shown)
+CharadesWheel:Hide()
+ns.OpenEditor()
+CreateFrame("Frame", "SettingsPanel"); SettingsPanel:Show()
+registered:Hide()
+ns.editor.arrangeButton.scripts.OnClick(ns.editor.arrangeButton)
+check("editor button arranges", CharadesWheel.shown and CharadesWheel.arrangeBar.shown)
+check("options window hidden while arranging", not SettingsPanel.shown)
+CharadesWheel.arrangeBar.done.scripts.OnClick(CharadesWheel.arrangeBar.done)
+check("options not reopened in the same frame", not registered.shown)
+runNextFrame()
+check("options come back after Done", registered.shown)
+SettingsPanel = nil
+CharadesWheel:Hide()
+
+-- Try button in the editor runs the typed action, through the secure overlay for chat
+ns.OpenEditor()
+ns.editor.categoryRows[3].scripts.OnClick(ns.editor.categoryRows[3])
+local tryButton = ns.editor.tryButton
+ns.editor.actionInput:SetText("/roar")
+tryButton.scripts.OnClick(tryButton, "LeftButton"); check("try runs an emote", last() == "EMOTE:ROAR")
+check("try is not remembered in recent", #ns.RecentActions() == 0)
+ns.CancelSequence()
+ns.editor.actionInput:SetText("Zkouška | Test")
+tryButton.scripts.OnEnter(tryButton)
+check("try is covered for chat", CharadesSecureOverlay.shown and CharadesSecureOverlay.owner == tryButton)
+secureClick(CharadesSecureOverlay, "LeftButton")
+check("try sends chat", last() == "MACRO:/s Zkouška" or last() == "MACRO:/s Test")
+CharadesSecureOverlay.scripts.OnLeave(CharadesSecureOverlay)
+ns.editor.actionInput:SetText("")
+tryButton.scripts.OnClick(tryButton, "LeftButton"); check("try with nothing typed", ns.editor.status.text:find("to try") ~= nil)
 
 -- editor, picker, add free text item
 ns.OpenEditor()
@@ -453,13 +939,12 @@ check("game search multiple words", tonumber(CharadesIconPicker.info.text:match(
 CharadesIconPicker:Hide()
 
 -- profiles
-local profileCheck
-for _, w in ipairs(all) do if rawget(w, "parent") == ns.generalPage and rawget(w, "get") == ns.IsUsingOwnProfile then profileCheck = w end end
-profileCheck.checked = true; profileCheck.scripts.OnClick(profileCheck)
+local profileDropdown = ns.generalPage.profileDropdown
+pick(profileDropdown, "CHARACTER")
 check("own profile copied", ns.data ~= CharadesDB.shared and #ns.data.categories[2].items == 5)
 table.remove(ns.data.categories, 1)
 check("isolated", #CharadesDB.shared.categories == #ns.data.categories + 1)
-profileCheck.checked = false; profileCheck.scripts.OnClick(profileCheck)
+pick(profileDropdown, "SHARED")
 check("back to shared", ns.data == CharadesDB.shared and CharadesCharDB.data ~= nil)
 
 -- export/import roundtrip
@@ -488,11 +973,14 @@ StaticPopupDialogs.CHARADES_RESET.OnAccept()
 check("reset", #ns.data.categories == 5 and ns.data.favorites[1] == "/sit" and ns.data.categories[1].title == "Social" and ns.data.categories[3].title == "Rest" and #ns.data.categories[3].items == 6)
 -- fresh install
 CharadesDB = nil; CharadesCharDB = nil; ns.InitDatabase()
-check("fresh defaults", #ns.data.categories == 5 and ns.data.categories[2].items[1].action == "/dance" and ns.data.version == 8 and ns.data.categories[2].items[1].label == "Dance" and ns.data.categories[2].items[1].icon == "@dance")
+check("fresh defaults", #ns.data.categories == 5 and ns.data.categories[2].items[1].action == "/dance" and ns.data.version == 9 and ns.data.categories[2].items[1].label == "Dance" and ns.data.categories[2].items[1].icon == "@dance")
+local defaultPlaces = {}
+for _, c in ipairs(ns.data.categories) do defaultPlaces[c.defaultId] = c.wheelAngle end
+check("fresh defaults have their wheel places", defaultPlaces.signals == 300 and defaultPlaces.reactions == 285 and defaultPlaces.greetings == 60 and defaultPlaces.moods == 75 and defaultPlaces.other == 90)
 -- v3 data gets default icons once, but keeps removed ones removed afterwards
 CharadesDB = { shared = { version = 3, favorites = {}, categories = { { title = "Nálady", defaultId = "moods", items = { { label = "T", action = "/dance" }, { label = "X", action = "/custom" } } } } } }
 CharadesCharDB = nil; ns.InitDatabase()
-check("v3 -> v7 icons", ns.data.categories[1].items[1].icon == "@dance" and ns.data.categories[1].items[2].icon == nil and ns.data.version == 8)
+check("v3 -> v7 icons", ns.data.categories[1].items[1].icon == "@dance" and ns.data.categories[1].items[2].icon == nil and ns.data.version == 9)
 check("custom label kept", ns.data.categories[1].items[1].label == "T" and ns.data.categories[1].title == "Moods")
 ns.data.categories[1].items[1].icon = false; ns.InitDatabase()
 check("removed icon stays removed", ns.data.categories[1].items[1].icon == false)
@@ -518,7 +1006,7 @@ check("bundled icon path", ns.IconPath("@wave") == "Interface\\AddOns\\Charades\
 check("subcategory registered", subpage ~= nil)
 local generalChecks = 0
 for _, w in ipairs(all) do if rawget(w, "parent") == ns.generalPage and rawget(w, "get") then generalChecks = generalChecks + 1 end end
-check("general page has 6 options", generalChecks == 6)
+check("general page has 7 on/off options", generalChecks == 7)
 ns.generalPage:Show()
 local hideCheck
 for _, w in ipairs(all) do if rawget(w, "parent") == ns.generalPage and rawget(w, "get") and w.get() == false and w.checked == false then hideCheck = w end end
@@ -548,4 +1036,748 @@ InCombatLockdown = function() return true end
 wheelBtn.scripts.OnClick(wheelBtn, "LeftButton")
 check("combat refused", subpage.status.text:find("combat") ~= nil)
 InCombatLockdown = function() return false end
+-- Sequences waiting for you: /queue, Continue, Cancel, the sequence panel
+ns.CancelSequence()
+timers = {}
+local panelS = CharadesSequencePanel
+ns.db.sequencePanel = "NEEDED"
+ns.RunAction("/dance; /wait 1; /bow")
+check("When needed: hidden for emotes only", not panelS.shown)
+ns.CancelSequence()
+
+ns.RunAction("/wave; /queue /bow; /queue Bye")
+check("/queue: the first step runs", last() == "EMOTE:WAVE")
+check("When needed: shown from the start when a step will wait", panelS.shown and panelS.title.text ~= "")
+check("/queue: no timer runs it", ns.GetSequence().steps[2].status == "waiting")
+timers[#timers].fn()
+check("/queue: an emote waits for you too", ns.GetSequence().steps[2].status == "ready" and last() == "EMOTE:WAVE" and panelS.state.text == "Waiting for you")
+check("panel shows the waiting step", panelS.continue.shown and panelS.continue.action == "/bow")
+panelS.continue.scripts.OnClick(panelS.continue, "LeftButton")
+check("Continue runs the waiting emote", last() == "EMOTE:BOW" and ns.GetSequence().index == 3)
+SetBinding("F9", "CHARADES_CONTINUE"); ns.UpdateSecureKeys()
+check("Continue key clicks the secure button", overrides["F9"] ~= nil and overrides["F9"].name == "CharadesSecureKeys" and overrides["F9"].button == "Continue")
+secureClick(CharadesSecureKeys, "Continue")
+check("Continue before the pause ends sends the chat at once", last() == "MACRO:/s Bye" and ns.GetSequence().done)
+check("When needed: hidden once nothing waits", not panelS.shown)
+SetBinding("F9"); ns.UpdateSecureKeys()
+
+-- using the same action again continues it; the panel's Continue is covered for chat text
+ns.RunAction("/wave; /queue Hello there")
+timers[#timers].fn()
+ns.RunAction("/wave; /queue Hello there")
+check("using the action again continues (insecure: chat needs a click)", ns.GetSequence().steps[2].note == "needs a click or key")
+panelS.continue.scripts.OnEnter(panelS.continue)
+check("the panel's Continue gets the secure button", CharadesSecureOverlay.shown and CharadesSecureOverlay.owner == panelS.continue)
+secureClick(CharadesSecureOverlay, "LeftButton")
+check("Continue through the secure button sends the chat", last() == "MACRO:/s Hello there" and ns.GetSequence().done)
+CharadesSecureOverlay.scripts.OnLeave(CharadesSecureOverlay)
+
+-- the tooltip of Continue goes away with the button after the last step
+local tooltipOwner
+GameTooltip.SetOwner = function(self, owner) tooltipOwner = owner; self.shown = true end
+GameTooltip.IsOwned = function(self, widget) return tooltipOwner == widget end
+GameTooltip.Hide = function(self) self.shown = false; tooltipOwner = nil end
+ns.RunAction("/wave; /queue /bow"); timers[#timers].fn()
+panelS.continue.scripts.OnEnter(panelS.continue)
+check("Continue shows its tooltip", GameTooltip.shown and tooltipOwner == panelS.continue)
+panelS.continue.scripts.OnClick(panelS.continue, "LeftButton")
+check("the tooltip hides with the button after the last step", not GameTooltip.shown)
+CharadesSecureOverlay.scripts.OnLeave(CharadesSecureOverlay)
+
+-- Cancel
+ns.RunAction("/wave; /queue /bow; /dance")
+panelS.cancel.scripts.OnClick(panelS.cancel)
+check("Cancel stops the sequence", ns.GetSequence() == nil and not panelS.shown)
+Charades_CancelSequence()
+
+-- the other modes
+ns.db.sequencePanel = "RUNNING"
+ns.RunAction("/dance; /wait 1; /bow")
+check("While running: shown for emotes too", panelS.shown and panelS.state.text == "Running")
+timers[#timers].fn()
+check("While running: Done stays for a moment", panelS.shown and panelS.state.text == "Done")
+ns.CancelSequence()
+check("While running: hidden when nothing runs", not panelS.shown)
+ns.db.sequencePanel = "ALWAYS"; ns.RefreshSequencePanel()
+check("Always: one line when idle", panelS.shown and panelS.state.text == "Idle" and not panelS.continue.shown)
+ns.db.sequencePanel = "NEEDED"; ns.RefreshSequencePanel()
+
+-- General page: mode button and sound
+local general3 = ns.generalPage
+general3.scripts.OnShow(general3)
+check("mode dropdown shows When needed", general3.sequencePanelDropdown.text.text == "When needed")
+pick(general3.sequencePanelDropdown, "RUNNING")
+check("mode switches to While running", ns.db.sequencePanel == "RUNNING")
+pick(general3.sequencePanelDropdown, "NEEDED")
+check("mode back to When needed", ns.db.sequencePanel == "NEEDED")
+local played = 0
+PlaySound = function() played = played + 1 end
+ns.RunAction("/wave; /queue /bow"); timers[#timers].fn()
+check("a soft sound when a step waits", played == 1)
+ns.db.sequenceSound = false
+ns.RunAction("/wave; /queue /bow"); timers[#timers].fn()
+check("no sound when turned off", played == 1)
+ns.db.sequenceSound = true; ns.CancelSequence(); PlaySound = nil
+
+-- moving the panel while arranging; it is kept from the nearest corner; Reset layout resets it
+ns.ArrangeWheel()
+check("arranging shows the panel with an example", panelS.shown and panelS.title.text == "Example" and panelS.moveHint.shown)
+rawset(panelS, "px", -990); rawset(panelS, "py", 0)
+panelS.scripts.OnDragStop(panelS)
+local pos = ns.db.sequencePanelPosition
+check("position kept from the top left corner", pos and pos.point == "TOPLEFT" and pos.x == 10 and pos.y == 1000 - 1080)
+rawset(panelS, "px", 900); rawset(panelS, "py", -900)
+panelS.scripts.OnDragStop(panelS)
+pos = ns.db.sequencePanelPosition
+check("position kept from the bottom right corner", pos and pos.point == "BOTTOMRIGHT")
+CharadesWheel.arrangeBar.reset.scripts.OnClick(CharadesWheel.arrangeBar.reset)
+check("Reset layout resets the panel position", ns.db.sequencePanelPosition == nil)
+CharadesWheel:Hide()
+check("after arranging the panel hides again", not panelS.shown)
+
+-- themes: the wheel and the sequence panel take the look of the chosen theme
+local general4 = ns.generalPage
+general4.scripts.OnShow(general4)
+check("Modern is the default theme", general4.themeDropdown.text.text == "Modern" and ns.Theme().name == "Modern")
+pick(general4.themeDropdown, "BLIZZARD")
+check("theme switches to Blizzard", ns.db.theme == "BLIZZARD" and general4.themeDropdown.text.text == "Blizzard")
+cursor = { 500, 400 }; Charades_Wheel("down"); CharadesWheel:Hide()
+ns.RunAction("/wave; /queue /bow"); timers[#timers].fn()
+pick(general4.themeDropdown, "MODERN")
+check("theme switches to Modern", ns.db.theme == "MODERN")
+cursor = { 500, 400 }; Charades_Wheel("down")
+local favNodeM
+for _, w in ipairs(all) do if rawget(w, "index") == 1 and rawget(w, "parent") == CharadesWheel and w.shown then favNodeM = w end end
+local otherStripe = false
+for _, w in ipairs(all) do if rawget(w, "parent") == CharadesWheel and rawget(w, "index") and rawget(w, "index") ~= 1 and w.shown and rawget(w, "stripe") and w.stripe.shown then otherStripe = true end end
+check("Modern: the open category has the blue stripe", favNodeM.stripe.shown and not otherStripe)
+CharadesWheel:Hide()
+panelS.continue.scripts.OnMouseDown(panelS.continue); panelS.continue.scripts.OnMouseUp(panelS.continue)
+pick(general4.themeDropdown, "CLASSIC")
+check("theme to Classic", ns.db.theme == "CLASSIC")
+pick(general4.themeDropdown, "MODERN")
+ns.CancelSequence()
+ns.db.theme = "NOPE"
+check("an unknown theme falls back to Modern", ns.Theme().name == "Modern")
+ns.db.theme = "MODERN"
+
+do
+-- icon picker: a scroll bar when the icons do not fit
+ns.OpenIconPicker(UIParent, function() end)
+local pickerFrame = CharadesIconPicker
+pickerFrame.search:SetText("")
+local bar = pickerFrame.scrollBar
+check("icon picker shows a scroll bar", bar.shown and bar.thumb.h ~= nil)
+local firstBefore = pickerFrame.cells[1].icon
+cursor = { 500, -5000 }
+bar.scripts.OnMouseDown(bar)
+check("clicking the track below the thumb pages down", pickerFrame.cells[1].icon ~= firstBefore)
+cursor = { 500, 5000 }
+bar.scripts.OnMouseDown(bar)
+check("clicking above the thumb pages back up", pickerFrame.cells[1].icon == firstBefore)
+pickerFrame.scripts.OnMouseWheel(pickerFrame, -1)
+check("the mouse wheel still scrolls", pickerFrame.cells[1].icon ~= firstBefore)
+pickerFrame.search:SetText("sleep")
+check("no scroll bar when the icons fit", not bar.shown)
+pickerFrame:Hide()
+
+-- editor: move and delete buttons in the category rows
+ns.OpenEditor()
+local rowsE = ns.editor.categoryRows
+check("Favorites row has no move or delete buttons", not rowsE[1].up.shown and not rowsE[1].delete.shown)
+check("category rows have them", rowsE[2].up.shown and rowsE[2].down.shown and rowsE[2].delete.shown)
+local firstTitle, secondTitle = ns.data.categories[1].title, ns.data.categories[2].title
+rowsE[2].down.scripts.OnClick(rowsE[2].down)
+check("down moves the category", ns.data.categories[1].title == secondTitle and ns.data.categories[2].title == firstTitle)
+rowsE[3].up.scripts.OnClick(rowsE[3].up)
+check("up moves it back", ns.data.categories[1].title == firstTitle)
+popup = nil
+rowsE[2].delete.scripts.OnClick(rowsE[2].delete)
+check("delete asks first", popup and popup.name == "CHARADES_DELETE_CATEGORY" and popup.data == 1)
+
+-- Restore sits in the item list header, only for built-in categories
+local restoreButton = ns.editor.resetCategoryButton
+local function selectCategoryNamed(title)
+  for _, row in ipairs(ns.editor.categoryRows) do
+    if row.shown and row.categoryIndex and row.categoryIndex > 0 and ns.data.categories[row.categoryIndex].title == title then row.scripts.OnClick(row) end
+  end
+end
+ns.editor.categoryRows[1].scripts.OnClick(ns.editor.categoryRows[1])
+check("no Restore for Favorites", not restoreButton.shown)
+local builtIn, custom
+for _, c in ipairs(ns.data.categories) do if c.defaultId and ns.FindDefaultCategory(c.defaultId) then builtIn = builtIn or c.title elseif not c.defaultId then custom = custom or c.title end end
+selectCategoryNamed(builtIn)
+check("Restore shown for a built-in category", restoreButton.shown)
+selectCategoryNamed(custom)
+check("no Restore for an own category", not restoreButton.shown)
+
+-- editor: the category name field, New and Rename
+ns.OpenEditor()
+local edU = ns.editor
+local function categoryRow(title)
+  for _, row in ipairs(edU.categoryRows) do
+    if row.shown and row.categoryIndex and row.categoryIndex > 0 and ns.data.categories[row.categoryIndex] and ns.data.categories[row.categoryIndex].title == title then return row end
+  end
+end
+local someTitle = ns.data.categories[2].title
+categoryRow(someTitle).scripts.OnClick(categoryRow(someTitle))
+check("selecting a category fills its name", edU.categoryInput.text == someTitle)
+edU.categoryInput:SetText(someTitle .. " X"); edU.categoryInput.scripts.OnEnterPressed(edU.categoryInput)
+check("Enter renames the selected category", ns.data.categories[2].title == someTitle .. " X")
+ns.data.categories[2].title = someTitle
+local countBefore = #ns.data.categories
+categoryRow(someTitle).scripts.OnClick(categoryRow(someTitle))
+for _, w in ipairs(all) do if rawget(w, "parent") == edU and w.text == "New" and w.scripts.OnClick then w.scripts.OnClick(w) end end
+check("New with the selected name in the field makes \"New category\"", #ns.data.categories == countBefore + 1 and ns.data.categories[#ns.data.categories].title == "New category")
+table.remove(ns.data.categories); ns.RefreshAll()
+
+-- editor: one Add / Save button and New item
+categoryRow(someTitle).scripts.OnClick(categoryRow(someTitle))
+check("the button says Add with nothing selected", edU.addButton.text == "Add")
+edU.itemRows[1].scripts.OnClick(edU.itemRows[1], "LeftButton")
+check("the button says Save for a selected item", edU.addButton.text == "Save")
+edU.clearButton.scripts.OnClick(edU.clearButton)
+check("New item empties the form", edU.addButton.text == "Add" and edU.actionInput.text == "" and edU.clearButton.text == "New item")
+
+-- editor: placeholders
+check("empty fields show an example", edU.actionInput.placeholder.shown and edU.labelInput.placeholder.shown)
+edU.actionInput:SetText("/dance")
+check("the example goes away with text", not edU.actionInput.placeholder.shown)
+edU.actionInput:SetText("")
+check("help icon next to Action", edU.actionHelp ~= nil and edU.actionHelp.shown)
+
+-- editor: wheel limits and the item list scroll bar
+local bigC = { title = "Huge", items = {} }
+for i = 1, 30 do bigC.items[i] = { label = "I" .. i, action = "/wave" .. i } end
+table.insert(ns.data.categories, bigC); ns.RefreshAll()
+categoryRow("Huge").scripts.OnClick(categoryRow("Huge"))
+check("too many items: the wheel note", edU.listTitle.text:find("first 24") ~= nil)
+check("long list: scroll bar", edU.itemScrollBar.shown)
+local firstRowLabel = edU.itemRows[1].label.text
+cursor = { 500, -5000 }; edU.itemScrollBar.scripts.OnMouseDown(edU.itemScrollBar)
+check("scroll bar track pages the list", edU.itemRows[1].label.text ~= firstRowLabel)
+table.remove(ns.data.categories); ns.RefreshAll()
+edU.categoryRows[1].scripts.OnClick(edU.categoryRows[1])
+check("short list: no scroll bar", not edU.itemScrollBar.shown)
+
+-- Restore built-in categories: originals back, own categories and favorites kept
+local own = { title = "Mine only", items = { { label = "x", action = "/wave" } } }
+table.insert(ns.data.categories, own)
+local builtInIndex
+for index, c in ipairs(ns.data.categories) do if c.defaultId and ns.FindDefaultCategory(c.defaultId) then builtInIndex = builtInIndex or index end end
+local builtInId = ns.data.categories[builtInIndex].defaultId
+ns.data.categories[builtInIndex].items = {}
+local favoritesBefore = #ns.data.favorites
+check("Restore button next to Categories", edU.restoreBuiltInButton ~= nil and edU.restoreBuiltInButton.text == "Restore")
+popup = nil
+edU.restoreBuiltInButton.scripts.OnClick(edU.restoreBuiltInButton)
+check("Restore asks first", popup and popup.name == "CHARADES_RESTORE_BUILTIN")
+StaticPopupDialogs.CHARADES_RESTORE_BUILTIN.OnAccept()
+local restoredOk, ownKept = false, false
+for _, c in ipairs(ns.data.categories) do
+  if c.defaultId == builtInId and #c.items > 0 then restoredOk = true end
+  if c == own then ownKept = true end
+end
+check("built-in category gets its items back", restoredOk)
+check("own category and favorites stay", ownKept and #ns.data.favorites == favoritesBefore)
+local everyDefault = true
+for _, default in ipairs(ns.DefaultCategories) do
+  local present = false
+  for _, c in ipairs(ns.data.categories) do if c.defaultId == default.id then present = true end end
+  if not present then everyDefault = false end
+end
+check("deleted built-in categories come back", everyDefault)
+for index = #ns.data.categories, 1, -1 do if ns.data.categories[index] == own then table.remove(ns.data.categories, index) end end
+ns.RefreshAll()
+
+-- General: Use an item, Preview
+local generalU = ns.generalPage
+generalU.scripts.OnShow(generalU)
+check("Use an item shows Release the key", generalU.useDropdown.text.text == "Release the key")
+pick(generalU.useDropdown, "CLICK")
+check("Use an item: Left click", ns.db.wheelConfirmClick == true)
+pick(generalU.useDropdown, "RELEASE")
+check("Use an item: back to release", ns.db.wheelConfirmClick == false)
+local logCount = #log
+generalU.previewButton.scripts.OnClick(generalU.previewButton)
+check("Preview opens the wheel without arranging", CharadesWheel.shown and not CharadesWheel.arrangeBar.shown and not CharadesSecureWheel.shown)
+CharadesWheelCatcher.scripts.OnMouseDown(CharadesWheelCatcher, "LeftButton")
+check("a click closes the preview without running anything", not CharadesWheel.shown and #log == logCount)
+
+-- the larger action editor: one step per line
+check("action to lines", ns.ActionToLines("/bow; /wait 1; Hello there") == "/bow\n/wait 1\nHello there")
+check("lines to action", ns.LinesToAction("/bow\n\n/wait 1\nHello there; /wave\n") == "/bow; /wait 1; Hello there; /wave")
+check("steps on lines, variants stay as written", ns.ActionToLines("Hi; /wave | Hello; /bow") == "Hi\n/wave | Hello\n/bow")
+check("and back the same", ns.LinesToAction(ns.ActionToLines("Hi; /wave | Hello; /bow")) == "Hi; /wave | Hello; /bow")
+check("an escaped pipe survives the round trip", ns.LinesToAction(ns.ActionToLines("/e a \\| b")) == "/e a \\| b")
+check("a link survives the round trip", ns.LinesToAction(ns.ActionToLines("/s |cff0070dd|Hitem:1|h[A]|h|r")) == "/s |cff0070dd|Hitem:1|h[A]|h|r")
+ns.OpenEditor()
+ns.editor.categoryRows[2].scripts.OnClick(ns.editor.categoryRows[2])
+ns.editor.actionInput:SetText("/bow; Hi")
+ns.editor.expandButton.scripts.OnClick(ns.editor.expandButton)
+check("Edit... opens the large field with one step per line", CharadesTransfer.shown and CharadesTransfer.title.text == "Edit action" and CharadesTransfer.input.text == "/bow\nHi" and CharadesTransfer.doneButton.shown and not CharadesTransfer.importButton.shown)
+CharadesTransfer.input:SetText("/bow\n/wait 2\nHi\n/wave")
+CharadesTransfer.doneButton.scripts.OnClick(CharadesTransfer.doneButton)
+check("Done puts the steps back into the Action field", ns.editor.actionInput.text == "/bow; /wait 2; Hi; /wave" and not CharadesTransfer.shown)
+ns.ShowExport()
+check("export has no Done button", not CharadesTransfer.doneButton.shown and CharadesTransfer.title.text == "Export")
+CharadesTransfer:Hide()
+ns.editor.actionInput:SetText("")
+
+-- wheel fans: columns fill up to 8, adding an item moves nothing else
+local function fanPositions(n)
+  local c = { title = "Grow", items = {} }
+  for i = 1, n do c.items[i] = { label = "G" .. i, action = "/wave" } end
+  table.insert(ns.data.categories, c)
+  cursor = { 500, 400 }; Charades_Wheel("down")
+  local node
+  for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "index") and l and l.text == "Grow" and w.shown then node = w end end
+  cursor = { 500 + node.x, 400 + node.y }; CharadesWheel.scripts.OnUpdate(CharadesWheel); clockShift = clockShift + 1; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  local pos = {}
+  for _, w in ipairs(all) do if rawget(w, "labelText") and w.shown and rawget(w, "parent") == CharadesWheel and not rawget(w, "index") then pos[w.labelText] = { x = w.x, y = w.y } end end
+  CharadesWheel:Hide(); table.remove(ns.data.categories)
+  return pos
+end
+local p9, p10 = fanPositions(9), fanPositions(10)
+local moved = false
+for i = 1, 9 do local a, b = p9["G" .. i], p10["G" .. i]; if math.abs(a.x - b.x) > 0.01 or math.abs(a.y - b.y) > 0.01 then moved = true end end
+check("adding an item to a two-column fan moves nothing else", not moved)
+check("the first column stays full", math.abs(p10.G1.x - p10.G8.x) < 130 and math.abs(p10.G9.x - p10.G1.x) > 100)
+check("later columns start level with the first", math.abs(p10.G9.y - p10.G1.y) < 0.01)
+
+-- editor: lines where the wheel starts a new column, and where it ends
+local colC = { title = "Cols", items = {} }
+for i = 1, 26 do colC.items[i] = { label = "C" .. i, action = "/wave" .. i } end
+table.insert(ns.data.categories, colC); ns.RefreshAll()
+ns.OpenEditor()
+for _, row in ipairs(ns.editor.categoryRows) do if row.shown and row.categoryIndex == #ns.data.categories then row.scripts.OnClick(row) end end
+local rowsI = ns.editor.itemRows
+check("no line above the first item", not rowsI[1].divider.shown)
+check("a line where column 2 starts", rowsI[9].divider.shown and rowsI[9].dividerLabel.text:find("wheel column 2") ~= nil)
+check("no line inside a column", not rowsI[5].divider.shown and not rowsI[10].divider.shown)
+cursor = { 5000, 400 } -- over the item list
+ns.editor.scripts.OnMouseWheel(ns.editor, -20)
+local endLine, column3
+for _, row in ipairs(rowsI) do
+  if row.shown and row.index == 25 then endLine = row end
+  if row.shown and row.index == 17 then column3 = row end
+end
+check("a line where the wheel ends", endLine ~= nil and endLine.divider.shown and endLine.dividerLabel.text:find("not in the wheel") ~= nil)
+check("column 3 marked", column3 ~= nil and column3.dividerLabel.text:find("wheel column 3") ~= nil)
+table.remove(ns.data.categories); ns.RefreshAll()
+
+-- arranging shows the same ring as the wheel; few categories still get a roomy ring
+for _, c in ipairs(ns.data.categories) do c.wheelAngle = nil end
+cursor = { 500, 400 }; Charades_Wheel("down")
+local wheelRadius
+for _, w in ipairs(all) do if rawget(w, "index") and rawget(w, "style") == "normal" and w.shown and rawget(w, "radius") then wheelRadius = w.radius end end
+CharadesWheel:Hide()
+ns.ArrangeWheel()
+local arrangeRadiusSeen
+for _, w in ipairs(all) do if rawget(w, "index") and rawget(w, "style") == "normal" and w.shown and rawget(w, "radius") then arrangeRadiusSeen = w.radius end end
+CharadesWheel:Hide()
+check("arranging uses the same ring as the wheel", wheelRadius and arrangeRadiusSeen and math.abs(wheelRadius - arrangeRadiusSeen) < 0.01)
+check("a few categories still get a roomy ring", wheelRadius >= 150)
+end
+
+do
+-- icon colours: tile under the glyph, picked colours, Modern draws them flat
+ns.db.theme = "CLASSIC"
+local holder = CreateFrame("Frame")
+local iconTex = holder:CreateTexture()
+ns.SetIcon(iconTex, "@wave")
+local tileTex
+for _, w in ipairs(all) do if rawget(w, "parent") == holder and w ~= iconTex then tileTex = w end end
+check("bundled icon: glyph on top", iconTex.tex and iconTex.tex:find("glyph\\wave$") ~= nil)
+check("bundled icon: tinted tile under it", tileTex and tileTex.shown and tileTex.tex and tileTex.tex:find("tile$") ~= nil and tileTex.vertex ~= nil)
+local ownR = tileTex.vertex[1]
+ns.SetIcon(iconTex, "@wave", "6e2048")
+check("a picked colour tints the tile", math.abs(tileTex.vertex[1] - math.min(1, (0x6e / 255) * 1.6)) < 0.001 and tileTex.vertex[1] ~= ownR)
+ns.db.theme = "MODERN"; ns.SetIcon(iconTex, "@wave", "6e2048")
+check("Modern: a flat square instead of the shaded tile", tileTex.colorTex ~= nil and math.abs(tileTex.colorTex[1] - 0x6e / 255) < 0.001)
+ns.db.theme = "CLASSIC"
+ns.SetIcon(iconTex, "@wave", "none")
+check("no colour: the glyph alone, no tile", iconTex.tex:find("glyph\\wave$") ~= nil and not tileTex.shown)
+ns.SetIcon(iconTex, "INV_Misc_Bone_HumanSkull_01", "6e2048")
+check("game icon: the picture itself, the colour as a frame", iconTex.tex:find("INV_Misc_Bone_HumanSkull_01") ~= nil and tileTex.shown and tileTex.colorTex ~= nil)
+ns.SetIcon(iconTex, "INV_Misc_Bone_HumanSkull_01")
+check("game icon without a colour: no frame", not tileTex.shown)
+ns.SetIcon(iconTex, nil)
+check("no icon: both hidden", not iconTex.shown and not tileTex.shown)
+
+-- editor: picking colours for an item and a category
+ns.OpenEditor()
+local edC = ns.editor
+local catIndex
+for _, row in ipairs(edC.categoryRows) do if row.shown and row.categoryIndex and row.categoryIndex > 0 then catIndex = catIndex or row.categoryIndex; if row.categoryIndex == catIndex then row.scripts.OnClick(row) end end end
+local swatchC = edC.categoryIconButton.swatch
+swatchC.scripts.OnClick(swatchC, "LeftButton")
+check("the swatch opens the palette", CharadesColorPalette.shown and #CharadesColorPalette.swatches == 18)
+local wave = ns.ICON_COLORS.wave
+check("the palette starts with the icons' own colours", CharadesColorPalette.swatches[1].color == string.format("%02x%02x%02x", math.floor(wave[1] * 255 + 0.5), math.floor(wave[2] * 255 + 0.5), math.floor(wave[3] * 255 + 0.5)))
+CharadesColorPalette.swatches[8].scripts.OnClick(CharadesColorPalette.swatches[8])
+check("a palette colour is saved on the category", ns.data.categories[catIndex].iconColor == "6e2048" and not CharadesColorPalette.shown)
+swatchC.scripts.OnClick(swatchC, "LeftButton")
+CharadesColorPalette.noneButton.scripts.OnClick(CharadesColorPalette.noneButton)
+check("None leaves only the symbol", ns.data.categories[catIndex].iconColor == "none")
+check("None survives export and import", ns.ImportData(ns.ExportData(ns.data)).categories[catIndex].iconColor == "none")
+swatchC.scripts.OnClick(swatchC, "RightButton")
+check("right-click returns to the icon's own colour", ns.data.categories[catIndex].iconColor == nil)
+edC.clearButton.scripts.OnClick(edC.clearButton)
+local swatchI = edC.itemIconButton.swatch
+swatchI.scripts.OnClick(swatchI, "LeftButton")
+CharadesColorPalette.swatches[2].scripts.OnClick(CharadesColorPalette.swatches[2])
+edC.labelInput:SetText("Coloured"); edC.actionInput:SetText("/colourtest")
+edC.addButton.scripts.OnClick(edC.addButton)
+local added
+for _, item in ipairs(ns.data.categories[catIndex].items) do if item.action == "/colourtest" then added = item end end
+check("Add saves the item's colour", added and added.iconColor == "0f3a41")
+local exportedC = ns.ExportData(ns.data)
+check("export has the colour", exportedC:find('"iconColor": "0f3a41"', 1, true) ~= nil)
+local importedC = ns.ImportData(exportedC)
+local importedItem
+for _, c in ipairs(importedC.categories) do for _, item in ipairs(c.items) do if item.action == "/colourtest" then importedItem = item end end end
+check("import keeps the colour", importedItem and importedItem.iconColor == "0f3a41")
+local badC = ns.ImportData((exportedC:gsub('"iconColor": "0f3a41"', '"iconColor": "nope"')))
+local badItem
+for _, c in ipairs(badC.categories) do for _, item in ipairs(c.items) do if item.action == "/colourtest" then badItem = item end end end
+check("import drops a bad colour", badItem and badItem.iconColor == nil)
+for index = #ns.data.categories[catIndex].items, 1, -1 do if ns.data.categories[catIndex].items[index] == added then table.remove(ns.data.categories[catIndex].items, index) end end
+ns.RefreshAll()
+ns.db.theme = "MODERN"
+end
+
+do
+-- the 100 new icons are in the picker, with their own colours
+local beer = false
+for _, entry in ipairs(ns.CustomIcons) do if entry[1] == "beer" then beer = true end end
+check("new icons are listed", beer and #ns.CustomIcons >= 276)
+check("new icons have their own colour", ns.ICON_COLORS.beer ~= nil and ns.ICON_COLORS.crown ~= nil and ns.ICON_COLORS.note ~= nil)
+ns.OpenIconPicker(UIParent, function() end)
+CharadesIconPicker.charadesTab.scripts.OnClick(CharadesIconPicker.charadesTab)
+CharadesIconPicker.search:SetText("tavern")
+local found = false
+for _, cell in ipairs(CharadesIconPicker.cells) do if cell.shown and cell.icon == "@beer" then found = true end end
+check("new icons can be searched", found)
+CharadesIconPicker:Hide()
+end
+
+do
+-- review fixes
+-- 1. a favorite key with variants keeps the whole action (Recent, continuing)
+ns.CancelSequence(); ns.ClearRecent(); ns.db.showRecent = true
+SetBinding("F6", "CHARADES_FAV2")
+ns.data.favorites[2] = "(Hi; /queue /bow) | (Hello; /queue /bow)"; ns.UpdateSecureKeys()
+secureClick(CharadesSecureKeys, "Fav2")
+check("favorite key: Recent keeps the whole action", ns.RecentActions()[1] == ns.data.favorites[2])
+check("favorite key: the sequence belongs to the action", ns.GetSequence().action == ns.data.favorites[2])
+timers[#timers].fn()
+secureClick(CharadesSecureKeys, "Fav2")
+check("favorite key again continues the waiting step", last() == "EMOTE:BOW" and ns.GetSequence().done)
+ns.data.favorites[2] = "Ahoj"; SetBinding("F6"); ns.UpdateSecureKeys(); ns.CancelSequence(); ns.ClearRecent()
+
+-- 2. item links and colours are not variant separators
+check("an item link stays one variant", ns.VariantCount("/s Look |cff0070dd|Hitem:123|h[Sword]|h|r") == 1)
+check("a link next to a real separator", ns.VariantCount("/s |cff0070dd|Hitem:1|h[A]|h|r || /s B") == 2)
+check("the link is sent as it is", ns.SecureMacroFor(ns.PickVariant("/s Look |cff0070dd|Hitem:123|h[Sword]|h|r")) == "/s Look |cff0070dd|Hitem:123|h[Sword]|h|r")
+check("typed separators still work", ns.VariantCount("Hi || Hello") == 2 and ns.VariantCount("Hi | Hello") == 2)
+
+-- 3. a Continue whose macro the game did not run keeps the step waiting
+SetBinding("F9", "CHARADES_CONTINUE"); ns.UpdateSecureKeys()
+ns.RunAction("/wave; /queue Bye"); timers[#timers].fn()
+secureClick(CharadesSecureKeys, "Continue", true)
+check("failed Continue: the step still waits", ns.GetSequence().steps[2].status == "ready" and not ns.GetSequence().done)
+secureClick(CharadesSecureKeys, "Continue")
+check("the next Continue sends it", last() == "MACRO:/s Bye" and ns.GetSequence().done)
+SetBinding("F9"); ns.UpdateSecureKeys(); ns.CancelSequence()
+
+-- 4. the wheel always has room for 12 categories, with or without Recent
+local added = {}
+while #ns.data.categories < 13 do
+  local c = { title = "Fill" .. #ns.data.categories, items = { { label = "x", action = "/wave" } } }
+  table.insert(ns.data.categories, c); table.insert(added, c)
+end
+local function wheelCategories()
+  cursor = { 500, 400 }; Charades_Wheel("down")
+  local n = 0
+  for _, w in ipairs(all) do if rawget(w, "index") and rawget(w, "style") == "normal" and w.shown and rawget(w, "parent") == CharadesWheel then n = n + 1 end end
+  CharadesWheel:Hide()
+  return n
+end
+ns.ClearRecent()
+local without = wheelCategories()
+ns.RunAction("/wave")
+local with = wheelCategories()
+check("12 categories in the wheel without Recent", without == 12)
+check("still 12 once Recent has items", with == 12)
+for _, c in ipairs(added) do for i = #ns.data.categories, 1, -1 do if ns.data.categories[i] == c then table.remove(ns.data.categories, i) end end end
+ns.ClearRecent(); ns.RefreshAll()
+
+-- 5. the sequence panel shows steps as written
+check("escaped pipe shows as a pipe", ns.DisplayStep("a \001 b") == "a || b")
+check("a stray pipe is shown, not read as a code", ns.DisplayStep("x | y") == "x || y")
+check("links still show as links", ns.DisplayStep("|cffff0000red|r") == "|cffff0000red|r")
+end
+
+do
+-- arranging: click a category to reorder its actions; dragging categories closes them
+local realGetTime = GetTime
+local now = 9000
+GetTime = function() return now end
+local order = { title = "Order", items = {} }
+for i = 1, 5 do order.items[i] = { label = "O" .. i, action = "/wave" .. i } end
+table.insert(ns.data.categories, order)
+for _, c in ipairs(ns.data.categories) do c.wheelAngle = nil end
+ns.ArrangeWheel()
+local function arrangeNode(title)
+  for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "index") and l and l.text == title and w.shown and rawget(w, "parent") == CharadesWheel then return w end end
+end
+local function shownItemsByLabel()
+  local map = {}
+  for _, w in ipairs(all) do if rawget(w, "labelText") and w.shown and rawget(w, "parent") == CharadesWheel and not rawget(w, "index") then map[w.labelText] = w end end
+  return map
+end
+local orderNode = arrangeNode("Order")
+check("arranging starts without actions", next(shownItemsByLabel()) == nil)
+orderNode.scripts.OnClick(orderNode)
+local shown = shownItemsByLabel()
+check("clicking a category shows its actions", shown.O1 and shown.O5 and CharadesWheel.center.text == "Drag the actions")
+local log0 = #log
+shown.O1.scripts.OnClick(shown.O1)
+check("clicking an action while arranging runs nothing", #log == log0 and CharadesWheel.shown)
+-- drag O1 onto O3's place
+shown.O1.scripts.OnDragStart(shown.O1)
+cursor = { 500 + shown.O3.x, 400 + shown.O3.y }
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("the order follows the drag", order.items[3].label == "O1" and order.items[1].label == "O2")
+shown.O1.scripts.OnDragStop(shown.O1)
+check("only the order is kept", order.items[3].label == "O1" and #order.items == 5)
+orderNode.scripts.OnClick(orderNode)
+check("clicking the category again closes its actions", next(shownItemsByLabel()) == nil)
+orderNode.scripts.OnClick(orderNode)
+check("and opens them again", shownItemsByLabel().O1 ~= nil)
+-- dragging a category closes the actions; the click that comes with the drop opens nothing
+local otherNode = arrangeNode(ns.data.categories[1].title)
+otherNode.scripts.OnDragStart(otherNode)
+check("dragging a category closes the actions", next(shownItemsByLabel()) == nil)
+otherNode.scripts.OnDragStop(otherNode)
+otherNode.scripts.OnClick(otherNode)
+check("the drop does not open the actions", next(shownItemsByLabel()) == nil)
+now = now + 1
+otherNode.scripts.OnClick(otherNode)
+check("a later click does", next(shownItemsByLabel()) ~= nil)
+-- Favorites cannot be reordered here
+local favNodeA = arrangeNode("Favorites")
+now = now + 1
+favNodeA.scripts.OnClick(favNodeA)
+check("Favorites shows no actions to drag", next(shownItemsByLabel()) == nil)
+CharadesWheel:Hide()
+for i = #ns.data.categories, 1, -1 do if ns.data.categories[i] == order then table.remove(ns.data.categories, i) end end
+ns.RefreshAll()
+GetTime = realGetTime
+end
+
+do
+-- review fixes for reordering in the wheel
+local realGetTime = GetTime
+local now = 12000
+GetTime = function() return now end
+local cat = { title = "Follow", items = {} }
+for i = 1, 4 do cat.items[i] = { label = "F" .. i, action = "/follow" .. i } end
+table.insert(ns.data.categories, cat)
+for _, c in ipairs(ns.data.categories) do c.wheelAngle = nil end
+ns.RefreshAll()
+-- the editor has F3 selected
+ns.OpenEditor()
+for _, row in ipairs(ns.editor.categoryRows) do if row.shown and row.categoryIndex and ns.data.categories[row.categoryIndex] == cat then row.scripts.OnClick(row) end end
+ns.editor.itemRows[3].scripts.OnClick(ns.editor.itemRows[3], "LeftButton")
+check("the editor shows F3", ns.editor.labelInput.text == "F3")
+-- the wheel moves F1 onto F3's place, so F3 moves up
+ns.ArrangeWheel()
+local node
+for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "index") and l and l.text == "Follow" and w.shown and rawget(w, "parent") == CharadesWheel then node = w end end
+node.scripts.OnClick(node)
+local shown = {}
+for _, w in ipairs(all) do if rawget(w, "labelText") and w.shown and rawget(w, "parent") == CharadesWheel and not rawget(w, "index") then shown[w.labelText] = w end end
+shown.F1.scripts.OnDragStart(shown.F1)
+cursor = { 500 + shown.F3.x, 400 + shown.F3.y }
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+shown.F1.scripts.OnDragStop(shown.F1)
+check("F3 moved up in the list", cat.items[2].label == "F3")
+-- Reset layout with the actions open closes them
+CharadesWheel.arrangeBar.reset.scripts.OnClick(CharadesWheel.arrangeBar.reset)
+local anyItem = false
+for _, w in ipairs(all) do if rawget(w, "labelText") and w.shown and rawget(w, "parent") == CharadesWheel and not rawget(w, "index") then anyItem = true end end
+check("Reset layout closes the open actions", not anyItem)
+CharadesWheel:Hide()
+-- Save changes the item that was selected, not the one now at its old place
+ns.RefreshEditor()
+ns.editor.labelInput:SetText("F3 renamed")
+ns.editor.addButton.scripts.OnClick(ns.editor.addButton)
+check("Save changes the selected item after the reorder", cat.items[2].label == "F3 renamed" and cat.items[3].label == "F1")
+-- an empty category keeps its note while arranging
+local empty = { title = "Hollow", items = {} }
+table.insert(ns.data.categories, empty)
+ns.ArrangeWheel()
+local hollow
+for _, w in ipairs(all) do local l = rawget(w, "label"); if rawget(w, "index") and l and l.text == "Hollow" and w.shown and rawget(w, "parent") == CharadesWheel then hollow = w end end
+now = now + 1
+hollow.scripts.OnClick(hollow)
+check("an empty category says so while arranging", CharadesWheel.center.text == "Hollow: empty")
+CharadesWheel:Hide()
+for i = #ns.data.categories, 1, -1 do if ns.data.categories[i] == cat or ns.data.categories[i] == empty then table.remove(ns.data.categories, i) end end
+ns.RefreshAll()
+GetTime = realGetTime
+end
+
+do
+-- saved data from before the default places: built-ins without a place get theirs
+local savedShared = CharadesDB.shared
+CharadesDB.shared = { version = 8, favorites = {}, categories = {
+  { title = "Social", defaultId = "greetings", items = {} },
+  { title = "Moods", defaultId = "moods", wheelAngle = 195, items = {} },
+  { title = "Mine", items = {} },
+} }
+ns.InitDatabase()
+local migrated = CharadesDB.shared
+check("v8 -> v9: a built-in category without a place gets its default", migrated.categories[1].wheelAngle == 60)
+check("v8 -> v9: a place set by hand stays, now as clock degrees", migrated.categories[2].wheelAngle == 255)
+check("v8 -> v9: own categories get none", migrated.categories[3].wheelAngle == nil)
+CharadesDB.shared = savedShared
+ns.InitDatabase()
+end
+
+do
+-- the icon picker explains the custom field with a "?"
+ns.OpenIconPicker(UIParent, function() end)
+check("custom icon field has a help icon", CharadesIconPicker.customHelp ~= nil and CharadesIconPicker.customHelp.scripts.OnEnter ~= nil)
+CharadesIconPicker:Hide()
+end
+
+do
+-- variants belong to a step; parentheses make a whole sequence one variant
+for _ = 1, 20 do
+  local picked = ns.PickVariant("/dance; /wait 5; hello | hi | hoj")
+  if not picked:find("^/dance; /wait 5; ") then check("step variants keep the other steps", false) end
+end
+check("a step's variants: the other steps always stay", ns.VariantCount("/dance; /wait 5; hello | hi | hoj") == 3)
+check("several steps with variants multiply", ns.VariantCount("/wave | /bow; Hi | Hello") == 4)
+local seen = {}
+for _ = 1, 60 do seen[ns.PickVariant("(/bow; Hi) | (/wave; Hello)")] = true end
+check("a group is a whole sequence", seen["/bow; Hi"] and seen["/wave; Hello"] and ns.VariantCount("(/bow; Hi) | (/wave; Hello)") == 2)
+check("groups and steps together", ns.VariantCount("/dance; (/bow; Hi) | (/wave; Hello); Bye | Ciao") == 4)
+check("a picked action stays the same", ns.PickVariant("/bow; Hi") == "/bow; Hi")
+-- parentheses in text stay text
+check("a smiley stays text", ns.SecureMacroFor(ns.PickVariant("/e smiles :)")) == "/e smiles :)")
+check("text in parentheses stays text", ns.SecureMacroFor(ns.PickVariant("Hello (friend)")) == "/s Hello (friend)" and ns.VariantCount("(waves)") == 1)
+check("an escaped parenthesis", ns.SecureMacroFor(ns.PickVariant("\\(; Hi; x\\)")) == "/s (\n/s Hi\n/s x)")
+check("a label from a group's first variant", ns.DefaultLabel("(Hello there; /wave) | (Hi; /bow)") == "Hello there")
+check("protected text inside a group", ns.HasProtectedSteps("(/bow; /wave) | (/dance; Hi)") and not ns.HasProtectedSteps("(/bow; /wave) | (/dance; /cheer)"))
+check("parentheses around variants group them", ns.VariantCount("/bow; (Hi | Hello)") == 2 and not ns.PickVariant("(Hi | Hello)"):find("|", 1, true))
+check("a typed escaped pipe survives Edit action", ns.LinesToAction(ns.ActionToLines("/e a \\|| b; Hi")) == "/e a \\|| b; Hi")
+check("a backslash does not hide a ;", ns.SecureMacroFor(ns.PickVariant("/e a\\; Hi")) == "/e a\\\n/s Hi")
+-- the user's example: dance now, a greeting waits after the pause
+timers = {}
+ns.RunAction("/dance; /wait 5; hello | hi | hoj | cest")
+check("the dance runs, the greeting waits", last() == "EMOTE:DANCE" and ns.GetSequence().steps[2].status == "waiting" and #timers == 1 and timers[1].d == 5)
+timers[1].fn()
+check("after the pause it waits for you", ns.GetSequence().steps[2].status == "ready")
+ns.CancelSequence()
+-- the Edit action window shows the action as it is, groups spread over lines
+check("groups become blocks in Edit action", ns.ActionToLines("/dance; (/bow; Hi) | (/wave; Hello); Bye") == "/dance\n(\n/bow\nHi\n) | (\n/wave\nHello\n)\nBye")
+check("and come back the same", ns.LinesToAction("/dance\n(\n/bow\nHi\n) | (\n/wave\nHello\n)\nBye") == "/dance; (/bow; Hi) | (/wave; Hello); Bye")
+check("a plain variant stays on the line", ns.ActionToLines("(/dance; /wait 5; hello | hi | hoj | cest) | test") == "(\n/dance\n/wait 5\nhello | hi | hoj | cest\n) | test")
+check("nothing is added or taken away", ns.LinesToAction("(\n/dance\n/wait 5\nhello | hi | hoj | cest\n) | (\ntest\n)") == "(/dance; /wait 5; hello | hi | hoj | cest) | (test)")
+check("typed pipes keep their form", ns.ActionToLines("(/bow; Hi) || cest || aaa") == "(\n/bow\nHi\n) || cest || aaa"
+    and ns.ActionToLines("test || (/bow; Hi)") == "test || (\n/bow\nHi\n)")
+check("a block with variants keeps its parentheses", ns.LinesToAction("(\nhello | hi\n) | (\n/bow\nHi\n)") == "(hello | hi) | (/bow; Hi)")
+check("short forms are understood", ns.LinesToAction("(\n/dance\nHi\n) | test") == "(/dance; Hi) | test"
+    and ns.LinesToAction("test | (\n/dance\nHi\n)") == "test | (/dance; Hi)"
+    and ns.LinesToAction("(/bow; Hi) | (/wave; Hello)") == "(/bow; Hi) | (/wave; Hello)")
+check("a lone block stays as written", ns.LinesToAction("Hey\n(\n/bow\nHi\n)\nBye") == "Hey; (/bow; Hi); Bye")
+check("an unclosed block stays unclosed", ns.LinesToAction("(\n/bow\nHi\n) | (\n/wave") == "(/bow; Hi) | (/wave")
+check("a smiley at the end of a line is text", ns.LinesToAction("/s :(\nHi\n:)\n/s :) | (wink)") == "/s :(; Hi; :); /s :) | (wink)")
+check("text in parentheses stays text in Edit action", ns.LinesToAction("Hello (friend)\n(waves)\n/s :(\n/s :)") == "Hello (friend); (waves); /s :(; /s :)")
+check("nested groups", ns.LinesToAction(ns.ActionToLines("(/a; (/b; c) | d) | e")) == "(/a; (/b; c) | d) | e")
+local roundTrips = {
+  "(/dance; /wait 5; hello | hi | hoj) | cest | aaa", "(hello | hi) | test", "(waves) | (/bow; Hi)",
+  "/cheer; (/dance; /wait 5; hello | hi | hoj | cest) | test; Bye", "test | (/bow; Hi)",
+  "(/e a \\|| b; Hi) | x", "/s |cff0070dd|Hitem:1|h[A]|h|r; (/bow; Hi) | (/wave; Hello)",
+  "(OOC: brb; back soon)", "Hi | Hello; /wave", "(/bow; Hi :)) | (/wave; Hello)", "(/bow) | (/wave; Hi)",
+  "/queue (/bow; Hi) | (/wave; Hello)", "(sighs; Hi", "/s :(; /s :)",
+  "Hello |; Bye", "Hello ||; Bye", "Hi; ); Bye", "x; ) | y", "Hi | (; Bye", "Hi; (; Bye", "Hello |; (/bow; Hi) | x",
+  "(/bow; Hi); ) | y", "(/bow; ); Hi) | x", "a |(/bow; Hi)", "(/a; b)|(/c; d)", "/QUEUE (/bow; Hi) | (/wave; Hello)",
+  "x | (/a; (/b; c) || d) |e",
+}
+-- a line ending with "|" goes on with variants on the next line
+check("a variant after ') |' on the next line", ns.LinesToAction("(\n/dance\n/wait 5\nhello | hi | hoj\n) |\ncest") == "(/dance; /wait 5; hello | hi | hoj) | cest")
+check("and with an empty line between", ns.LinesToAction("(\n/dance\nHi\n) ||\n\ncest\nBye") == "(/dance; Hi) || cest; Bye")
+check("a variant line ending with '|' before a block", ns.LinesToAction("test |\n(\n/bow\nHi\n)") == "test | (/bow; Hi)")
+check("several variants over lines", ns.LinesToAction("(\n/bow\nHi\n) |\ncest |\naaa\nBye") == "(/bow; Hi) | cest | aaa; Bye")
+check("a left over ')' stays", ns.LinesToAction("(\n/dance\nHi\n) |\ncest\n)\nBye") == "(/dance; Hi) | cest); Bye")
+check("an escaped pipe at the end is text", ns.LinesToAction("/e a \\||\nHi") == "/e a \\||; Hi")
+-- review fixes
+check("an unclosed parenthesis keeps its place in Edit action", ns.LinesToAction(ns.ActionToLines("(sighs; Hi")) == "(sighs; Hi"
+    and ns.LinesToAction(ns.ActionToLines("(OOC brb")) == "(OOC brb")
+local function Outcomes(action)
+  local seen, count = {}, 0
+  for _ = 1, 80 do
+    local picked = ns.PickVariant(action):gsub("\002", "("):gsub("\003", ")")
+    if not seen[picked] then seen[picked] = true; count = count + 1 end
+  end
+  return seen, count
+end
+local seen, count = Outcomes("(/bow; Hi :)) | (/wave; Hello)")
+check("a smiley inside a group", count == 2 and seen["/bow; Hi :)"] and seen["/wave; Hello"])
+seen, count = Outcomes("(/bow; Hi :( ) | (/wave; Hello)")
+check("a sad smiley inside a group", count == 2 and seen["/bow; Hi :("] and seen["/wave; Hello"])
+check("nested groups still match", ns.VariantCount("(/a; (/b; c) | d) | e") == 3)
+seen, count = Outcomes("(/bow) | (/wave; Hi)")
+check("a group of one command runs it", count == 2 and seen["/bow"] and seen["/wave; Hi"])
+seen, count = Outcomes("(waves) | (bows)")
+check("text in parentheses is not a command", count == 2 and seen["(waves)"] and seen["(bows)"])
+seen, count = Outcomes("/queue (/bow; Hi) | (/wave; Hello)")
+check("/queue before groups queues the picked one", count == 2 and seen["/queue /bow; Hi"] and seen["/queue /wave; Hello"])
+check("/queue before text stays as it was", ns.SecureMacroFor(ns.PickVariant("/queue (waves)")) == "/s (waves)")
+check("/queue groups stay on one line in Edit action", ns.ActionToLines("/queue (/bow; Hi) | (/wave; Hello)") == "/queue (/bow; Hi) | (/wave; Hello)")
+local label = ns.DefaultLabel("Hello there my frie\\|| how are you")
+check("a cut label shows a pipe whole", label == "Hello there my frie||...")
+label = ns.DefaultLabel("Look at |cff0070dd|Hitem:1|h[Some very long item]|h|r now")
+check("a cut label drops colours and links", not string.find(label, "|c") and not string.find(label, "|H") and string.find(label, "%.%.%.$"))
+check("a short label keeps its link", ns.DefaultLabel("|cff0070dd|Hitem:1|h[A]|h|r") == "|cff0070dd|Hitem:1|h[A]|h|r")
+-- second review
+check("/queue in capitals before groups", ns.VariantCount("/QUEUE (/bow; Hi) | (/wave; Hello)") == 2
+    and string.find(ns.PickVariant("/Queue (/bow; Hi) | (/wave; Hello)"), "^/queue /[bw]"))
+check("/queue right before a group", ns.VariantCount("/queue(/bow; Hi) | (/wave; Hello)") == 2
+    and string.find(ns.PickVariant("/queue(/bow; Hi) | (/wave; Hello)"), "^/queue /[bw]"))
+seen, count = Outcomes("/queue (/wait 2; /bow) | (/wait 2; /wave)")
+check("/queue goes past a leading pause", count == 2 and seen["/wait 2; /queue /bow"] and seen["/wait 2; /queue /wave"])
+check("a lone group with a command runs", ns.PickVariant("/bow; (/wave; Hi)") == "/bow; /wave; Hi"
+    and ns.PickVariant("/queue (/bow; Hi)") == "/queue /bow; Hi")
+check("lone text in parentheses stays text", ns.SecureMacroFor(ns.PickVariant("(OOC: brb; back soon)")) == "/s (OOC: brb; back soon)")
+check("a step ending with | keeps its line partner", ns.ActionToLines("Hello |; Bye") == "Hello |; Bye")
+check("a step that looks like a parenthesis keeps its line partner", ns.ActionToLines("Hi; ); Bye") == "Hi; )\nBye"
+    and ns.ActionToLines("Hi | (; Bye") == "Hi | (; Bye" and ns.ActionToLines("x; ) | y") == "x; ) | y")
+check("a group next to such a step stays on one line", ns.ActionToLines("Hello |; (/bow; Hi) | x") == "Hello |; (/bow; Hi) | x")
+check("spaces around | stay as they were", ns.ActionToLines("a |(/bow; Hi)") == "a |(\n/bow\nHi\n)"
+    and ns.ActionToLines("(/a; b)|(/c; d)") == "(\n/a\nb\n)|(\n/c\nd\n)")
+check("a cut label keeps || before r", ns.DefaultLabel("Hello there my frie\\||row your boat now please") == "Hello there my frie||r...")
+for _, category in ipairs(ns.DefaultCategories) do
+  for _, item in ipairs(category.items or {}) do
+    table.insert(roundTrips, item.action)
+  end
+end
+for _, action in ipairs(roundTrips) do
+  local back = ns.LinesToAction(ns.ActionToLines(action))
+  if back ~= action then print("ROUNDTRIP", action, "->", back) end
+  check("Edit action gives back the same action: " .. action, back == action)
+end
+end
+
+do
+-- text in parentheses on its own stays text, even with a ";" inside
+check("OOC text keeps its parentheses", ns.SecureMacroFor(ns.PickVariant("(OOC: brb; back soon)")) == "/s (OOC: brb; back soon)" and ns.VariantCount("(OOC: brb; back soon)") == 1)
+check("as one of several variants it is a sequence", ns.VariantCount("(/bow; Hi) | Hello") == 2)
+end
+
 -- no FAIL lines expected

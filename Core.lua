@@ -5,17 +5,26 @@ ns.ICON = "Interface\\AddOns\\Charades\\Icons\\drama"
 ns.FONT_PATH = "Fonts\\ARIALN.TTF"
 ns.STAR_TEXTURE = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1"
 ns.FAVORITE_BINDINGS = 10
-ns.DATA_VERSION = 8
+ns.RECENT_MAX = 20
+ns.RECENT_ICON = "@history"
+ns.DATA_VERSION = 9
 
 local SETTING_DEFAULTS = {
     minimapAngle = 200,
     hideMinimapButton = false,
     hideAfterUse = false,
     showIcons = true,
+    theme = "MODERN", -- look of the wheel and the sequence panel: CLASSIC, BLIZZARD or MODERN (Themes.lua)
     panelView = "mine", -- "mine" or "all"
     wheelRightClickCancels = true,
     wheelConfirmClick = false,
+    wheelModifierIcons = true, -- off: holding the modifier in the wheel does nothing
+    wheelModifier = "SHIFT", -- held in the open wheel for Arrange and Options: SHIFT, CTRL or ALT
     animatedOnly = true,
+    showRecent = true,
+    sequencePanel = "NEEDED", -- NEEDED (when an action has a step that waits for you), ALWAYS or RUNNING
+    sequenceSound = true, -- a soft click when a step starts waiting for you
+    recentCount = 8,
 }
 
 function ns.DeepCopy(value)
@@ -34,20 +43,25 @@ function ns.Print(message)
 end
 
 -- Data ---------------------------------------------------------------------
--- data = { version, favorites = { action, ... }, categories = { { title, defaultId, icon, collapsed, items = { { label, action, icon } } } } }
+-- data = { version, favorites = { action, ... }, recent = { action, ... }, categories = { { title, defaultId, icon, collapsed, items = { { label, action, icon } } } } }
 -- icon: nil = none (after v4), false = explicitly removed, number/string = texture
 
-local function CopyDefaultCategory(default)
+-- withPlace: also its default place in the wheel. Migrations of old data leave it out: the
+-- version 9 step gives the places (and turns places saved the old way)
+local function CopyDefaultCategory(default, withPlace)
     local copy = ns.DeepCopy(default)
     copy.defaultId = copy.id
     copy.id = nil
+    if not withPlace then
+        copy.wheelAngle = nil
+    end
     return copy
 end
 
 function ns.BuildDefaultData()
-    local data = { version = ns.DATA_VERSION, categories = {}, favorites = ns.DeepCopy(ns.DefaultFavorites) }
+    local data = { version = ns.DATA_VERSION, categories = {}, favorites = ns.DeepCopy(ns.DefaultFavorites), recent = {} }
     for _, default in ipairs(ns.DefaultCategories) do
-        table.insert(data.categories, CopyDefaultCategory(default))
+        table.insert(data.categories, CopyDefaultCategory(default, true))
     end
     return data
 end
@@ -260,8 +274,27 @@ end
 local function PrepareData(data)
     data.categories = type(data.categories) == "table" and data.categories or {}
     data.favorites = type(data.favorites) == "table" and data.favorites or {}
+    data.recent = type(data.recent) == "table" and data.recent or {}
     if data.version == nil then
         MigrateFromV2(data)
+    end
+    -- A picked icon colour is six hex digits ("rrggbb")
+    for _, category in ipairs(data.categories) do
+        if not ns.IsIconColor(category.iconColor) then
+            category.iconColor = nil
+        end
+        for _, item in ipairs(category.items or {}) do
+            if not ns.IsIconColor(item.iconColor) then
+                item.iconColor = nil
+            end
+        end
+    end
+    -- An arranged wheel position must be a whole slot on the ring
+    for _, category in ipairs(data.categories) do
+        local angle = category.wheelAngle
+        if type(angle) ~= "number" or angle < 0 or angle >= 360 or angle % 15 ~= 0 then
+            category.wheelAngle = nil
+        end
     end
     if (data.version or 0) < 4 then
         ApplyDefaultIcons(data)
@@ -282,6 +315,20 @@ local function PrepareData(data)
                 if item.action == "/talkq" and item.icon == "@question" then
                     item.icon = "@ask"
                 end
+            end
+        end
+    end
+    if (data.version or 0) < 9 then
+        -- Wheel places now read like a clock (0 at the top, clockwise); test builds saved them
+        -- the maths way (0 to the right, anticlockwise). The built-in categories also got default
+        -- places; ones placed by hand stay where they are.
+        for _, category in ipairs(data.categories) do
+            if type(category.wheelAngle) == "number" then
+                category.wheelAngle = (90 - category.wheelAngle) % 360
+            end
+            local default = category.wheelAngle == nil and ns.FindDefaultCategory(category.defaultId)
+            if default then
+                category.wheelAngle = default.wheelAngle
             end
         end
     end
@@ -377,21 +424,58 @@ function ns.ResetCategory(index)
     end
     local restored = CopyDefaultCategory(default)
     restored.collapsed = category.collapsed
+    restored.wheelAngle = category.wheelAngle
     ns.data.categories[index] = restored
     return true
+end
+
+-- Restores every built-in category and brings back the deleted ones (at the end); the player's
+-- own categories and the favorites stay as they are
+function ns.RestoreBuiltInCategories()
+    for _, default in ipairs(ns.DefaultCategories) do
+        local found
+        for index, category in ipairs(ns.data.categories) do
+            if category.defaultId == default.id then
+                found = index
+            end
+        end
+        if found then
+            ns.ResetCategory(found)
+        else
+            table.insert(ns.data.categories, CopyDefaultCategory(default, true))
+        end
+    end
 end
 
 -- Items and favorites ------------------------------------------------------
 
 function ns.DefaultLabel(action)
+    -- The first step of the first variant names the item
+    action = ns.DisplayStep(ns.SplitSteps(ns.FirstVariant(action))[1] or "")
     if string.find(action, "^/") then
         local command = string.match(action, "^/([^%s;]+)") or action
         return command
     end
-    -- Cut by UTF-8 characters, never in the middle of a multi-byte character
+    -- Cut by what is shown: colours and links are dropped from a cut label (a cut would break
+    -- them), "||" (a shown "|") counts as one character, and a multi-byte character stays whole
+    -- a shown "|" ("||") is set aside first, so "||row" does not lose a pipe to the "|r" below
+    local plain = string.gsub(action, "||", "\001")
+    plain = string.gsub(plain, "|c%x%x%x%x%x%x%x%x", "")
+    plain = string.gsub(plain, "|H.-|h", "")
+    plain = string.gsub(plain, "|[TA].-|[ta]", "")
+    plain = string.gsub(plain, "|K.-|k", "")
+    plain = string.gsub(plain, "|[rhn]", "")
+    plain = string.gsub(plain, "\001", "||")
     local characters = {}
-    for character in string.gmatch(action, "[%z\1-\127\194-\244][\128-\191]*") do
-        table.insert(characters, character)
+    local index = 1
+    while index <= #plain do
+        local _, last = string.find(plain, "^||", index)
+        if not last then
+            _, last = string.find(plain, "^[%z\1-\127\194-\244][\128-\191]*", index)
+        end
+        last = last or index
+        table.insert(characters, string.sub(plain, index, last))
+        index = last + 1
     end
     if #characters > 24 then
         return strtrim(table.concat(characters, "", 1, 21)) .. "..."
@@ -419,6 +503,39 @@ function ns.ToggleFavorite(action)
     return true
 end
 
+-- Recently used actions, newest first; kept in the profile, not exported
+function ns.RecentActions()
+    local count = ns.db.showRecent and (ns.db.recentCount or 0) or 0
+    local list = {}
+    local recent = ns.data.recent or {}
+    for index = 1, math.min(count, #recent) do
+        list[index] = recent[index]
+    end
+    return list
+end
+
+function ns.RecordRecent(action)
+    local count = ns.db.showRecent and (ns.db.recentCount or 0) or 0
+    if count <= 0 or type(action) ~= "string" or action == "" then
+        return
+    end
+    ns.data.recent = ns.data.recent or {}
+    local recent = ns.data.recent
+    for index = #recent, 1, -1 do
+        if recent[index] == action then
+            table.remove(recent, index)
+        end
+    end
+    table.insert(recent, 1, action)
+    for index = #recent, count + 1, -1 do
+        recent[index] = nil
+    end
+end
+
+function ns.ClearRecent()
+    ns.data.recent = {}
+end
+
 -- Favorites store only actions; the label comes from the first item with that action
 function ns.LabelFor(action)
     for _, category in ipairs(ns.data.categories) do
@@ -429,6 +546,17 @@ function ns.LabelFor(action)
         end
     end
     return ns.DefaultLabel(action)
+end
+
+function ns.IconColorFor(action)
+    for _, category in ipairs(ns.data.categories) do
+        for _, item in ipairs(category.items) do
+            if item.action == action then
+                return item.iconColor
+            end
+        end
+    end
+    return nil
 end
 
 function ns.IconFor(action)
@@ -533,9 +661,31 @@ function ns.MakeMovable(frame)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
 end
 
-function ns.AddTooltip(widget, title, lines)
+-- A small gold "?" that explains something in its tooltip; anchor it next to a label
+function ns.CreateHelpIcon(parent, title, lines)
+    local help = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    help:SetSize(16, 16)
+    help:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    help:SetBackdropColor(0.15, 0.12, 0.02, 0.9)
+    help:SetBackdropBorderColor(1, 0.82, 0, 1)
+    local text = help:CreateFontString(nil, "OVERLAY")
+    text:SetFontObject(ns.fonts.gold)
+    text:SetPoint("CENTER", 0, 0)
+    text:SetText("?")
+    ns.AddTooltip(help, title, lines)
+    return help
+end
+
+-- place(tooltip, widget), optional, positions the tooltip instead of the default spot above
+function ns.AddTooltip(widget, title, lines, place)
     widget:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        if place then
+            GameTooltip:SetOwner(self, "ANCHOR_NONE")
+            GameTooltip:ClearAllPoints()
+            place(GameTooltip, self)
+        else
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        end
         GameTooltip:SetText(type(title) == "function" and title(self) or title)
         local resolved = type(lines) == "function" and lines(self) or lines
         for _, line in ipairs(resolved or {}) do
@@ -544,6 +694,17 @@ function ns.AddTooltip(widget, title, lines)
         GameTooltip:Show()
     end)
     widget:SetScript("OnLeave", GameTooltip_Hide)
+end
+
+-- Tooltip lines about how an action behaves: variants, and chat text that needs a click
+function ns.AddActionNotes(lines, action)
+    local variants = ns.VariantCount(action)
+    if variants > 1 then
+        table.insert(lines, "|cff66b3ffPicks one of " .. variants .. " variants at random|r")
+    end
+    if ns.HasProtectedSteps(action) then
+        table.insert(lines, "|cffff9900Sends chat text: only on a click or key press, not in combat|r")
+    end
 end
 
 -- Gold "favorite" look shared by the menu and the wheel
@@ -581,8 +742,8 @@ function ns.CreateFavoriteButton(parent, width, height)
     return button
 end
 
-function ns.SetFavoriteButtonContent(button, label, icon)
-    ns.SetIcon(button.icon, icon)
+function ns.SetFavoriteButtonContent(button, label, icon, iconColor)
+    ns.SetIcon(button.icon, icon, iconColor)
     button.label:ClearAllPoints()
     button.label:SetPoint("LEFT", ns.TextOffset(20), 0)
     button.label:SetPoint("RIGHT", -4, 0)

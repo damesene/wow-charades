@@ -2,9 +2,11 @@ local _, ns = ...
 
 local LEFT_X, LEFT_WIDTH = 16, 200
 local RIGHT_X, RIGHT_WIDTH = 232, 390
-local CATEGORY_ROWS, CATEGORY_ROW_HEIGHT = 15, 22
+local CATEGORY_ROWS, CATEGORY_ROW_HEIGHT = 12, 22
 local ITEM_ROWS, ITEM_ROW_HEIGHT = 12, 24
 local LIST_TOP = -64
+local CATEGORY_LIST_TOP = -90 -- below the Arrange in wheel button
+local FORM_TOP = LIST_TOP - ITEM_ROWS * ITEM_ROW_HEIGHT - 8 -- both columns' forms start here
 local FAVORITES = 0 -- pseudo category index shown at the top of the list
 
 local editor
@@ -80,15 +82,164 @@ local function CreateIconPickerButton(parent)
     return button
 end
 
-local function ShowIconPreview(button, icon)
+local function ShowIconPreview(button, icon, color)
     local path = ns.IconPath(icon)
-    button.texture:SetTexture(path or "Interface\\Icons\\INV_Misc_QuestionMark")
-    button.texture:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    button.texture:SetDesaturated(not path)
-    button.texture:SetAlpha(path and 1 or 0.3)
+    if path then
+        ns.SetIcon(button.texture, icon, color, true)
+        button.texture:SetDesaturated(false)
+        button.texture:SetAlpha(1)
+    else
+        ns.SetIcon(button.texture, nil)
+        button.texture:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+        button.texture:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        button.texture:SetDesaturated(true)
+        button.texture:SetAlpha(0.3)
+        button.texture:Show()
+    end
+    if button.swatch then
+        local r, g, b = ns.IconTint(icon, color)
+        if r then
+            button.swatch.fill:SetColorTexture(r, g, b, 1)
+        elseif color == "none" then
+            -- No tile: an empty, dark swatch
+            button.swatch.fill:SetColorTexture(0, 0, 0, 0.3)
+        else
+            button.swatch.fill:SetColorTexture(0.25, 0.25, 0.25, 1)
+        end
+        button.swatch.picked:SetShown(color ~= nil)
+    end
 end
 
-local function CreateInput(parent, width, maxLetters, onEnter)
+-- Colour palette: a small frame of swatches on top of the screen, with "Default" (the icon's own
+-- colour). Values are tile colours ("rrggbb"), like the bundled icons' own ones.
+-- The first row: the bundled icons' own colours (one icon of each family stands for it), so a
+-- colour can be set back exactly; then two rows more, picked so no two look alike on a tile:
+-- orange, pink, olive, rose, brown, sky blue; lime, aqua, indigo, magenta, grey, charcoal
+local FAMILY_ICONS = { "wave", "alarm", "eat", "dance", "drama", "fight" }
+local MORE_COLORS = {
+    "9a3a0a", "6e2048", "8a7a14", "a06a8a", "4a3522", "2b6b8a",
+    "5a8a14", "178a7a", "3a2a8a", "8a1a7a", "8a8a8a", "1e1e1e",
+}
+
+local function Palette()
+    local colors = {}
+    for _, name in ipairs(FAMILY_ICONS) do
+        local own = ns.ICON_COLORS[name]
+        table.insert(colors, string.format("%02x%02x%02x", math.floor(own[1] * 255 + 0.5), math.floor(own[2] * 255 + 0.5), math.floor(own[3] * 255 + 0.5)))
+    end
+    for _, color in ipairs(MORE_COLORS) do
+        table.insert(colors, color)
+    end
+    return colors
+end
+local palette, paletteCatcher
+
+local function ClosePalette()
+    if palette then
+        palette:Hide()
+        paletteCatcher:Hide()
+    end
+end
+
+-- onPick("rrggbb") or onPick(nil) for the icon's own colour
+local function OpenPalette(anchor, onPick)
+    if not palette then
+        paletteCatcher = CreateFrame("Button", nil, UIParent)
+        paletteCatcher:SetAllPoints(UIParent)
+        paletteCatcher:SetFrameStrata("FULLSCREEN_DIALOG")
+        paletteCatcher:SetFrameLevel(1)
+        paletteCatcher:RegisterForClicks("AnyUp")
+        paletteCatcher:SetScript("OnClick", ClosePalette)
+        paletteCatcher:Hide()
+        palette = CreateFrame("Frame", "CharadesColorPalette", UIParent, "BackdropTemplate")
+        palette:SetFrameStrata("FULLSCREEN_DIALOG")
+        palette:SetFrameLevel(100)
+        palette:SetClampedToScreen(true)
+        palette:SetSize(6 * 24 + 12, 3 * 24 + 40)
+        palette:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+        palette:SetBackdropColor(0.04, 0.04, 0.04, 0.97)
+        palette:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+        palette:EnableMouse(true)
+        palette.swatches = {}
+        for index, color in ipairs(Palette()) do
+            local swatch = CreateFrame("Button", nil, palette)
+            swatch:SetSize(20, 20)
+            swatch:SetPoint("TOPLEFT", 6 + ((index - 1) % 6) * 24, -6 - math.floor((index - 1) / 6) * 24)
+            local fill = swatch:CreateTexture(nil, "ARTWORK")
+            fill:SetAllPoints()
+            fill:SetColorTexture(ns.ParseColor(color))
+            local glow = swatch:CreateTexture(nil, "HIGHLIGHT")
+            glow:SetAllPoints()
+            glow:SetColorTexture(1, 1, 1, 0.3)
+            swatch.color = color
+            swatch:SetScript("OnClick", function(self)
+                ClosePalette()
+                if palette.onPick then
+                    palette.onPick(self.color)
+                end
+            end)
+            palette.swatches[index] = swatch
+        end
+        local default = CreateTextButton(palette, "Default", 70, function()
+            ClosePalette()
+            if palette.onPick then
+                palette.onPick(nil)
+            end
+        end)
+        default:SetPoint("BOTTOMLEFT", 6, 6)
+        ns.AddTooltip(default, "Default", { "The icon's own colour." })
+        palette.defaultButton = default
+        local none = CreateTextButton(palette, "None", 70, function()
+            ClosePalette()
+            if palette.onPick then
+                palette.onPick("none")
+            end
+        end)
+        none:SetPoint("LEFT", default, "RIGHT", 4, 0)
+        ns.AddTooltip(none, "None", { "Only the symbol, without any tile behind it." })
+        palette.noneButton = none
+    end
+    palette.onPick = onPick
+    palette:ClearAllPoints()
+    palette:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+    paletteCatcher:Show()
+    palette:Show()
+end
+
+-- A narrow colour strip right of an icon button: shows the icon's colour, click to change it
+local function AddColorSwatch(button, onPick)
+    local swatch = CreateFrame("Button", nil, button:GetParent(), "BackdropTemplate")
+    swatch:SetSize(9, 24)
+    swatch:SetPoint("LEFT", button, "RIGHT", 1, 0)
+    swatch:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    swatch:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+    swatch:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    swatch.fill = swatch:CreateTexture(nil, "ARTWORK")
+    swatch.fill:SetPoint("TOPLEFT", 1, -1)
+    swatch.fill:SetPoint("BOTTOMRIGHT", -1, 1)
+    -- A small white mark when a colour was picked (not the icon's own)
+    swatch.picked = swatch:CreateTexture(nil, "OVERLAY")
+    swatch.picked:SetSize(3, 3)
+    swatch.picked:SetPoint("BOTTOM", 0, 3)
+    swatch.picked:SetColorTexture(1, 1, 1, 0.9)
+    swatch.picked:Hide()
+    local highlight = swatch:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints()
+    highlight:SetColorTexture(1, 1, 1, 0.2)
+    swatch:SetScript("OnClick", function(self, mouseButton)
+        if mouseButton == "RightButton" then
+            onPick(nil)
+        else
+            OpenPalette(self, onPick)
+        end
+    end)
+    ns.AddTooltip(swatch, "Icon colour", { "Left-click: choose a colour for the icon's tile", "Right-click: the icon's own colour" })
+    button.swatch = swatch
+    return swatch
+end
+
+-- placeholder: grey example text shown while the field is empty and not being typed in
+local function CreateInput(parent, width, maxLetters, onEnter, placeholder)
     local input = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     input:SetSize(width, 20)
     input:SetAutoFocus(false)
@@ -101,6 +252,22 @@ local function CreateInput(parent, width, maxLetters, onEnter)
             onEnter()
         end
     end)
+    if placeholder then
+        local hint = input:CreateFontString(nil, "OVERLAY")
+        hint:SetFontObject(ns.fonts.small)
+        hint:SetPoint("LEFT", 2, 0)
+        hint:SetPoint("RIGHT", -4, 0)
+        hint:SetJustifyH("LEFT")
+        hint:SetWordWrap(false)
+        hint:SetText(placeholder)
+        input.placeholder = hint
+        local function Update(self)
+            hint:SetShown((self:GetText() or "") == "" and not self:HasFocus())
+        end
+        input:HookScript("OnTextChanged", Update)
+        input:HookScript("OnEditFocusGained", function() hint:Hide() end)
+        input:HookScript("OnEditFocusLost", Update)
+    end
     return input
 end
 
@@ -130,17 +297,18 @@ end
 
 -- Category actions ---------------------------------------------------------
 
+-- New: the typed name, or "New category" when the field still shows the selected one's name
 local function AddCategory()
     local title = strtrim(editor.categoryInput:GetText() or "")
-    if title == "" then
-        SetStatus("Enter a name for the new category.", true)
-        return
+    local selected = SelectedCategory()
+    if title == "" or (selected and title == selected.title) then
+        title = "New category"
     end
     table.insert(ns.data.categories, { title = title, items = {} })
     state.category = #ns.data.categories
     state.item = nil
-    editor.categoryInput:SetText("")
-    SetStatus("Category \"" .. title .. "\" created.")
+    editor.categoryInput:SetText(title)
+    SetStatus("Category \"" .. title .. "\" created. Change its name above and press Enter to rename it.")
     ns.RefreshAll()
 end
 
@@ -152,11 +320,10 @@ local function RenameCategory()
         return
     end
     if title == "" then
-        SetStatus("Enter the new name in the field above the buttons.", true)
+        SetStatus("Type the new name in the Category name field.", true)
         return
     end
     category.title = title
-    editor.categoryInput:SetText("")
     SetStatus("Category renamed.")
     ns.RefreshAll()
 end
@@ -181,6 +348,12 @@ ConfirmDialog("CHARADES_RESET_CATEGORY", "Restore category \"%s\" to its default
         ns.RefreshAll()
         ns.Print("category restored to default.")
     end
+end)
+
+ConfirmDialog("CHARADES_RESTORE_BUILTIN", "Restore the built-in categories to their original items and bring back the deleted ones? Your own categories and favorites stay as they are.", function()
+    ns.RestoreBuiltInCategories()
+    state.item = nil
+    ns.RefreshAll()
 end)
 
 ConfirmDialog("CHARADES_RESET", "Restore the active profile to defaults? Custom categories will be deleted and favorites reset.", function()
@@ -235,6 +408,8 @@ end
 local function ClearItemForm()
     state.item = nil
     state.icon = nil
+    state.iconColor = nil
+    state.itemEntry = nil
     editor.labelInput:SetText("")
     editor.actionInput:SetText("")
     ShowIconPreview(editor.itemIconButton, nil)
@@ -254,13 +429,24 @@ local function AddItem()
         SetStatus("This action is already in the category.", true)
         return
     end
-    table.insert(category.items, { label = label, action = action, icon = state.icon or false })
+    table.insert(category.items, { label = label, action = action, icon = state.icon or false, iconColor = state.iconColor })
     ClearItemForm()
     SetStatus("Added: " .. label)
     ns.RefreshAll()
 end
 
-local function SaveItem()
+local SaveItem
+
+-- The form's one button: Save when an item is selected, Add otherwise
+local function AddOrSaveItem()
+    if state.item then
+        SaveItem()
+    else
+        AddItem()
+    end
+end
+
+function SaveItem()
     local category = SelectedCategory()
     if not category or not state.item then
         SetStatus("Click an item in the list first.", true)
@@ -286,6 +472,7 @@ local function SaveItem()
     item.action = action
     item.label = label
     item.icon = state.icon or false
+    item.iconColor = state.iconColor
     ClearItemForm()
     SetStatus("Changes saved.")
     ns.RefreshAll()
@@ -298,11 +485,13 @@ local function OnRowSelect(row)
     end
     state.item = row.index
     local item = category.items[row.index]
+    state.itemEntry = item
     editor.labelInput:SetText(item.label)
     editor.actionInput:SetText(item.action)
     state.icon = item.icon or nil
-    ShowIconPreview(editor.itemIconButton, state.icon)
-    SetStatus("Edit the name or action and click Save changes.")
+    state.iconColor = item.iconColor
+    ShowIconPreview(editor.itemIconButton, state.icon, state.iconColor)
+    SetStatus("Edit the name or action and click Save.")
     ns.RefreshEditor()
 end
 
@@ -368,7 +557,7 @@ local function PickEmote(emote)
         editor.labelInput:SetText(string.sub(emote.command, 2))
     end
     picker:Hide()
-    SetStatus("Emote selected, adjust the name and click Add or Save changes.")
+    SetStatus("Emote selected, adjust the name and click Add or Save.")
 end
 
 local function CreatePicker()
@@ -711,7 +900,7 @@ local function CreateCategoryRows()
     editor.categoryRows = {}
     for rowIndex = 1, CATEGORY_ROWS do
         local row = CreateSelectableRow(LEFT_WIDTH, CATEGORY_ROW_HEIGHT - 2)
-        row:SetPoint("TOPLEFT", LEFT_X, LIST_TOP - (rowIndex - 1) * CATEGORY_ROW_HEIGHT)
+        row:SetPoint("TOPLEFT", LEFT_X, CATEGORY_LIST_TOP - (rowIndex - 1) * CATEGORY_ROW_HEIGHT)
 
         local star = row:CreateTexture(nil, "ARTWORK")
         star:SetTexture(ns.STAR_TEXTURE)
@@ -728,11 +917,33 @@ local function CreateCategoryRows()
         text:SetWordWrap(false)
         row.label = text
 
+        -- Move and delete right in the row, like the items on the right
+        local function ForRow(fn)
+            return function(self)
+                state.category = self:GetParent().categoryIndex
+                state.itemOffset = 0
+                ClearItemForm()
+                fn()
+            end
+        end
+        row.up = CreateIconButton(row, "Interface\\ChatFrame\\UI-ChatIcon-ScrollUp-Up", 22, ForRow(function() MoveCategory(-1) end))
+        row.up:SetPoint("RIGHT", -52, 0)
+        ns.AddTooltip(row.up, "Move up")
+        row.down = CreateIconButton(row, "Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up", 22, ForRow(function() MoveCategory(1) end))
+        row.down:SetPoint("RIGHT", -28, 0)
+        ns.AddTooltip(row.down, "Move down")
+        row.delete = CreateIconButton(row, "Interface\\Buttons\\UI-GroupLoot-Pass-Up", 18, ForRow(DeleteCategory))
+        row.delete:SetPoint("RIGHT", -4, 0)
+        ns.AddTooltip(row.delete, "Delete category")
+
         row:SetScript("OnClick", function(self)
             state.category = self.categoryIndex
             state.itemOffset = 0
             ClearItemForm()
             SetStatus("")
+            -- Its name is ready to be changed
+            local category = ns.data.categories[self.categoryIndex]
+            editor.categoryInput:SetText(category and category.title or "")
             ns.RefreshEditor()
         end)
         local dropTarget = row:CreateTexture(nil, "BORDER")
@@ -765,6 +976,25 @@ local function CreateItemRows()
         row.label = CreateLabel(row, "", ns.fonts.buttonHighlight)
         row.label:SetWordWrap(false)
 
+        -- A line on the row's top edge where a new wheel column starts (or the wheel ends),
+        -- with a small caption on it; it takes no room in the list
+        row.divider = row:CreateTexture(nil, "ARTWORK")
+        row.divider:SetHeight(1)
+        row.divider:SetPoint("TOPLEFT", 0, 2)
+        row.divider:SetPoint("TOPRIGHT", 0, 2)
+        row.divider:Hide()
+        row.dividerLabel = row:CreateFontString(nil, "OVERLAY")
+        row.dividerLabel:SetDrawLayer("OVERLAY", 2)
+        row.dividerLabel:SetFontObject(ns.fonts.small)
+        row.dividerLabel:SetPoint("CENTER", row, "TOP", 60, 2)
+        row.dividerLabel:Hide()
+        row.dividerBack = row:CreateTexture(nil, "OVERLAY")
+        row.dividerBack:SetDrawLayer("OVERLAY", 1)
+        row.dividerBack:SetColorTexture(0.05, 0.05, 0.05, 0.95)
+        row.dividerBack:SetPoint("TOPLEFT", row.dividerLabel, "TOPLEFT", -4, 1)
+        row.dividerBack:SetPoint("BOTTOMRIGHT", row.dividerLabel, "BOTTOMRIGHT", 4, -1)
+        row.dividerBack:Hide()
+
         row.action = CreateLabel(row, "")
         row.action:SetPoint("LEFT", 190, 0)
         row.action:SetWidth(120)
@@ -793,7 +1023,13 @@ local ACTION_HELP = {
     "|cffffd200Hello!|r  text without a slash is said aloud",
     "|cffffd200/bow; /wait 1; Hello|r  sequence, steps separated by ;",
     "Steps are 2 s apart by default, /wait N changes the pause.",
-    "Chat text and /cast, /use, /target are sent at the click, not in combat.",
+    "|cffffd200/dance; Hi || Hello|r  a step's variants, one picked at random",
+    "|cffffd200(/bow; Hi) || (/wave; Hello)|r  whole sequences as variants",
+    "|cffffd200/queue (/bow; Hi) || (/wave)|r  the picked one waits for you",
+    "Use \\|| or \\( for a || or ( inside the text.",
+    "|cffffd200/e waves at %t|r  %t is your target's name",
+    "|cffffd200/queue /e Nice to meet you|r  waits until you continue",
+    "Chat text after a pause waits too: Continue in the sequence panel.",
 }
 
 local function HasSettingsApi()
@@ -826,6 +1062,7 @@ function ns.CreateEditor()
         ns.RefreshEditor()
     end)
     editor:SetScript("OnHide", function()
+        ClosePalette()
         if drag then
             drag.target = nil
             FinishDrag()
@@ -839,13 +1076,38 @@ function ns.CreateEditor()
     CreateDragVisuals()
 
     -- Left column: categories
-    CreateLabel(editor, "Categories", ns.fonts.gold):SetPoint("TOPLEFT", LEFT_X, -44)
+    -- At the top, where it is easy to find
+    editor.arrangeButton = CreateTextButton(editor, "Arrange in wheel", LEFT_WIDTH, function() ns.ArrangeWheel() end)
+    editor.arrangeButton:SetPoint("TOPLEFT", LEFT_X, -40)
+    ns.AddTooltip(editor.arrangeButton, "Arrange in wheel", {
+        "Opens the wheel to drag the categories along the ring, for example all to the left.",
+        "Favorites (and Recent) stay at the top. Reset layout spreads them evenly again.",
+    })
+
+    CreateLabel(editor, "Categories", ns.fonts.gold):SetPoint("TOPLEFT", LEFT_X, -70)
+    -- Built-in categories back to their original items; the player's own ones stay
+    local restoreBuiltIn = CreateTextButton(editor, "Restore", 70, function()
+        StaticPopup_Show("CHARADES_RESTORE_BUILTIN")
+    end)
+    restoreBuiltIn:SetPoint("TOPRIGHT", editor, "TOPLEFT", LEFT_X + LEFT_WIDTH, -66)
+    ns.AddTooltip(restoreBuiltIn, "Restore built-in categories", function()
+        local titles = {}
+        for _, default in ipairs(ns.DefaultCategories) do
+            table.insert(titles, default.title)
+        end
+        return {
+            "Puts the built-in categories (" .. table.concat(titles, ", ") .. ") back to their original items, and brings back the ones you deleted.",
+            "Your own categories and your favorites stay as they are.",
+        }
+    end)
+    editor.restoreBuiltInButton = restoreBuiltIn
     CreateCategoryRows()
 
-    local listBottom = LIST_TOP - CATEGORY_ROWS * CATEGORY_ROW_HEIGHT
-    CreateLabel(editor, "Category name"):SetPoint("TOPLEFT", LEFT_X, listBottom - 6)
+    -- The category form lines up with the item form on the right
+    local formTop = FORM_TOP
+    CreateLabel(editor, "Category name"):SetPoint("TOPLEFT", LEFT_X, formTop)
     editor.categoryIconButton = CreateIconPickerButton(editor)
-    editor.categoryIconButton:SetPoint("TOPLEFT", LEFT_X, listBottom - 20)
+    editor.categoryIconButton:SetPoint("TOPLEFT", LEFT_X, formTop - 14)
     editor.categoryIconButton:SetScript("OnClick", function(self, mouseButton)
         local category = SelectedCategory()
         if not category then
@@ -863,35 +1125,94 @@ function ns.CreateEditor()
         end)
     end)
     ns.AddTooltip(editor.categoryIconButton, "Category icon", { "Left-click: choose an icon for the selected category", "Right-click: remove icon" })
+    AddColorSwatch(editor.categoryIconButton, function(color)
+        local category = SelectedCategory()
+        if not category then
+            SetStatus("Select a category to set its colour.", true)
+            return
+        end
+        category.iconColor = color
+        ns.RefreshAll()
+    end)
 
-    editor.categoryInput = CreateInput(editor, LEFT_WIDTH - 36, 40, AddCategory)
-    editor.categoryInput:SetPoint("TOPLEFT", LEFT_X + 36, listBottom - 22)
+    -- Enter renames the selected category, or creates one when Favorites is selected
+    editor.categoryInput = CreateInput(editor, LEFT_WIDTH - 36, 40, function()
+        if SelectedCategory() then
+            RenameCategory()
+        else
+            AddCategory()
+        end
+    end, "Name of the category")
+    editor.categoryInput:SetPoint("TOPLEFT", LEFT_X + 36, formTop - 16)
 
     local newButton = CreateTextButton(editor, "New", 98, AddCategory)
-    newButton:SetPoint("TOPLEFT", LEFT_X, listBottom - 48)
+    ns.AddTooltip(newButton, "New category", { "Creates a category with the name typed above, or \"New category\" if the field shows the selected one." })
+    newButton:SetPoint("TOPLEFT", LEFT_X, formTop - 42)
     local renameButton = CreateTextButton(editor, "Rename", 98, RenameCategory)
     renameButton:SetPoint("LEFT", newButton, "RIGHT", 4, 0)
 
-    local upButton = CreateTextButton(editor, "Up", 64, function() MoveCategory(-1) end)
-    upButton:SetPoint("TOPLEFT", LEFT_X, listBottom - 74)
-    local downButton = CreateTextButton(editor, "Down", 64, function() MoveCategory(1) end)
-    downButton:SetPoint("LEFT", upButton, "RIGHT", 4, 0)
-    local deleteButton = CreateTextButton(editor, "Delete", 64, DeleteCategory)
-    deleteButton:SetPoint("LEFT", downButton, "RIGHT", 4, 0)
-    editor.categoryButtons = { renameButton, upButton, downButton, deleteButton }
+    editor.categoryButtons = { renameButton }
 
-    editor.resetCategoryButton = CreateTextButton(editor, "Restore category", LEFT_WIDTH, ResetSelectedCategory)
-    editor.resetCategoryButton:SetPoint("TOPLEFT", LEFT_X, listBottom - 100)
-    ns.AddTooltip(editor.resetCategoryButton, "Restore category", { "Restores the selected built-in category to its original state. Other categories and favorites are not changed." })
 
     -- Right column: items of the selected category (or favorites)
     editor.listTitle = CreateLabel(editor, "", ns.fonts.gold)
     editor.listTitle:SetPoint("TOPLEFT", RIGHT_X, -44)
+    -- Restore sits with the items it brings back; only built-in categories have it
+    editor.resetCategoryButton = CreateTextButton(editor, "Restore", 70, ResetSelectedCategory)
+    editor.resetCategoryButton:SetPoint("TOPRIGHT", editor, "TOPLEFT", RIGHT_X + RIGHT_WIDTH, -40)
+    ns.AddTooltip(editor.resetCategoryButton, "Restore", { "Restores this built-in category to its original items. Other categories and favorites are not changed." })
     editor.scrollInfo = CreateLabel(editor, "")
-    editor.scrollInfo:SetPoint("TOPRIGHT", editor, "TOPLEFT", RIGHT_X + RIGHT_WIDTH, -46)
     CreateItemRows()
 
-    local formTop = LIST_TOP - ITEM_ROWS * ITEM_ROW_HEIGHT - 8
+    -- Scroll bar right of the item list
+    local bar = CreateFrame("Frame", nil, editor)
+    bar:SetSize(8, ITEM_ROWS * ITEM_ROW_HEIGHT - 2)
+    bar:SetPoint("TOPLEFT", RIGHT_X + RIGHT_WIDTH + 4, LIST_TOP)
+    bar:EnableMouse(true)
+    local track = bar:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints()
+    track:SetColorTexture(0, 0, 0, 0.45)
+    local thumb = CreateFrame("Button", nil, bar)
+    thumb:SetWidth(8)
+    local thumbTexture = thumb:CreateTexture(nil, "ARTWORK")
+    thumbTexture:SetAllPoints()
+    thumbTexture:SetColorTexture(1, 0.82, 0, 0.6)
+    local thumbHighlight = thumb:CreateTexture(nil, "HIGHLIGHT")
+    thumbHighlight:SetAllPoints()
+    thumbHighlight:SetColorTexture(1, 1, 1, 0.25)
+    bar.thumb = thumb
+    editor.itemScrollBar = bar
+    local function ScrollItemsTo(row)
+        state.itemOffset = math.floor(row + 0.5)
+        ns.RefreshEditor()
+    end
+    thumb:SetScript("OnMouseDown", function(self)
+        local _, cursorY = GetCursorPosition()
+        self.dragStartY = cursorY / self:GetEffectiveScale()
+        self.dragStartOffset = state.itemOffset
+        self:SetScript("OnUpdate", function()
+            local _, y = GetCursorPosition()
+            y = y / self:GetEffectiveScale()
+            local travel = bar:GetHeight() - self:GetHeight()
+            local hidden = #CurrentList() - ITEM_ROWS
+            if travel > 0 and hidden > 0 then
+                ScrollItemsTo(self.dragStartOffset + (self.dragStartY - y) / travel * hidden)
+            end
+        end)
+    end)
+    thumb:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+    thumb:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
+    bar:SetScript("OnMouseDown", function(self)
+        local _, cursorY = GetCursorPosition()
+        cursorY = cursorY / self:GetEffectiveScale()
+        if cursorY > (thumb:GetTop() or 0) then
+            ScrollItemsTo(state.itemOffset - ITEM_ROWS)
+        elseif cursorY < (thumb:GetBottom() or 0) then
+            ScrollItemsTo(state.itemOffset + ITEM_ROWS)
+        end
+    end)
+
+    local formTop = FORM_TOP
     editor.labelCaption = CreateLabel(editor, "Button label")
     editor.labelCaption:SetPoint("TOPLEFT", RIGHT_X + 30, formTop)
     editor.itemIconButton = CreateIconPickerButton(editor)
@@ -904,35 +1225,97 @@ function ns.CreateEditor()
         end
         ns.OpenIconPicker(self, function(icon)
             state.icon = icon or nil
-            ShowIconPreview(self, state.icon)
-            SetStatus(state.item and "Icon selected, click Save changes." or "Icon selected, click Add.")
+            ShowIconPreview(self, state.icon, state.iconColor)
+            SetStatus(state.item and "Icon selected, click Save." or "Icon selected, click Add.")
         end)
     end)
-    ns.AddTooltip(editor.itemIconButton, "Icon (optional)", { "Left-click: choose icon", "Right-click: no icon", "Saved with Add or Save changes." })
+    ns.AddTooltip(editor.itemIconButton, "Icon (optional)", { "Left-click: choose icon", "Right-click: no icon", "Saved with Add or Save." })
+    AddColorSwatch(editor.itemIconButton, function(color)
+        state.iconColor = color
+        ShowIconPreview(editor.itemIconButton, state.icon, state.iconColor)
+        SetStatus(state.item and "Colour selected, click Save." or "Colour selected, click Add.")
+    end)
     ShowIconPreview(editor.itemIconButton, nil)
 
-    editor.labelInput = CreateInput(editor, 150, 40, AddItem)
+    editor.labelInput = CreateInput(editor, 150, 40, AddOrSaveItem, "Shown on the button")
     editor.labelInput:SetPoint("TOPLEFT", RIGHT_X + 36, formTop - 16)
     editor.pickerButton = CreateTextButton(editor, "Choose emote", 120, TogglePicker)
     editor.pickerButton:SetPoint("TOPLEFT", RIGHT_X + 196, formTop - 15)
     ns.AddTooltip(editor.pickerButton, "Choose emote", { "List of all emotes the client knows. Optional: the Action field accepts anything." })
 
-    editor.actionCaption = CreateLabel(editor, "Action: emote, command, text or sequence (hover for help)")
+    editor.actionCaption = CreateLabel(editor, "Action: emote, command, text or sequence")
     editor.actionCaption:SetPoint("TOPLEFT", RIGHT_X, formTop - 42)
-    editor.actionInput = CreateInput(editor, RIGHT_WIDTH - 10, 500, AddItem)
+    -- A small "?" with everything an action can be
+    local help = ns.CreateHelpIcon(editor, "What an action can be", ACTION_HELP)
+    help:SetPoint("LEFT", editor.actionCaption, "RIGHT", 6, 0)
+    editor.actionHelp = help
+    editor.actionInput = CreateInput(editor, RIGHT_WIDTH - 38, 500, AddOrSaveItem, "e.g. /dance, Hello there!, /bow; /wait 1; Well met")
     editor.actionInput:SetPoint("TOPLEFT", RIGHT_X + 6, formTop - 58)
+    -- An icon button that opens the action in a larger field, one step per line
+    local expand = CreateFrame("Button", nil, editor, "BackdropTemplate")
+    expand:SetSize(22, 22)
+    expand:SetPoint("LEFT", editor.actionInput, "RIGHT", 6, 0)
+    expand:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    expand:SetBackdropColor(0.15, 0.12, 0.02, 0.9)
+    expand:SetBackdropBorderColor(1, 0.82, 0, 1)
+    local expandIcon = expand:CreateTexture(nil, "ARTWORK")
+    expandIcon:SetSize(16, 16)
+    expandIcon:SetPoint("CENTER")
+    expandIcon:SetTexture(ns.IconPath("@expand"))
+    local expandHighlight = expand:CreateTexture(nil, "HIGHLIGHT")
+    expandHighlight:SetAllPoints()
+    expandHighlight:SetColorTexture(1, 1, 1, 0.15)
+    expand:SetScript("OnClick", function()
+        ns.ShowActionEditor(editor.actionInput:GetText(), function(action)
+            editor.actionInput:SetText(action)
+            if #action > 500 then
+                SetStatus("The action is longer than 500 characters; the end was cut off.", true)
+            end
+        end)
+    end)
+    ns.AddTooltip(expand, "Open in a larger field", { "One step per line, for long sequences." })
+    editor.expandButton = expand
     ns.AddTooltip(editor.actionInput, "What an action can be", ACTION_HELP)
 
-    editor.addButton = CreateTextButton(editor, "Add", 100, AddItem)
+    editor.addButton = CreateTextButton(editor, "Add", 100, AddOrSaveItem)
     editor.addButton:SetPoint("TOPLEFT", RIGHT_X, formTop - 84)
-    editor.saveButton = CreateTextButton(editor, "Save changes", 120, SaveItem)
-    editor.saveButton:SetPoint("LEFT", editor.addButton, "RIGHT", 4, 0)
-    editor.clearButton = CreateTextButton(editor, "Clear selection", 110, function()
+    editor.clearButton = CreateTextButton(editor, "New item", 110, function()
         ClearItemForm()
         SetStatus("")
         ns.RefreshEditor()
     end)
-    editor.clearButton:SetPoint("LEFT", editor.saveButton, "RIGHT", 4, 0)
+    editor.clearButton:SetPoint("LEFT", editor.addButton, "RIGHT", 4, 0)
+    ns.AddTooltip(editor.clearButton, "New item", { "Empties the form, to add a new item instead of changing the selected one." })
+
+    -- Runs what is typed in the Action field, without saving it
+    local function TryAction(button, mouseButton, secureVariant)
+        local action = strtrim(editor.actionInput:GetText() or "")
+        if action == "" then
+            SetStatus("Enter a command, emote or text to try.", true)
+            return
+        end
+        ns.RunAction(action, secureVariant, true)
+    end
+    editor.tryButton = CreateTextButton(editor, "Try", 60, function(self, mouseButton)
+        TryAction(self, mouseButton)
+    end)
+    editor.tryButton:SetPoint("LEFT", editor.clearButton, "RIGHT", 4, 0)
+    ns.AddTooltip(editor.tryButton, "Try", { "Runs the action as typed, without saving it." })
+    local function CoverTryButton(self)
+        self.action = strtrim(editor.actionInput:GetText() or "")
+        ns.CoverWithSecureButton(self, function(owner, mouseButton, secureVariant)
+            if mouseButton == "LeftButton" then
+                TryAction(owner, mouseButton, secureVariant)
+            end
+        end)
+    end
+    editor.tryButton:HookScript("OnEnter", CoverTryButton)
+    -- Typing while the mouse rests on the button
+    editor.actionInput:HookScript("OnTextChanged", function()
+        if editor.tryButton:IsMouseOver() then
+            CoverTryButton(editor.tryButton)
+        end
+    end)
 
     editor.status = CreateLabel(editor, "")
     editor.status:SetPoint("TOPLEFT", RIGHT_X, formTop - 112)
@@ -985,6 +1368,11 @@ function ns.RefreshEditor()
     state.categoryOffset = ClampOffset(state.categoryOffset, #categories + 1, CATEGORY_ROWS)
     for rowIndex, row in ipairs(editor.categoryRows) do
         local index = state.categoryOffset + rowIndex - 1
+        -- Favorites cannot be moved or deleted
+        local movable = index ~= FAVORITES and categories[index] ~= nil
+        row.up:SetShown(movable)
+        row.down:SetShown(movable)
+        row.delete:SetShown(movable)
         if index == FAVORITES then
             row.categoryIndex = FAVORITES
             row.star:Show()
@@ -998,7 +1386,11 @@ function ns.RefreshEditor()
             row.star:Hide()
             row.label:SetFontObject(ns.fonts.header)
             row.label:SetText(categories[index].title .. "  |cff999999(" .. #categories[index].items .. ")|r")
-            ns.SetIcon(row.icon, categories[index].icon)
+            if index > ns.WheelCategoryLimit() then
+                -- The wheel has no room for it
+                row.label:SetTextColor(0.5, 0.5, 0.5)
+            end
+            ns.SetIcon(row.icon, categories[index].icon, categories[index].iconColor)
             row.selected:SetShown(state.category == index)
             row:Show()
         else
@@ -1010,26 +1402,73 @@ function ns.RefreshEditor()
     for _, row in ipairs(editor.categoryRows) do
         row.label:ClearAllPoints()
         row.label:SetPoint("LEFT", ns.TextOffset(20), 0)
-        row.label:SetPoint("RIGHT", -4, 0)
+        -- Room for the move and delete buttons
+        row.label:SetPoint("RIGHT", -78, 0)
     end
 
     local isFavorites = state.category == FAVORITES
-    ShowIconPreview(editor.categoryIconButton, SelectedCategory() and SelectedCategory().icon)
+    -- The selected item may have moved (the wheel's arranging reorders items): follow it, or
+    -- drop the selection when it is gone
+    local selectedList = SelectedCategory() and SelectedCategory().items
+    if state.item and state.itemEntry and selectedList and selectedList[state.item] ~= state.itemEntry then
+        local moved
+        for index, item in ipairs(selectedList) do
+            if item == state.itemEntry then
+                moved = index
+            end
+        end
+        if moved then
+            state.item = moved
+        else
+            ClearItemForm()
+        end
+    end
+    ShowIconPreview(editor.categoryIconButton, SelectedCategory() and SelectedCategory().icon, SelectedCategory() and SelectedCategory().iconColor)
+    editor.categoryIconButton.swatch:SetShown(not isFavorites)
     editor.categoryIconButton:SetEnabled(not isFavorites)
     for _, button in ipairs(editor.categoryButtons) do
         button:SetEnabled(not isFavorites)
     end
     local selectedCategory = SelectedCategory()
-    editor.resetCategoryButton:SetEnabled(selectedCategory ~= nil and ns.FindDefaultCategory(selectedCategory.defaultId) ~= nil)
+    local restorable = selectedCategory ~= nil and ns.FindDefaultCategory(selectedCategory.defaultId) ~= nil
+    editor.resetCategoryButton:SetShown(restorable)
+    -- The list hint goes left of Restore when it is there
+    editor.scrollInfo:ClearAllPoints()
+    if restorable then
+        editor.scrollInfo:SetPoint("RIGHT", editor.resetCategoryButton, "LEFT", -8, 0)
+    else
+        editor.scrollInfo:SetPoint("TOPRIGHT", editor, "TOPLEFT", RIGHT_X + RIGHT_WIDTH, -46)
+    end
 
     -- Right list
     local list = CurrentList()
     state.itemOffset = ClampOffset(state.itemOffset, #list, ITEM_ROWS)
-    editor.listTitle:SetText(isFavorites and "Favorites (order in menu, wheel and key bindings)" or selectedCategory.title)
+    -- 1. The wheel's limits: too many items, or a category the wheel has no room for
+    local title = isFavorites and "Favorites (order in menu, wheel and key bindings)" or selectedCategory.title
+    if not isFavorites then
+        if state.category > ns.WheelCategoryLimit() then
+            title = title .. "  |cffff9933(not in the wheel: it has room for " .. ns.WheelCategoryLimit() .. " categories)|r"
+        elseif #list > ns.WHEEL_MAX_ITEMS then
+            title = title .. "  |cffff9933(the wheel shows the first " .. ns.WHEEL_MAX_ITEMS .. ")|r"
+        end
+    end
+    editor.listTitle:SetText(title)
     if #list > ITEM_ROWS then
-        editor.scrollInfo:SetText((state.itemOffset + 1) .. "-" .. math.min(#list, state.itemOffset + ITEM_ROWS) .. " of " .. #list .. " (mouse wheel)")
+        editor.scrollInfo:SetText((state.itemOffset + 1) .. "-" .. math.min(#list, state.itemOffset + ITEM_ROWS) .. " of " .. #list)
     else
         editor.scrollInfo:SetText(#list > 1 and "Drag rows to reorder" or "")
+    end
+    -- 5. The scroll bar: thumb size shows the visible part, its place where it is
+    local hiddenRows = #list - ITEM_ROWS
+    if hiddenRows <= 0 then
+        editor.itemScrollBar:Hide()
+    else
+        editor.itemScrollBar:Show()
+        local trackHeight = ITEM_ROWS * ITEM_ROW_HEIGHT - 2
+        local thumbHeight = math.max(20, trackHeight * ITEM_ROWS / #list)
+        editor.itemScrollBar.thumb:SetHeight(thumbHeight)
+        editor.itemScrollBar.thumb:ClearAllPoints()
+        editor.itemScrollBar.thumb:SetPoint("TOP", editor.itemScrollBar, "TOP", 0, -(trackHeight - thumbHeight) * state.itemOffset / hiddenRows)
     end
 
     for rowIndex, row in ipairs(editor.itemRows) do
@@ -1047,7 +1486,7 @@ function ns.RefreshEditor()
             row.label:SetPoint("LEFT", ns.TextOffset(24), 0)
             row.label:SetWidth(186 - ns.TextOffset(24))
             row.action:SetText(action)
-            ns.SetIcon(row.icon, isFavorites and ns.IconFor(entry) or entry.icon)
+            ns.SetIcon(row.icon, isFavorites and ns.IconFor(entry) or entry.icon, isFavorites and ns.IconColorFor(entry) or entry.iconColor)
             row.favorite:SetShown(not isFavorites)
             if not isFavorites then
                 local on = ns.IsFavorite(action)
@@ -1055,6 +1494,25 @@ function ns.RefreshEditor()
                 row.favorite:GetNormalTexture():SetAlpha(on and 1 or 0.35)
             end
             row.selected:SetShown(not isFavorites and state.item == index)
+            -- Where the wheel starts a new column, and what it cannot show
+            local column = ns.WHEEL_COLUMN_SIZE
+            local caption
+            if index == ns.WHEEL_MAX_ITEMS + 1 then
+                caption = "|cffff9933not in the wheel|r"
+                row.divider:SetColorTexture(1, 0.6, 0.2, 0.8)
+            elseif index > 1 and index <= ns.WHEEL_MAX_ITEMS and (index - 1) % column == 0 then
+                caption = "|cffffd200wheel column " .. ((index - 1) / column + 1) .. "|r"
+                row.divider:SetColorTexture(1, 0.82, 0, 0.6)
+            end
+            row.divider:SetShown(caption ~= nil)
+            row.dividerLabel:SetShown(caption ~= nil)
+            row.dividerBack:SetShown(caption ~= nil)
+            row.dividerLabel:SetText(caption or "")
+            if index > ns.WHEEL_MAX_ITEMS then
+                row.label:SetTextColor(0.5, 0.5, 0.5)
+            else
+                row.label:SetTextColor(1, 1, 1)
+            end
             row:Show()
         else
             row.index = nil
@@ -1067,7 +1525,7 @@ function ns.RefreshEditor()
     end
 
     -- The add/edit form only applies to categories
-    for _, widget in ipairs({ editor.itemIconButton, editor.labelInput, editor.actionInput, editor.labelCaption, editor.actionCaption, editor.pickerButton, editor.addButton, editor.saveButton, editor.clearButton }) do
+    for _, widget in ipairs({ editor.itemIconButton, editor.labelInput, editor.actionInput, editor.labelCaption, editor.actionCaption, editor.pickerButton, editor.addButton, editor.clearButton, editor.tryButton, editor.actionHelp, editor.expandButton, editor.itemIconButton.swatch }) do
         widget:SetShown(not isFavorites)
     end
     if isFavorites then
@@ -1076,7 +1534,7 @@ function ns.RefreshEditor()
         end
         ns.CloseIconPicker()
     end
-    editor.saveButton:SetEnabled(state.item ~= nil)
+    editor.addButton:SetText(state.item and "Save" or "Add")
 
 end
 
@@ -1093,5 +1551,9 @@ function ns.OpenEditor()
         ns.panel:Hide()
     end
     local category = ns.settingsCategory
-    Settings.OpenToCategory(category.GetID and category:GetID() or category.ID)
+    local id = category.GetID and category:GetID() or category.ID
+    Settings.OpenToCategory(id)
+    -- Some clients open the options on their general page the first time; asking again
+    -- selects the Charades page
+    Settings.OpenToCategory(id)
 end

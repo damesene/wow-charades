@@ -5,6 +5,12 @@
     <Binding name="CHARADES_WHEEL" runOnUp="true" category="ADDONS">
         Charades_Wheel(keystate)
     </Binding>
+    <Binding name="CHARADES_CONTINUE" category="ADDONS">
+        Charades_ContinueSequence()
+    </Binding>
+    <Binding name="CHARADES_CANCEL" category="ADDONS">
+        Charades_CancelSequence()
+    </Binding>
     <Binding name="CHARADES_FAV1" category="ADDONS">
         Charades_RunFavorite(1)
     </Binding>

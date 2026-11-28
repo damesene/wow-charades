@@ -8,6 +8,7 @@ ns.DefaultFavorites = { "/sit", "/point", "/wave", "/dance", "/cheer", "/bow" }
 ns.DefaultCategories = {
     {
         id = "greetings",
+        wheelAngle = 60, -- default place in the wheel: degrees like a clock, 0 at the top, clockwise
         title = "Social",
         icon = "@group",
         items = {
@@ -29,6 +30,7 @@ ns.DefaultCategories = {
     },
     {
         id = "moods",
+        wheelAngle = 75, -- default place in the wheel: degrees like a clock, 0 at the top, clockwise
         title = "Moods",
         icon = "@smile",
         items = {
@@ -48,6 +50,7 @@ ns.DefaultCategories = {
     },
     {
         id = "other",
+        wheelAngle = 90, -- default place in the wheel: degrees like a clock, 0 at the top, clockwise
         title = "Rest",
         icon = "@tent",
         items = {
@@ -61,6 +64,7 @@ ns.DefaultCategories = {
     },
     {
         id = "reactions",
+        wheelAngle = 285, -- default place in the wheel: degrees like a clock, 0 at the top, clockwise
         title = "Reactions",
         icon = "@confused",
         items = {
@@ -79,6 +83,7 @@ ns.DefaultCategories = {
     },
     {
         id = "signals",
+        wheelAngle = 300, -- default place in the wheel: degrees like a clock, 0 at the top, clockwise
         title = "Signals",
         icon = "@alert",
         collapsed = true,

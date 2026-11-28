@@ -23,6 +23,8 @@ local function Actions()
     local list = {
         { command = "CHARADES_TOGGLE" },
         { command = "CHARADES_WHEEL" },
+        { command = "CHARADES_CONTINUE" },
+        { command = "CHARADES_CANCEL" },
     }
     for index = 1, ns.FAVORITE_BINDINGS do
         table.insert(list, { command = "CHARADES_FAV" .. index })
