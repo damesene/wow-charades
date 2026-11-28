@@ -1,6 +1,6 @@
 local _, ns = ...
 
-ns.ICON = "Interface\\AddOns\\Charades\\Icons\\drama"
+ns.ICON = "Interface\\AddOns\\Charades\\Icons\\charades"
 -- Arial Narrow ships with the client and covers Czech diacritics
 ns.FONT_PATH = "Fonts\\ARIALN.TTF"
 ns.STAR_TEXTURE = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1"

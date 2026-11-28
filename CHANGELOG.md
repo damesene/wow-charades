@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+### Changed
+
+- New, more modern Charades icon on the minimap button, in the sequence panel and in the AddOns list. The drama masks icon you can pick for your own items stays as it was.
+
 ## 1.1.0
 
 ### Fixed

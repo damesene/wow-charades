@@ -5,10 +5,10 @@
 ## X-License: MIT
 ## X-Category: Roleplay
 ## X-Curse-Project-ID: 1714259
-## Version: 1.1.0
+## Version: 1.1.1
 ## SavedVariables: CharadesDB
 ## SavedVariablesPerCharacter: CharadesCharDB
-## IconTexture: Interface\AddOns\Charades\Icons\drama
+## IconTexture: Interface\AddOns\Charades\Icons\charades
 ## AddonCompartmentFunc: Charades_Toggle
 
 Defaults.lua
