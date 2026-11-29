@@ -39,14 +39,14 @@ local sinceUpdate = 0
 -- Visibility ---------------------------------------------------------------------------------
 
 local function StepNeedsYou(step)
-    return step.queued or step.protected
+    return not step.skipped and (step.queued or step.protected)
 end
 
 -- A step from here on that waits for you
 local function NeedsYouAhead(sequence)
     for index = sequence.index, #sequence.steps do
         local step = sequence.steps[index]
-        if step.status ~= "done" and StepNeedsYou(step) then
+        if step.status ~= "done" and step.status ~= "skipped" and (StepNeedsYou(step) or step.status == "ready") then
             return true
         end
     end
@@ -86,11 +86,36 @@ local function KeyHint()
     return ""
 end
 
+-- A line through the text of a skipped step
+local function DrawStrike(row, shown)
+    row.strike:SetShown(shown)
+    if shown then
+        local width = row.text:GetStringWidth()
+        local room = row.text:GetWidth()
+        if type(width) ~= "number" then
+            width = 0
+        end
+        if type(room) == "number" and room > 0 then
+            width = math.min(width, room)
+        end
+        row.strike:SetWidth(math.max(1, width))
+    end
+end
+
+-- Steps after the current one show what they would be now; a step that depends on conditions
+-- not decided yet is lighter, and one that would be skipped now is struck through
 local function DrawRow(row, step, current)
     row.text:SetText(ns.DisplayStep and ns.DisplayStep(step.text) or step.text)
     row.right:SetText("")
     row.icon:Hide()
-    if step.status == "done" then
+    -- The other variants of the step, in a tooltip
+    row.options = step.options
+    row:EnableMouse(step.options ~= nil and not arranging)
+    if step.status == "skipped" then
+        row.right:SetText("skipped")
+        row.right:SetTextColor(0.5, 0.5, 0.5)
+        row.text:SetTextColor(0.45, 0.45, 0.45)
+    elseif step.status == "done" then
         row.icon:SetTexture(ICONS.done)
         row.icon:Show()
         row.text:SetTextColor(0.55, 0.55, 0.55)
@@ -111,9 +136,14 @@ local function DrawRow(row, step, current)
         row.right:SetText(string.format("%.1f s", left))
         row.right:SetTextColor(0.8, 0.8, 0.8)
         row.text:SetTextColor(1, 1, 1)
+    elseif step.skipped then
+        row.text:SetTextColor(0.45, 0.45, 0.45)
+    elseif step.preview and not current then
+        row.text:SetTextColor(0.6, 0.6, 0.6)
     else
         row.text:SetTextColor(current and 1 or 0.8, current and 1 or 0.8, current and 1 or 0.8)
     end
+    DrawStrike(row, step.skipped == true)
 end
 
 -- A button hidden under the mouse never gets OnLeave, so its tooltip would stay on screen
@@ -130,7 +160,7 @@ local function Render()
     local sequence = ns.GetSequence()
     local shown = ShouldShow(sequence)
     if not shown then
-        HideTooltipOf(panel.continue, panel.cancel)
+        HideTooltipOf(panel.continue, panel.cancel, unpack(panel.rows))
     end
     panel:SetShown(shown)
     if not shown then
@@ -175,6 +205,7 @@ local function Render()
         end
     end
     for index = rows + 1, MAX_ROWS do
+        HideTooltipOf(panel.rows[index])
         panel.rows[index]:Hide()
     end
 
@@ -256,6 +287,18 @@ end
 
 -- Frames -------------------------------------------------------------------------------------
 
+-- Tooltips of the panel's buttons go outside the panel, so they do not hide the steps: below it,
+-- or above it when the panel sits in the lower half of the screen
+local function PlaceTooltip(tooltip)
+    local bottom = panel:GetBottom() or 0
+    local top = panel:GetTop() or 0
+    if (bottom + top) / 2 > (UIParent:GetHeight() or 0) / 2 then
+        tooltip:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -4)
+    else
+        tooltip:SetPoint("BOTTOMLEFT", panel, "TOPLEFT", 0, 4)
+    end
+end
+
 local function CreateRow(index)
     local row = CreateFrame("Frame", nil, panel)
     row:SetSize(WIDTH - 2 * PADDING, ROW_HEIGHT)
@@ -273,20 +316,29 @@ local function CreateRow(index)
     row.text:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
     row.text:SetJustifyH("LEFT")
     row.text:SetWordWrap(false)
+    row.strike = row:CreateTexture(nil, "OVERLAY")
+    row.strike:SetColorTexture(0.6, 0.6, 0.6, 0.9)
+    row.strike:SetHeight(1)
+    row.strike:SetPoint("LEFT", row.text, "LEFT", 0, 0)
+    row.strike:Hide()
+    row:EnableMouse(false)
+    row:SetScript("OnEnter", function(self)
+        if not self.options then
+            return
+        end
+        local title, lines = ns.DescribeOptions(self.options)
+        GameTooltip:SetOwner(self, "ANCHOR_NONE")
+        GameTooltip:ClearAllPoints()
+        PlaceTooltip(GameTooltip)
+        GameTooltip:SetText(title)
+        for _, line in ipairs(lines) do
+            GameTooltip:AddLine(line, 1, 1, 1, true)
+        end
+        GameTooltip:Show()
+    end)
+    row:SetScript("OnLeave", GameTooltip_Hide)
     row:Hide()
     return row
-end
-
--- Tooltips of the panel's buttons go outside the panel, so they do not hide the steps: below it,
--- or above it when the panel sits in the lower half of the screen
-local function PlaceTooltip(tooltip)
-    local bottom = panel:GetBottom() or 0
-    local top = panel:GetTop() or 0
-    if (bottom + top) / 2 > (UIParent:GetHeight() or 0) / 2 then
-        tooltip:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -4)
-    else
-        tooltip:SetPoint("BOTTOMLEFT", panel, "TOPLEFT", 0, 4)
-    end
 end
 
 local function CreateButton(text, width, onClick)

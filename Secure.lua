@@ -25,8 +25,9 @@ end
 -- decide(button, mouseButton) returns the plan for this click: { action = ..., run = true } or
 -- any table finish understands; nil does nothing.
 -- finish(button, mouseButton, plan, secureVariant) runs after the secure part. When the click
--- used the action, secureVariant is the variant picked here (its chat text at the very start was
--- sent), or ns.CONTINUED when the click continued a waiting sequence; pass it on to ns.RunAction.
+-- used the action, secureVariant is { run = ..., sent = ... }: the use of the action started here
+-- (the variants of its steps at the very start were decided here and their chat text sent), or
+-- ns.CONTINUED when the click continued a waiting sequence; pass it on to ns.RunAction.
 -- onPress(button, mouseButton), optional, runs on the press (the action itself runs on release).
 function ns.CreateSecureButton(name, decide, finish, onPress)
     local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
@@ -51,10 +52,10 @@ function ns.CreateSecureButton(name, decide, finish, onPress)
                 plan.continue = true
                 macro = ns.ContinueMacro()
             else
-                -- Pick the variant now, so the macro and the other steps use the same one; the
-                -- action itself stays (Recent and continuing the sequence need it)
-                plan.variant = ns.PickVariant(plan.action)
-                macro = ns.StartMacro(plan.variant)
+                -- Decide the steps at the very start now, so the macro and the sequence use the
+                -- same variants; the modifier keys held now count for the whole action
+                plan.started = ns.NewRun(plan.action)
+                macro = ns.StartMacro(plan.started)
             end
         end
         if macro then
@@ -81,7 +82,7 @@ function ns.CreateSecureButton(name, decide, finish, onPress)
         if plan.run and plan.continue then
             secureVariant = failed and ns.CONTINUE_FAILED or ns.CONTINUED
         elseif plan.run then
-            secureVariant = failed and { variant = plan.variant } or plan.variant
+            secureVariant = { run = plan.started, sent = not failed }
         end
         finish(self, mouseButton, plan, secureVariant)
     end)

@@ -4,9 +4,9 @@ local _, ns = ...
 -- Imported text is only parsed, never executed as Lua.
 
 local FORMAT = "charades"
-local FORMAT_VERSION = 1
+local FORMAT_VERSION = 2 -- 2: actions may start with conditions (1.2)
 local MAX_CATEGORIES, MAX_ITEMS, MAX_FAVORITES = 50, 200, 100
-local MAX_LABEL, MAX_ACTION = 60, 500
+local MAX_LABEL, MAX_ACTION = 60, ns.MAX_ACTION
 local MAX_ICON = 200
 
 -- JSON writer ------------------------------------------------------------------
@@ -260,7 +260,7 @@ local function Text(value, maxLength)
     if value == "" then
         return nil
     end
-    return string.sub(value, 1, maxLength)
+    return ns.CutText(value, maxLength)
 end
 
 local function Icon(value)
@@ -283,8 +283,19 @@ local function ImportJson(text)
     end
 
     local data = { version = ns.DATA_VERSION, categories = {}, favorites = {} }
+    -- An export from 1.1: "[" that would now start conditions stays text (before the length limit)
+    local old = (tonumber(document.version) or 1) < 2
+    local function Action(value)
+        if old then
+            -- trimmed and cut to the 1.1 limit first, as 1.1 did (and a huge value does not take
+            -- long to escape)
+            value = Text(value, 500)
+            value = value and ns.EscapeOldAction(value)
+        end
+        return Text(value, MAX_ACTION)
+    end
     for _, action in ipairs(type(document.favorites) == "table" and document.favorites or {}) do
-        local value = Text(action, MAX_ACTION)
+        local value = Action(action)
         if value and #data.favorites < MAX_FAVORITES then
             table.insert(data.favorites, value)
         end
@@ -304,7 +315,7 @@ local function ImportJson(text)
                 category.defaultId = source.defaultId
             end
             for _, entry in ipairs(type(source.items) == "table" and source.items or {}) do
-                local action = type(entry) == "table" and Text(entry.action, MAX_ACTION)
+                local action = type(entry) == "table" and Action(entry.action)
                 if action and #category.items < MAX_ITEMS then
                     table.insert(category.items, {
                         label = Text(entry.label, MAX_LABEL) or ns.DefaultLabel(action),
