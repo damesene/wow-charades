@@ -216,7 +216,7 @@ end
 
 -- Export -------------------------------------------------------------------------
 
-local KEY_ORDER = { "format", "version", "favorites", "categories", "title", "defaultId", "label", "action", "icon", "iconColor", "collapsed", "wheelAngle", "items" }
+local KEY_ORDER = { "format", "version", "favorites", "recentWheelAngle", "categories", "title", "defaultId", "label", "action", "icon", "iconColor", "collapsed", "wheelAngle", "items" }
 
 local function IconValue(icon)
     if type(icon) == "number" or type(icon) == "string" then
@@ -247,6 +247,10 @@ function ns.ExportData(data)
         })
     end
     local document = { format = FORMAT, version = FORMAT_VERSION, favorites = favorites, categories = categories }
+    -- Recent's place in the ring wheel, when it was given one
+    if type(data.recentWheelAngle) == "number" then
+        document.recentWheelAngle = data.recentWheelAngle
+    end
     return Encode(document, "", KEY_ORDER)
 end
 
@@ -283,6 +287,10 @@ local function ImportJson(text)
     end
 
     local data = { version = ns.DATA_VERSION, categories = {}, favorites = {} }
+    local recentAngle = tonumber(document.recentWheelAngle)
+    if recentAngle and recentAngle >= 0 and recentAngle < 360 and recentAngle % 30 == 0 then
+        data.recentWheelAngle = recentAngle
+    end
     -- Exports from 1.1 and 1.2: a "[" that now starts conditions but did not then stays text
     local version = tonumber(document.version) or 1
     local function Action(value)

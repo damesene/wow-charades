@@ -19,6 +19,7 @@ Icons.lua
 Actions.lua
 Secure.lua
 Panel.lua
+WheelRing.lua
 Wheel.lua
 SequencePanel.lua
 Transfer.lua
