@@ -25,6 +25,18 @@ local SETTINGS_ICON = "@settings"
 local SETTINGS_ICON_SIZE = 22
 local SETTINGS_ICON_Y = -(DEAD_ZONE + 4 + SETTINGS_ICON_SIZE / 2) -- just below the hub
 local NODE_HOVER_PADDING = 6
+-- The ring wheel (WheelRing.lua): its hub holds the icons, a node or item is its sector
+local Ring = ns.WheelRing
+local RING_BOX_WIDTH, RING_BOX_HEIGHT = 56, 46 -- the icon and label in the middle of a sector
+local RING_ICON_SIZE = 20
+local RING_ARRANGE_ICON_Y = 4
+local RING_SETTINGS_ICON_Y = -27
+-- Favorites, Recent and 10 categories fill the 12 places of the ring
+local RING_MAX_CATEGORIES = 10
+-- On the way out to an item over a neighbouring category (ring), that category only opens after
+-- the cursor rests on it this long
+local RING_REST_DELAY = 0.3
+local RING_STILL_REACH = 3 -- UI units; moving less than this from where it stopped is resting
 
 local wheel
 local catcher -- invisible full-screen frame under the wheel that receives clicks outside the boxes
@@ -38,12 +50,20 @@ local selectedItem
 local innerRadius, outerRadius = 70, 180
 local itemCount = 0
 local hoverNode, hoverSince -- the category node under the cursor and since when
+local stillSince, stillX, stillY -- since when and where the cursor has been resting (ring)
 local lastX, lastY, lastTime -- cursor in the previous frame, for its speed
 local arranging = false -- the wheel is open to drag categories along the ring
 local previewing = false -- the wheel is open only to look at it (Preview on the General page)
 local dragNode
 local itemDrag -- the item being dragged to a new place in its category while arranging
 local UpdateDrag, UpdateItemDrag -- defined with the arranging code below
+local ring -- the ring wheel's textures (WheelRing.lua)
+local RefreshRing -- below: draws the ring wheel from what is open and selected
+
+-- The ring unless Boxes was chosen (also for a value the addon does not know)
+local function IsRing()
+    return ns.db ~= nil and ns.db.wheelStyle ~= "BOXES"
+end
 
 -- Style ------------------------------------------------------------------
 
@@ -51,6 +71,19 @@ local UpdateDrag, UpdateItemDrag -- defined with the arranging code below
 local function ApplyStyle(box, active)
     local theme = ns.Theme()
     local style = theme.styles[box.style] or theme.styles.normal
+    if IsRing() then
+        -- The sector carries the colours; the box only holds the icon and the label
+        if box.sector then
+            Ring.PaintSector(box.sector, Ring.Look(box.style, active))
+        end
+        box.stripe:Hide()
+        if style.text then
+            box.label:SetTextColor(style.text[1], style.text[2], style.text[3], style.text[4])
+        elseif box.fontObject then
+            box.label:SetFontObject(box.fontObject)
+        end
+        return
+    end
     local bg = active and style.activeBg or style.bg
     box:SetBackdropColor(bg[1], bg[2], bg[3], bg[4])
     if active then
@@ -78,6 +111,10 @@ end
 local function CreateBox(width, height)
     local box = CreateFrame("Button", nil, wheel, "BackdropTemplate")
     box:SetSize(width, height)
+    box.boxWidth, box.boxHeight = width, height
+    -- In the ring wheel: its sector, place and direction (false otherwise)
+    box.sector, box.slot, box.clock, box.band, box.place = false, false, false, false, false
+    box.ringStyled = false
     box:SetBackdrop(ns.Theme().box)
     box.style = "normal"
 
@@ -104,12 +141,47 @@ end
 -- The star slot and the icon slot are always reserved, so labels line up in every box
 local function SetBoxContent(box, style, text, icon, iconColor)
     box.style = style
-    ns.SetIcon(box.icon, icon, iconColor)
-    box.fontObject = style == "favorite" and ns.fonts.favorite or ns.fonts.button
-    box.label:SetFontObject(box.fontObject)
     box.label:ClearAllPoints()
-    box.label:SetPoint("LEFT", ns.TextOffset(8), 0)
-    box.label:SetPoint("RIGHT", -8, 0)
+    box.icon:ClearAllPoints()
+    if IsRing() then
+        -- The icon and the label in the sector (LayoutRingContent places them), without a box
+        box:SetBackdrop(nil)
+        box.ringStyled = true
+        box:SetSize(RING_BOX_WIDTH, RING_BOX_HEIGHT)
+        box.icon:SetSize(RING_ICON_SIZE, RING_ICON_SIZE)
+        box.icon:SetPoint("CENTER")
+        ns.SetIcon(box.icon, icon, iconColor)
+        box.fontObject = style == "favorite" and ns.fonts.ringFavorite or ns.fonts.ring
+        box.label:SetFontObject(box.fontObject)
+        box.label:SetJustifyH("CENTER")
+        box.label:SetWordWrap(false)
+        box.label:SetPoint("CENTER")
+    else
+        local fromRing = box.ringStyled
+        if fromRing then
+            box:SetBackdrop(ns.Theme().box)
+            box.ringStyled = false
+        end
+        box:SetSize(box.boxWidth, box.boxHeight)
+        box.icon:SetSize(ns.ICON_SIZE, ns.ICON_SIZE)
+        box.icon:SetPoint("LEFT", 6, 0)
+        -- Upright again before SetIcon crops the icon, so the crop stays however the client turns
+        if fromRing then
+            ns.SetIconRotation(box.icon, 0)
+        end
+        ns.SetIcon(box.icon, icon, iconColor)
+        box.fontObject = style == "favorite" and ns.fonts.favorite or ns.fonts.button
+        box.label:SetFontObject(box.fontObject)
+        box.label:SetJustifyH("RIGHT")
+        box.label:SetWidth(0)
+        box.label:SetHeight(0)
+        box.label:SetWordWrap(false)
+        if fromRing and box.label.SetMaxLines then
+            box.label:SetMaxLines(0)
+        end
+        box.label:SetPoint("LEFT", ns.TextOffset(8), 0)
+        box.label:SetPoint("RIGHT", -8, 0)
+    end
     box.label:SetText(text)
     ApplyStyle(box, false)
 end
@@ -243,7 +315,62 @@ local function Place(box, angle, radius)
     box:SetPoint("CENTER", wheel, "CENTER", box.x, box.y)
 end
 
+-- In the ring wheel: the icon near the inner edge of the box's sector, the level label towards
+-- the outer edge, as wide as the sector allows there (several words wrap to two lines, longer
+-- text is cut short with "...")
+local function LayoutRingContent(box, r1, r2, width)
+    local content = Ring.Content(box.clock, r1, r2, width, box.icon:IsShown(), RING_ICON_SIZE)
+    local middle = (r1 + r2) / 2
+    local angle = math.rad(box.clock)
+    local sin, cos = math.sin(angle), math.cos(angle)
+    box.icon:ClearAllPoints()
+    box.icon:SetPoint("CENTER", box, "CENTER", (content.iconRadius - middle) * sin, (content.iconRadius - middle) * cos)
+    -- One line, or two when the text has several words and does not fit on one (wrapped at
+    -- spaces, in a box the sector has room for, so it never runs out of it)
+    local radius, labelWidth, lines = content.labelRadius, content.labelWidth, 1
+    box.label:SetWordWrap(false)
+    box.label:SetWidth(0)
+    local text = box.label:GetText() or ""
+    local textWidth = box.label:GetStringWidth()
+    if type(textWidth) == "number" and textWidth > labelWidth and string.find(strtrim(text), " ", 1, true)
+        and 2 * content.twoLineWidth > labelWidth then
+        -- Only when every word fits a line of the two-line box (in a slanted sector that box is
+        -- much narrower; one cut-short line reads better than two)
+        local wordsFit = true
+        for word in string.gmatch(text, "%S+") do
+            box.label:SetText(word)
+            local wordWidth = box.label:GetStringWidth()
+            if type(wordWidth) ~= "number" or wordWidth > content.twoLineWidth then
+                wordsFit = false
+                break
+            end
+        end
+        box.label:SetText(text)
+        if wordsFit then
+            radius, labelWidth, lines = content.twoLineRadius, content.twoLineWidth, 2
+        end
+    end
+    box.label:SetWordWrap(lines == 2)
+    box.label:SetHeight(lines * Ring.LINE_HEIGHT)
+    -- Never more lines than the box holds (the rest is cut short with "...")
+    if box.label.SetMaxLines then
+        box.label:SetMaxLines(lines)
+    end
+    box.label:ClearAllPoints()
+    box.label:SetPoint("CENTER", box, "CENTER", (radius - middle) * sin, (radius - middle) * cos)
+    -- The icon lines up with its sector: upright at the top, bottom and sides, turned a little
+    -- in between (by the sector's direction, folded to -45..45 degrees)
+    ns.SetIconRotation(box.icon, -math.rad(Ring.Turn45(box.clock)))
+    box.label:SetWidth(labelWidth)
+    box.label:SetShown(labelWidth > 0)
+end
+
 local function ResizeWheel()
+    if IsRing() then
+        local size = Ring.Size(itemCount)
+        wheel:SetSize(size, size)
+        return
+    end
     local extent = math.max(outerRadius, innerRadius) + ITEM_WIDTH
     wheel:SetSize(extent * 2, extent * 2)
 end
@@ -269,7 +396,7 @@ local function BuildSources()
     end
 
     for _, category in ipairs(ns.data.categories) do
-        if #sources >= 1 + ns.WHEEL_MAX_CATEGORIES then
+        if #sources >= 1 + ns.WheelCategoryLimit() then
             break
         end
         local source = { title = category.title, icon = category.icon, iconColor = category.iconColor, style = "normal", category = category, entries = {} }
@@ -327,11 +454,22 @@ local function OpenCategory(index)
             side = "right"
         end
     end
-    -- Measured from the open node, which is further out than the ring for Favorites and Recent
-    local slots = PlaceFan(count, nodes[index], innerRadius, side)
-    outerRadius = innerRadius
-    for _, slot in ipairs(slots) do
-        outerRadius = math.max(outerRadius, slot.radius)
+    local slots = {}
+    if IsRing() then
+        -- Arcs of up to 8 sectors centred over the category, one further out for each 8 more
+        local center = nodes[index].clock
+        for k = 1, count do
+            local band, place, clock = Ring.ItemPlace(center, count, k)
+            slots[k] = { angle = Ring.ClockToMath(clock), radius = Ring.BandMiddle(band), clock = clock, band = band, place = place }
+        end
+        outerRadius = innerRadius
+    else
+        -- Measured from the open node, which is further out than the ring for Favorites and Recent
+        slots = PlaceFan(count, nodes[index], innerRadius, side)
+        outerRadius = innerRadius
+        for _, slot in ipairs(slots) do
+            outerRadius = math.max(outerRadius, slot.radius)
+        end
     end
 
     for itemIndex = 1, MAX_ITEMS do
@@ -341,19 +479,43 @@ local function OpenCategory(index)
             item.action = entry.action
             item.labelText = entry.label
             item.listIndex = itemIndex
+            local slot = slots[itemIndex]
+            item.clock, item.band, item.place = slot.clock or false, slot.band or false, slot.place or false
+            item.sector = IsRing() and ring.bands[slot.band][slot.place] or false
             SetBoxContent(item, source.style, entry.label, entry.icon, entry.iconColor)
-            Place(item, slots[itemIndex].angle, slots[itemIndex].radius)
+            Place(item, slot.angle, slot.radius)
+            if IsRing() then
+                local r1, r2 = Ring.BandRadii(slot.band)
+                LayoutRingContent(item, r1, r2, Ring.ItemWidth(slot.band))
+            else
+                item.label:Show()
+            end
             item:Show()
         else
+            item.sector = false
             item:Hide()
         end
     end
     itemCount = count
     ResizeWheel()
+    RefreshRing()
     UpdateCenterText()
 end
 
 local function NodeUnderCursor(dx, dy)
+    if IsRing() then
+        local clock, distance = Ring.Polar(dx, dy)
+        if distance < Ring.HUB_RADIUS or distance >= Ring.ITEM_REACH then
+            return nil
+        end
+        local slot = Ring.InnerSlot(clock)
+        for index = 1, #sources do
+            if nodes[index].slot == slot then
+                return index
+            end
+        end
+        return nil
+    end
     for index = 1, #sources do
         local node = nodes[index]
         if math.abs(dx - node.x) <= NODE_WIDTH / 2 + NODE_HOVER_PADDING
@@ -372,13 +534,22 @@ local function CursorOffset()
     return cursorX / scale - centerX, cursorY / scale - centerY
 end
 
+-- Where the two icons sit: in the ring wheel both fit inside its larger hub
+local function ArrangeIconY()
+    return IsRing() and RING_ARRANGE_ICON_Y or ARRANGE_ICON_Y
+end
+
+local function SettingsIconY()
+    return IsRing() and RING_SETTINGS_ICON_Y or SETTINGS_ICON_Y
+end
+
 -- Exactly on the icon, not just near the middle
 local function OnArrangeIcon()
     if not wheel.arrangeIcon:IsShown() then
         return false
     end
     local dx, dy = CursorOffset()
-    dy = dy - ARRANGE_ICON_Y
+    dy = dy - ArrangeIconY()
     return math.abs(dx) <= ARRANGE_ICON_SIZE / 2 and math.abs(dy) <= ARRANGE_ICON_SIZE / 2
 end
 
@@ -388,7 +559,7 @@ local function OnSettingsIcon()
         return false
     end
     local dx, dy = CursorOffset()
-    dy = dy - SETTINGS_ICON_Y
+    dy = dy - SettingsIconY()
     return dx * dx + dy * dy <= (SETTINGS_ICON_SIZE / 2) * (SETTINGS_ICON_SIZE / 2)
 end
 
@@ -436,6 +607,28 @@ local function UpdateModifierHint()
     end
 end
 
+-- The cursor in the middle of the wheel: nothing is open or selected there, so releasing the
+-- key does nothing; pointing at a category opens it again
+local function CloseOpenCategory()
+    if not openIndex then
+        return
+    end
+    SelectItem(nil)
+    for index = 1, MAX_ITEMS do
+        items[index].sector = false
+        items[index]:Hide()
+    end
+    itemCount = 0
+    openIndex = nil
+    for index = 1, #sources do
+        ApplyStyle(nodes[index], false)
+    end
+    outerRadius = innerRadius
+    ResizeWheel()
+    RefreshRing()
+    wheel.center:SetText("")
+end
+
 local function OnUpdate()
     if arranging then
         if dragNode then
@@ -456,6 +649,10 @@ local function OnUpdate()
         speed = math.sqrt(mx * mx + my * my) / (now - lastTime)
     end
     lastX, lastY, lastTime = dx, dy, now
+    -- A slight tremor of the hand still counts as resting
+    if not stillSince or (dx - stillX) ^ 2 + (dy - stillY) ^ 2 > RING_STILL_REACH ^ 2 then
+        stillSince, stillX, stillY = now, dx, dy
+    end
 
     -- Moving slowly over a category (or resting on it) opens it; a quick flick across does not
     local nodeIndex = NodeUnderCursor(dx, dy)
@@ -463,17 +660,83 @@ local function OnUpdate()
         if nodeIndex ~= openIndex then
             if hoverNode ~= nodeIndex then
                 hoverNode, hoverSince = nodeIndex, now
+                stillSince, stillX, stillY = now, dx, dy
             end
-            if speed < SWITCH_SPEED or now - hoverSince >= HOVER_DELAY then
+            -- In the ring, the open category's items stand over its neighbours too. In the
+            -- outer half of a neighbour, under the open arc, the cursor is on its way to an item:
+            -- the neighbour opens only when the cursor rests on it. In the inner half, moving
+            -- along the ring switches as usual.
+            local clock, distance = Ring.Polar(dx, dy)
+            local onTheWay = IsRing() and openIndex and itemCount > 0 and distance > Ring.INNER_MIDDLE
+                and math.abs(Ring.Relative(clock, nodes[openIndex].clock)) <= math.min(itemCount, Ring.BAND_ITEMS) * Ring.ItemWidth(1) / 2
+            if onTheWay then
+                if now - stillSince >= RING_REST_DELAY then
+                    OpenCategory(nodeIndex)
+                end
+            elseif not openIndex or speed < SWITCH_SPEED or now - hoverSince >= HOVER_DELAY then
+                -- With nothing open (after the middle) there is nothing to keep: open at once
                 OpenCategory(nodeIndex)
             end
+        else
+            -- Back on the open category: a later visit to a neighbour starts afresh
+            hoverNode = nil
         end
         SelectItem(nil)
         return
     end
     hoverNode = nil
 
+    -- In the middle (the ring's hub, the boxes' dead zone): nothing open
+    if dx * dx + dy * dy < (IsRing() and Ring.HUB_RADIUS or DEAD_ZONE) ^ 2 then
+        CloseOpenCategory()
+        return
+    end
+
+    if IsRing() then
+        -- Past the categories, the item in the arc at that distance and in that direction
+        local clock, distance = Ring.Polar(dx, dy)
+        if not openIndex and distance >= Ring.ITEM_REACH then
+            -- A quick flick out of the middle: the category in that direction
+            local slot = Ring.InnerSlot(clock)
+            for index = 1, #sources do
+                if nodes[index].slot == slot then
+                    OpenCategory(index)
+                    break
+                end
+            end
+        end
+        if distance < Ring.ITEM_REACH or itemCount == 0 or not openIndex then
+            SelectItem(nil)
+            return
+        end
+        -- An outer arc with nothing in that direction: the arc inside it (pointing past an item
+        -- of the first arc still selects it when a second arc is shorter)
+        local k
+        for band = Ring.BandAt(distance, itemCount), 1, -1 do
+            k = Ring.ItemAt(nodes[openIndex].clock, itemCount, band, clock)
+            if k then
+                break
+            end
+        end
+        SelectItem(k and items[k] or nil)
+        return
+    end
+
     local distance = math.sqrt(dx * dx + dy * dy)
+    if not openIndex and distance >= innerRadius + NODE_HEIGHT then
+        -- A quick flick out of the middle that skipped the categories: the one in that direction
+        local angle = math.deg(math.atan2(dy, dx))
+        local best, bestDistance
+        for index = 1, #sources do
+            local away = AngleDistance(angle, nodes[index].angle or 0)
+            if not bestDistance or away < bestDistance then
+                best, bestDistance = index, away
+            end
+        end
+        if best then
+            OpenCategory(best)
+        end
+    end
     if distance < math.max(DEAD_ZONE, innerRadius + NODE_HEIGHT) or itemCount == 0 then
         SelectItem(nil)
         return
@@ -520,6 +783,27 @@ local function CloseWheel(runSelected, secureVariant)
 end
 
 local function ItemUnderMouse()
+    if IsRing() then
+        -- On an item's sector (or just past the last arc)
+        if itemCount == 0 or not openIndex then
+            return nil
+        end
+        local clock, distance = Ring.Polar(CursorOffset())
+        local band = Ring.BandAt(distance, itemCount)
+        local first = Ring.BandRadii(1)
+        local _, last = Ring.BandRadii(band)
+        if distance < first - Ring.BAND_GAP or distance > last + 20 then
+            return nil
+        end
+        -- As when pointing: an outer arc with nothing there gives the arc inside it
+        for inner = band, 1, -1 do
+            local k = Ring.ItemAt(nodes[openIndex].clock, itemCount, inner, clock)
+            if k then
+                return items[k]
+            end
+        end
+        return nil
+    end
     for index = 1, itemCount do
         if items[index]:IsMouseOver() then
             return items[index]
@@ -595,6 +879,18 @@ local function OnWheelMouseDown(mouseButton)
         end
     elseif mouseButton == "LeftButton" and ns.db.wheelConfirmClick and selectedItem then
         CloseWheel(true)
+    elseif mouseButton == "LeftButton" and IsRing() and not arranging then
+        -- In the ring a click anywhere on an item's sector uses it, and one on a category opens it
+        local item = ItemUnderMouse()
+        if item then
+            SelectItem(item)
+            CloseWheel(true)
+        else
+            local nodeIndex = NodeUnderCursor(CursorOffset())
+            if nodeIndex then
+                OpenCategory(nodeIndex)
+            end
+        end
     end
 end
 
@@ -728,21 +1024,216 @@ local function ComputeLayout()
     return layout
 end
 
+-- The ring wheel has 12 fixed places (Ring.INNER_SLOTS), Favorites at the top. Recent takes a
+-- place last, among those left free: its own (dragged there while arranging, kept in the
+-- profile as recentWheelAngle), else next to Favorites (right, then left), else the nearest
+-- free one. So the categories never move when Recent appears or goes. Arranged categories keep their place on the nearest of them (in clockwise
+-- order, so neighbours stay neighbours: a taken place sends a category to the next free one
+-- clockwise); the others take the free place nearest their even spread.
+local function ComputeRingLayout()
+    local count = #sources
+    local hasRecent = sources[count].style == "recent"
+    local ringCount = hasRecent and count - 1 or count
+    local layout = { count = count, hasRecent = hasRecent, slots = {}, saved = {}, radius = Ring.INNER_MIDDLE }
+    local used = {}
+    local function Take(index, slot)
+        layout.slots[index] = slot
+        used[slot] = index
+    end
+    Take(1, 0)
+    local function NextFree(slot)
+        for step = 0, Ring.INNER_SLOTS - 1 do
+            local candidate = (slot + step) % Ring.INNER_SLOTS
+            if not used[candidate] then
+                return candidate
+            end
+        end
+    end
+    local arranged, pending = {}, {}
+    for index = 2, ringCount do
+        local saved = sources[index].category and sources[index].category.wheelAngle
+        if type(saved) == "number" then
+            table.insert(arranged, { index = index, angle = saved % 360 })
+        else
+            table.insert(pending, index)
+        end
+    end
+    table.sort(arranged, function(a, b)
+        if a.angle ~= b.angle then
+            return a.angle < b.angle
+        end
+        return a.index < b.index
+    end)
+    for _, entry in ipairs(arranged) do
+        -- The nearest place; halfway between two, the earlier one
+        local slot = math.ceil(entry.angle / Ring.INNER_WIDTH - 0.5) % Ring.INNER_SLOTS
+        local free = NextFree(slot)
+        if free then
+            Take(entry.index, free)
+            layout.saved[entry.index] = true
+        else
+            table.insert(pending, entry.index)
+        end
+    end
+    for _, index in ipairs(pending) do
+        local wanted = (index - 1) * 360 / ringCount
+        local best, bestDistance
+        for slot = 0, Ring.INNER_SLOTS - 1 do
+            if not used[slot] then
+                local distance = AngleDistance(Ring.InnerClock(slot), wanted)
+                if not bestDistance or distance < bestDistance then
+                    best, bestDistance = slot, distance
+                end
+            end
+        end
+        if best then
+            Take(index, best)
+        end
+    end
+    if hasRecent then
+        local own = ns.data and ns.data.recentWheelAngle
+        local wanted = {}
+        if type(own) == "number" and own % Ring.INNER_WIDTH == 0 then
+            table.insert(wanted, (own / Ring.INNER_WIDTH) % Ring.INNER_SLOTS)
+        end
+        table.insert(wanted, 1)
+        table.insert(wanted, Ring.INNER_SLOTS - 1)
+        local slot
+        for _, candidate in ipairs(wanted) do
+            if not used[candidate] then
+                slot = candidate
+                break
+            end
+        end
+        if not slot then
+            local bestDistance
+            for candidate = 0, Ring.INNER_SLOTS - 1 do
+                if not used[candidate] then
+                    local distance = AngleDistance(Ring.InnerClock(candidate), Ring.InnerClock(1))
+                    if not bestDistance or distance < bestDistance then
+                        slot, bestDistance = candidate, distance
+                    end
+                end
+            end
+        end
+        if slot then
+            Take(count, slot)
+            -- Only a place it was given counts as arranged; a fallback place is not kept
+            layout.saved[count] = type(own) == "number" and slot == (own / Ring.INNER_WIDTH) % Ring.INNER_SLOTS
+        end
+    end
+    return layout
+end
+
 local layout
 
 local function ApplyLayout()
-    layout = ComputeLayout()
-    innerRadius = layout.radius
+    if IsRing() then
+        layout = ComputeRingLayout()
+        innerRadius = layout.radius
+    else
+        layout = ComputeLayout()
+        innerRadius = layout.radius
+    end
     ResizeWheel()
-    local positions = Positions(layout, layout.radius)
+    local positions = not IsRing() and Positions(layout, layout.radius)
     for index = 1, MAX_NODES do
         local node = nodes[index]
-        if index <= layout.count then
+        local slot = IsRing() and index <= layout.count and layout.slots[index]
+        if index <= layout.count and (not IsRing() or slot) then
+            if IsRing() then
+                node.slot, node.clock = slot, Ring.InnerClock(slot)
+                node.sector = ring.inner[slot + 1]
+            else
+                node.slot, node.clock, node.sector = false, false, false
+            end
             SetBoxContent(node, sources[index].style, sources[index].title, sources[index].icon, sources[index].iconColor)
-            PlaceAt(node, positions[index].x, positions[index].y)
+            if IsRing() then
+                Place(node, Ring.ClockToMath(node.clock), Ring.INNER_MIDDLE)
+                LayoutRingContent(node, Ring.INNER_RADIUS1, Ring.INNER_RADIUS2, Ring.INNER_WIDTH)
+            else
+                PlaceAt(node, positions[index].x, positions[index].y)
+                node.label:Show()
+            end
             node:Show()
         else
+            node.slot, node.clock, node.sector = false, false, false
             node:Hide()
+        end
+    end
+    RefreshRing()
+end
+
+-- Done and Reset layout while arranging the ring: below it, or above it when the items of a
+-- category in the lower half are open (they would be under the buttons)
+local function PlaceRingArrangeButtons()
+    local bar = wheel.arrangeBar
+    local y = Ring.INNER_RADIUS2 + 14
+    -- Any open item sector reaching into the place below the wheel where the buttons go?
+    local above = false
+    for k = 1, itemCount do
+        local item = items[k]
+        if item.clock and item.band then
+            local r1, r2 = Ring.BandRadii(item.band)
+            for _, r in ipairs({ r1, (r1 + r2) / 2, r2 }) do
+                local half = Ring.ItemWidth(item.band) / 2
+                for _, offset in ipairs({ -half, 0, half }) do
+                    local angle = math.rad(item.clock + offset)
+                    local x, py = math.sin(angle) * r, math.cos(angle) * r
+                    if py < -(y - 4) and math.abs(x) < 130 then
+                        above = true
+                    end
+                end
+            end
+        end
+    end
+    bar.done:ClearAllPoints()
+    bar.reset:ClearAllPoints()
+    if above then
+        bar.done:SetPoint("BOTTOMRIGHT", wheel, "CENTER", -4, y)
+        bar.reset:SetPoint("BOTTOMLEFT", wheel, "CENTER", 4, y)
+    else
+        bar.done:SetPoint("TOPRIGHT", wheel, "CENTER", -4, -y)
+        bar.reset:SetPoint("TOPLEFT", wheel, "CENTER", 4, -y)
+    end
+end
+
+-- Draws the ring wheel: every category place (free ones faint), the open category's items, the
+-- hub. Without the ring style it hides the ring and shows the boxes' hub.
+function RefreshRing()
+    if not ring then
+        return
+    end
+    if not IsRing() then
+        Ring.HideAll(ring)
+        wheel.hub:Show()
+        return
+    end
+    wheel.hub:Hide()
+    Ring.PaintHub(ring, true)
+    PlaceRingArrangeButtons()
+    local nodeAt = {}
+    for index = 1, (layout and layout.count or 0) do
+        if nodes[index].slot then
+            nodeAt[nodes[index].slot] = nodes[index]
+        end
+    end
+    for slot = 0, Ring.INNER_SLOTS - 1 do
+        local sector = ring.inner[slot + 1]
+        Ring.PlaceSector(sector, Ring.InnerClock(slot))
+        local node = nodeAt[slot]
+        if node then
+            Ring.PaintSector(sector, Ring.Look(node.style, node.index == openIndex or node == dragNode))
+        else
+            Ring.PaintSector(sector, Ring.EmptyLook())
+        end
+    end
+    Ring.HideItems(ring)
+    for k = 1, itemCount do
+        local item = items[k]
+        if item.sector then
+            Ring.PlaceSector(item.sector, item.clock)
+            Ring.PaintSector(item.sector, Ring.Look(item.style, item == selectedItem or item == itemDrag))
         end
     end
 end
@@ -759,6 +1250,7 @@ local function HideItems()
     outerRadius = innerRadius
     openIndex = nil
     selectedItem = nil
+    RefreshRing()
 end
 
 local function CursorAngle()
@@ -768,7 +1260,62 @@ local function CursorAngle()
     return math.deg(math.atan2(cursorY / scale - centerY, cursorX / scale - centerX))
 end
 
+-- Where a ring node's place is kept: its category's wheelAngle, or Recent's in the profile
+local function RingPlace(index)
+    local source = sources[index]
+    if source and source.category then
+        return source.category.wheelAngle
+    end
+    return ns.data and ns.data.recentWheelAngle
+end
+
+local function SetRingPlace(index, clock)
+    local source = sources[index]
+    if source and source.category then
+        source.category.wheelAngle = clock
+    elseif source and source.style == "recent" and ns.data then
+        ns.data.recentWheelAngle = clock
+    end
+end
+
 function UpdateDrag()
+    if IsRing() then
+        -- Onto one of the 12 places, not Favorites'. Whatever stands there (a category or
+        -- Recent) swaps places with the dragged one.
+        local slot = Ring.InnerSlot(Ring.Polar(CursorOffset()))
+        if slot == dragNode.lastSlot or slot == 0 or not dragNode.startAngles then
+            return
+        end
+        dragNode.lastSlot = slot
+        -- Back to the places at the start of the drag
+        for index, angle in pairs(dragNode.startAngles) do
+            SetRingPlace(index, angle or nil)
+        end
+        if slot == dragNode.startSlot then
+            dragNode.dropSlot = false
+            ApplyLayout()
+            ApplyStyle(dragNode, true)
+            return
+        end
+        -- Arranged categories (and Recent) take the exact angle of the place they show on (a
+        -- saved 75 shows on the place at 90), then the dragged one swaps with the one at slot
+        for index, place in pairs(dragNode.startPlaces) do
+            if place then
+                SetRingPlace(index, Ring.InnerClock(place))
+            end
+        end
+        -- The one that stood at slot when the drag began (arranged or not) takes the dragged
+        -- one's place, and so becomes arranged there
+        local swapWith = dragNode.startOccupants[slot]
+        if swapWith and swapWith ~= dragNode.index then
+            SetRingPlace(swapWith, Ring.InnerClock(dragNode.startSlot))
+        end
+        dragNode.dropSlot = slot
+        SetRingPlace(dragNode.index, Ring.InnerClock(slot))
+        ApplyLayout()
+        ApplyStyle(dragNode, true)
+        return
+    end
     local angle = (math.floor(CursorAngle() / SLOT + 0.5) * SLOT) % 360
     if angle == dragNode.dropAngle then
         return
@@ -798,11 +1345,26 @@ local function StartDrag(node)
         return
     end
     CloseArrangeItems()
-    if not (source and source.category) then
+    -- Categories move; in the ring Recent moves too
+    if not (source and (source.category or (IsRing() and source.style == "recent"))) then
         return
     end
     dragNode = node
     node.dropAngle = false
+    node.dropSlot = false
+    if IsRing() then
+        -- The places as they were when the drag began, so a drop swaps with the category there
+        -- whatever the dragged one passed on the way
+        node.startSlot, node.lastSlot = node.slot, node.slot
+        node.startAngles, node.startPlaces, node.startOccupants = {}, {}, {}
+        for index = 2, layout.count do
+            node.startAngles[index] = RingPlace(index) or false
+            node.startPlaces[index] = layout.saved[index] and layout.slots[index] or false
+            if layout.slots[index] then
+                node.startOccupants[layout.slots[index]] = index
+            end
+        end
+    end
     ApplyStyle(node, true)
 end
 
@@ -815,7 +1377,10 @@ local function StopDrag(node)
         return
     end
     dragNode = nil
-    if node.dropAngle then
+    node.startAngles, node.startPlaces, node.startOccupants = nil, nil, nil
+    if node.dropSlot then
+        SetRingPlace(node.index, Ring.InnerClock(node.dropSlot))
+    elseif node.dropAngle then
         sources[node.index].category.wheelAngle = MathToClock(node.dropAngle)
     end
     ApplyLayout()
@@ -892,6 +1457,10 @@ local function ResetArrangement()
         local default = ns.FindDefaultCategory(category.defaultId)
         category.wheelAngle = default and default.wheelAngle or nil
     end
+    -- Recent back next to Favorites in the ring
+    if ns.data then
+        ns.data.recentWheelAngle = nil
+    end
     ns.ResetSequencePanelPosition()
     if arranging then
         BuildSources()
@@ -899,13 +1468,56 @@ local function ResetArrangement()
     end
 end
 
+-- In the ring, the wheel decides by angle and distance what a click hits (the boxes there are
+-- smaller than their sectors and overlap at the edges); its boxes take the mouse only to be
+-- dragged while arranging
+local function UpdateBoxMouse()
+    local enabled = arranging or not IsRing()
+    for _, list in ipairs({ nodes, items }) do
+        for _, box in ipairs(list) do
+            box:EnableMouse(enabled)
+        end
+    end
+end
+
+-- The hub, its icons and texts and the Arrange buttons for the wheel style
+local function ApplyWheelStyle()
+    local ringStyle = IsRing()
+    UpdateBoxMouse()
+    wheel.arrangeIcon:ClearAllPoints()
+    wheel.arrangeIcon:SetPoint("CENTER", 0, ArrangeIconY())
+    wheel.settingsIcon:ClearAllPoints()
+    wheel.settingsIcon:SetPoint("CENTER", 0, SettingsIconY())
+    wheel.arrangeLabel:ClearAllPoints()
+    wheel.center:ClearAllPoints()
+    wheel.center:SetPoint("CENTER")
+    local bar = wheel.arrangeBar
+    bar.done:ClearAllPoints()
+    bar.reset:ClearAllPoints()
+    if ringStyle then
+        -- Inside the hub: the caption above the icons, the text kept to the hub's width
+        wheel.arrangeLabel:SetPoint("CENTER", wheel, "CENTER", 0, 34)
+        wheel.center:SetWidth(Ring.HUB_RADIUS * 2 - 12)
+        wheel.center:SetWordWrap(true)
+        PlaceRingArrangeButtons()
+    else
+        wheel.arrangeLabel:SetPoint("BOTTOM", wheel, "CENTER", 0, DEAD_ZONE + 4)
+        wheel.center:SetWidth(0)
+        wheel.center:SetWordWrap(false)
+        bar.done:SetPoint("BOTTOM", wheel.center, "TOP", 0, 8)
+        bar.reset:SetPoint("TOP", wheel.center, "BOTTOM", 0, -8)
+    end
+    RefreshRing()
+end
+
 local function OpenWheel()
     if not ns.data then
         return
     end
+    ApplyWheelStyle()
     arranging = false
     wheel.arrangeBar:Hide()
-    hoverNode, lastTime = nil, nil
+    hoverNode, lastTime, stillSince = nil, nil, nil
     BuildSources()
     ApplyLayout()
 
@@ -944,7 +1556,8 @@ function ns.PreviewWheel()
     end
     arranging = false
     wheel.arrangeBar:Hide()
-    hoverNode, lastTime = nil, nil
+    hoverNode, lastTime, stillSince = nil, nil, nil
+    ApplyWheelStyle()
     BuildSources()
     ApplyLayout()
     wheel:ClearAllPoints()
@@ -958,7 +1571,25 @@ end
 -- What the editor shows about the wheel's limits
 ns.WHEEL_MAX_ITEMS = MAX_ITEMS
 function ns.WheelCategoryLimit()
-    return ns.WHEEL_MAX_CATEGORIES
+    return IsRing() and RING_MAX_CATEGORIES or ns.WHEEL_MAX_CATEGORIES
+end
+
+-- BOXES or RING (General page)
+function ns.SetWheelStyle(key)
+    if key ~= "BOXES" and key ~= "RING" then
+        return
+    end
+    if wheel and wheel:IsShown() then
+        wheel:Hide()
+    end
+    ns.db.wheelStyle = key
+    if wheel then
+        ApplyWheelStyle()
+    end
+    -- The editor shows how many categories the wheel has room for
+    if ns.RefreshAll then
+        ns.RefreshAll()
+    end
 end
 
 -- Opens the wheel in the middle of the screen to drag its categories along the ring
@@ -982,9 +1613,11 @@ function ns.ArrangeWheel()
             options:Hide()
         end
     end
+    ApplyWheelStyle()
     BuildSources()
     HideItems()
     arranging = true
+    UpdateBoxMouse()
     arrangeRadius = nil
     ApplyLayout()
     arrangeRadius = layout.radius
@@ -1064,6 +1697,7 @@ function ns.CreateWheel()
     hub:SetPoint("CENTER")
     hub:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
     wheel.hub = hub
+    ring = Ring.Create(wheel)
 
     local center = wheel:CreateFontString(nil, "OVERLAY")
     center:SetFontObject(ns.fonts.wheelCenter)
@@ -1099,9 +1733,7 @@ function ns.CreateWheel()
         return ns.CreateThemedButton(arrangeBar, text, width, onClick)
     end
     arrangeBar.done = BarButton("Done", 70, function() wheel:Hide() end)
-    arrangeBar.done:SetPoint("BOTTOM", center, "TOP", 0, 8)
     arrangeBar.reset = BarButton("Reset layout", 120, ResetArrangement)
-    arrangeBar.reset:SetPoint("TOP", center, "BOTTOM", 0, -8)
     wheel.arrangeBar = arrangeBar
 
     for index = 1, MAX_NODES do
@@ -1158,11 +1790,15 @@ function ns.CreateWheel()
         hub:SetVertexColor(theme.hub[1], theme.hub[2], theme.hub[3], theme.hub[4])
         for _, list in ipairs({ nodes, items }) do
             for _, box in ipairs(list) do
-                box:SetBackdrop(theme.box)
+                if not IsRing() then
+                    box:SetBackdrop(theme.box)
+                end
                 ApplyStyle(box, (list == nodes and box.index == openIndex) or box == selectedItem)
             end
         end
+        RefreshRing()
     end
+    ApplyWheelStyle()
     SkinWheel()
     ns.OnThemeChanged(SkinWheel)
 

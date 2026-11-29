@@ -44,13 +44,14 @@ local SETTING_DEFAULTS = {
     hideAfterUse = false,
     showIcons = true,
     theme = "MODERN", -- look of the wheel and the sequence panel: CLASSIC, BLIZZARD or MODERN (Themes.lua)
+    wheelStyle = "RING", -- the wheel's shape: RING (a round wheel, WheelRing.lua) or BOXES (boxes around a ring)
     panelView = "mine", -- "mine" or "all"
     wheelRightClickCancels = true,
     wheelConfirmClick = false,
     wheelModifierIcons = true, -- off: holding the modifier in the wheel does nothing
     wheelModifier = "SHIFT", -- held in the open wheel for Arrange and Options: SHIFT, CTRL or ALT
     animatedOnly = true,
-    showRecent = true,
+    showRecent = false,
     sequencePanel = "NEEDED", -- NEEDED (when an action has a step that waits for you), ALWAYS or RUNNING
     sequenceSound = true, -- a soft click when a step starts waiting for you
     recentCount = 8,
@@ -701,6 +702,9 @@ function ns.CreateFonts()
         small = Make("CharadesSmallFont", 12, 0.75, 0.75, 0.75),
         title = Make("CharadesTitleFont", 16, 1, 0.82, 0),
         wheelCenter = Make("CharadesWheelCenterFont", 15, 1, 1, 1),
+        -- Labels in the ring wheel's sectors
+        ring = Make("CharadesRingFont", 10, 1, 0.82, 0),
+        ringFavorite = Make("CharadesRingFavoriteFont", 10, 1, 0.95, 0.7),
     }
 end
 

@@ -711,6 +711,19 @@ local function TileOf(texture)
     return tile
 end
 
+-- Turns an icon (and its tile) by radians anticlockwise, where the client can turn textures;
+-- 0 puts it upright again. Clients without it keep their icons upright.
+function ns.SetIconRotation(texture, radians)
+    if not texture.SetRotation then
+        return
+    end
+    texture:SetRotation(radians)
+    local tile = tiles[texture]
+    if tile and tile.SetRotation then
+        tile:SetRotation(radians)
+    end
+end
+
 -- Shows the icon in the fixed slot or leaves the slot empty. color: "rrggbb" picked for it, or nil
 -- force: draw it even with icons turned off (the editor's previews)
 function ns.SetIcon(texture, icon, color, force)

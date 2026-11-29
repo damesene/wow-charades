@@ -24,6 +24,15 @@ ns.THEMES = {
         },
         activeBorder = { 0.35, 0.65, 1, 1 },
         hub = { 0.06, 0.07, 0.09, 0.8 },
+        -- The ring wheel: sectors take the colours above; outline is "line" (1 px), "line2" (2 px)
+        -- or none; metal gives sectors a metal frame in these tints instead; shadow, grain, shade
+        -- and hubShade are strengths, glow the light of the active sector; free places and the
+        -- hub have their own colours
+        ring = {
+            outline = "line", shadow = 0.45, glow = { 0.35, 0.65, 1, 0.45 }, hubShade = 0.06,
+            empty = { 0.09, 0.10, 0.12, 0.40 }, emptyLine = { 0.20, 0.22, 0.26, 0.6 },
+            hub = { 0.06, 0.07, 0.09, 0.88 }, hubLine = { 0.20, 0.22, 0.26, 1 },
+        },
         panel = {
             backdrop = { bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 },
             bg = { 0.07, 0.08, 0.10, 0.94 },
@@ -51,6 +60,16 @@ ns.THEMES = {
         },
         activeBorder = { 1, 0.82, 0, 1 },
         hub = { 0, 0, 0, 0.7 },
+        -- Gilded metal frames with diamond caps in the corners, a grained fill, a soft sheen and a
+        -- golden light on the active sector, like the game's own frames
+        ring = {
+            shadow = 0.6, grain = 0.22, shade = 0.08, hubShade = 0.10, glow = { 1, 0.72, 0.25, 0.55 },
+            metal = {
+                normal = { 0.78, 0.62, 0.34, 1 }, favorite = { 1, 0.80, 0.34, 1 }, recent = { 0.62, 0.78, 0.74, 1 },
+                active = { 1, 0.92, 0.62, 1 }, empty = { 0.42, 0.36, 0.26, 0.75 }, hub = { 0.95, 0.76, 0.36, 1 },
+            },
+            empty = { 0.04, 0.04, 0.05, 0.62 }, hub = { 0.02, 0.02, 0.03, 0.9 },
+        },
         panel = {
             backdrop = {
                 bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
@@ -76,6 +95,8 @@ ns.THEMES = {
         activeBorder = { 0, 0, 0, 0 },
         activeStripe = { 0.35, 0.65, 1, 1 },
         hub = { 0.10, 0.11, 0.13, 0.7 },
+        -- No outlines: the active sector gets the blue stripe along its outer edge
+        ring = { shadow = 0.25, hubShade = 0.05, empty = { 0.12, 0.13, 0.16, 0.32 }, hub = { 0.10, 0.11, 0.13, 0.85 } },
         panel = {
             backdrop = { bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 },
             bg = { 0.09, 0.10, 0.12, 0.86 },

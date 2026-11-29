@@ -215,28 +215,36 @@ local function CreateAppearanceSection(x)
             "Modern: flat boxes without borders, light text and a blue accent.",
         })
     local preview = CreateButton("Preview", 72, function() ns.PreviewWheel() end, {
-        "Opens the wheel in the middle of the screen to see the theme. Click anywhere or press Escape to close it.",
+        "Opens the wheel in the middle of the screen to see the theme and the wheel style. Click anywhere or press Escape to close it.",
     })
     preview:SetPoint("LEFT", page.themeDropdown, "RIGHT", 6, 0)
     page.previewButton = preview
-    CreateCheck(x, -110, "Show icons", function() return ns.db.showIcons end, function(value)
+    page.wheelStyleDropdown = CreateDropdownRow(x, -110, "Wheel style", 104, {
+        { key = "RING", text = "Ring" },
+        { key = "BOXES", text = "Boxes" },
+    }, function() return ns.db.wheelStyle == "BOXES" and "BOXES" or "RING" end, ns.SetWheelStyle, {
+        "Ring (default): a round wheel, categories around the middle and items in arcs of up to 8 outside them.",
+        "Boxes: categories and items as boxes around the middle.",
+        "Both take their colours from the theme.",
+    })
+    CreateCheck(x, -136, "Show icons", function() return ns.db.showIcons end, function(value)
         ns.db.showIcons = value
         ns.RefreshAll()
     end, { "Icons next to items and categories in the menu, the wheel and the options." })
 end
 
 local function CreateMenuSection(x)
-    CreateHeader(x, -148, "Menu & minimap", "The Charades window and the minimap button.")
-    CreateCheck(x, -184, "Hide minimap button", function() return ns.db.hideMinimapButton end, function(value)
+    CreateHeader(x, -174, "Menu & minimap", "The Charades window and the minimap button.")
+    CreateCheck(x, -210, "Hide minimap button", function() return ns.db.hideMinimapButton end, function(value)
         ns.db.hideMinimapButton = value
         ns.ApplyMinimapVisibility()
     end, { "The menu is still available with /charades, the Addon Compartment and key bindings." })
-    CreateCheck(x, -210, "Hide menu after using an item", Setting("hideAfterUse"))
+    CreateCheck(x, -236, "Hide menu after using an item", Setting("hideAfterUse"))
 end
 
 local function CreateWheelSection(x)
-    CreateHeader(x, -248, "Wheel", "Hold its key, point at an item, use it.")
-    page.useDropdown = CreateDropdownRow(x, -284, "Use an item", 130, {
+    CreateHeader(x, -274, "Wheel", "Hold its key, point at an item, use it.")
+    page.useDropdown = CreateDropdownRow(x, -310, "Use an item", 130, {
         { key = "RELEASE", text = "Release the key" },
         { key = "CLICK", text = "Left click" },
     }, function() return ns.db.wheelConfirmClick and "CLICK" or "RELEASE" end, function(key)
@@ -246,10 +254,10 @@ local function CreateWheelSection(x)
         "Left click: hold the key and click an item. Releasing the key closes the wheel without doing anything.",
     })
     local cancelGet, cancelSet = Setting("wheelRightClickCancels")
-    CreateCheck(x, -312, "Right-click closes the wheel", cancelGet, cancelSet, {
+    CreateCheck(x, -338, "Right-click closes the wheel", cancelGet, cancelSet, {
         "Works wherever the cursor is, also over an item. Escape always closes the wheel.",
     })
-    page.modifierIconsCheck = CreateCheck(x, -340, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)
+    page.modifierIconsCheck = CreateCheck(x, -366, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)
         ns.db.wheelModifierIcons = value
         for _, refresh in ipairs(refreshers) do
             refresh()
@@ -259,7 +267,7 @@ local function CreateWheelSection(x)
         "Off: holding it does nothing.",
     })
     -- Indented under the checkbox: the key belongs to the icons
-    page.modifierDropdown = CreateDropdownRow(x + 26, -366, "Hold this key", 80, {
+    page.modifierDropdown = CreateDropdownRow(x + 26, -392, "Hold this key", 80, {
         { key = "SHIFT", text = "Shift" },
         { key = "CTRL", text = "Ctrl" },
         { key = "ALT", text = "Alt" },
