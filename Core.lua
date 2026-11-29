@@ -55,6 +55,7 @@ local SETTING_DEFAULTS = {
     sequencePanel = "NEEDED", -- NEEDED (when an action has a step that waits for you), ALWAYS or RUNNING
     sequenceSound = true, -- a soft click when a step starts waiting for you
     recentCount = 8,
+    showWhatsNew = true, -- the small What's new popup once after an update (WhatsNew.lua)
 }
 
 function ns.DeepCopy(value)
@@ -401,6 +402,8 @@ local function PrepareData(data)
 end
 
 function ns.InitDatabase()
+    -- Nothing saved yet: a new install (What's new welcomes it instead of listing news)
+    ns.freshInstall = CharadesDB == nil
     CharadesDB = CharadesDB or {}
     local db = CharadesDB
     -- Older builds stored "close after use" and later "keep open"; both became "hide after use"

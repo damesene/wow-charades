@@ -107,12 +107,18 @@ local function HandleSlashCommand(input)
         ns.Print(ns.db.hideAfterUse and "menu hides after use." or "menu stays open after use.")
     elseif command == "wheel" then
         ns.ArrangeWheel()
+    elseif command == "whatsnew" or command == "news" then
+        ns.ShowWhatsNewWindow()
+    elseif command == "reset-whatsnew" then
+        -- For trying it out: the popup shows again at the next login or /reload
+        ns.db.lastSeenVersion = nil
+        ns.Print("the What's new popup shows again after /reload (unless it is turned off on the General page).")
     elseif command == "export" then
         ns.ShowExport()
     elseif command == "import" then
         ns.ShowImport()
     elseif command == "help" then
-        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades wheel (arrange the wheel), /charades minimap, /charades autohide")
+        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades wheel (arrange the wheel), /charades whatsnew, /charades minimap, /charades autohide")
     else
         Charades_Toggle()
     end
@@ -134,6 +140,7 @@ loader:SetScript("OnEvent", function(self, _, loadedAddon)
     ns.CreateSequencePanel()
     ns.CreateEditor()
     ns.UpdateBindingNames()
+    ns.InitWhatsNew()
 
     minimapButton = CreateMinimapButton()
     UpdateMinimapButtonPosition()

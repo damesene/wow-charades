@@ -29,6 +29,7 @@ Emotes, commands and roleplay text at your fingertips: a searchable menu, a radi
 - **In-game editor** (Options > AddOns > Charades): add, edit and drag items and categories, favorites, restore defaults. *Try* runs the typed action without saving it.
 - **Profiles**: shared across the account or separate per character. Export and import as readable JSON.
 - **Key bindings** for the menu, the wheel and favorites 1 to 10, set right in the addon's options.
+- **What's new**: after an update a small popup sums up the news in a few lines; *Show more*, *What's new* next to Close at the bottom of the options, or `/charades whatsnew` opens every version's notes. A new install gets a short welcome instead. The popup can be turned off on the General page.
 
 ## Usage
 
@@ -43,6 +44,46 @@ Emotes, commands and roleplay text at your fingertips: a searchable menu, a radi
 - Emotes such as `/dance` are not affected and work everywhere, including in combat.
 - Condition names with an argument are the game's own words in the client's language: `[equipped:Fishing Pole]` works on an English client only; other languages use their own name for the item type, so such actions do not carry over between languages.
 - In the open wheel, the key that shows the Arrange and Options icons (Shift by default) also counts for a `[mod:shift]` variant: holding it on such an item shows the icons in the middle, and using the item still picks that variant.
+
+## What's new notes
+
+The notes the game shows live in `whatsnew/<version>/` (`1-3-0` for 1.3.0). They are separate from `CHANGELOG.md`, which is for CurseForge and GitHub and may say more.
+
+```
+whatsnew/1-5-0/
+  notes.md       what you write: ordinary Markdown, previews anywhere
+  picture.png    the pictures it shows (8-bit RGB or RGBA PNG)
+  built/         generated, do not edit: notes.lua and the pictures as TGA for the game
+```
+
+1. Write `whatsnew/1-5-0/notes.md` and put its pictures next to it:
+
+   ```markdown
+   ---
+   version: 1.5.0
+   summary:
+   - "One short line per news item, for the popup (2 to 4 lines)"
+   ---
+   ## A heading
+
+   A paragraph with **bold** and `code`.
+
+   - A list item
+
+   ![A picture|512x256](picture.png)
+   ```
+
+   Summary lines go in quotes, so editors read the front matter as valid YAML even when a line starts with `` ` `` or holds `: `. Supported in the text: `##` and `###` headings, paragraphs, `- ` list items, `**bold**`, `` `code` `` and pictures with the size they show at (powers of 2: 128, 256, 512; the picture is scaled to fit and centred).
+2. Generate `built/` for every version:
+
+   ```
+   python3 tools/whatsnew.py build
+   ```
+
+   `python3 tools/whatsnew.py check` fails when something in `built/` is out of date.
+3. Add `whatsnew\1-5-0\built\notes.lua` to both `.toc` files, after `WhatsNew.lua`, and to the list of files `tests/harness.lua` loads (its What's new checks also count the versions). The popup shows the notes of the version in the TOC's `## Version`; a version without notes shows none.
+
+The packaged addon leaves out `notes.md` and the PNGs; the game only needs `built/`.
 
 ## Credits
 

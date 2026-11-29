@@ -8,6 +8,8 @@ ignore:
   - assets
   - tests
   - tools
+  - whatsnew/*/notes.md
+  - whatsnew/*/*.png
   - CONTRIBUTING.md
   - .github
   - .gitignore
