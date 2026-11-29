@@ -396,6 +396,15 @@ local function CreateProfileSection(x)
     reset:SetPoint("TOPLEFT", x, -374)
 end
 
+local function CreateWhatsNewSection(x)
+    CreateHeader(x, -412, "What's new", "News after an update.")
+    local get, set = Setting("showWhatsNew")
+    page.whatsNewCheck = CreateCheck(x, -448, "Show what's new after an update", get, set, {
+        "A small popup once after an update says in a few lines what is new.",
+        "What's new at the bottom of the options and /charades whatsnew open the notes either way.",
+    })
+end
+
 function ns.CreateGeneralPage(parentCategory)
     page = CreateFrame("Frame", "CharadesGeneral")
     page:Hide()
@@ -411,6 +420,7 @@ function ns.CreateGeneralPage(parentCategory)
     CreateRecentSection(COLUMN_RIGHT)
     CreateSequenceSection(COLUMN_RIGHT)
     CreateProfileSection(COLUMN_RIGHT)
+    CreateWhatsNewSection(COLUMN_RIGHT)
 
     page:SetScript("OnHide", CloseDropdown)
     page:SetScript("OnShow", function()
@@ -429,4 +439,5 @@ function ns.CreateGeneralPage(parentCategory)
         Settings.RegisterAddOnCategory(category)
     end
     ns.generalPage = page
+    ns.AddWhatsNewToOptions(page)
 end

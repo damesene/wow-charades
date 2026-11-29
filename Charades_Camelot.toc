@@ -27,4 +27,10 @@ General.lua
 KeyBindings.lua
 Editor.lua
 MinimapMenu.lua
+WhatsNew.lua
+whatsnew\1-0-0\built\notes.lua
+whatsnew\1-1-0\built\notes.lua
+whatsnew\1-1-1\built\notes.lua
+whatsnew\1-2-0\built\notes.lua
+whatsnew\1-3-0\built\notes.lua
 Charades.lua

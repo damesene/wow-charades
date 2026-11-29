@@ -1052,8 +1052,9 @@ function ns.CreateEditor()
     editor = CreateFrame("Frame", "CharadesEditor")
     editor:Hide()
 
-    local title = CreateLabel(editor, "Charades", ns.fonts.title)
+    local title = CreateLabel(editor, "Charades " .. ns.AddonVersion(), ns.fonts.title)
     title:SetPoint("TOPLEFT", LEFT_X, -14)
+    editor.title = title
     editor.profileInfo = CreateLabel(editor, "")
     editor.profileInfo:SetPoint("LEFT", title, "RIGHT", 12, -1)
 
@@ -1078,6 +1079,9 @@ function ns.CreateEditor()
         end
         ns.CloseIconPicker()
     end)
+    -- What's new at the bottom of the options, next to Close, on every Charades page (hooked
+    -- after the page's own scripts, which SetScript would otherwise replace)
+    ns.AddWhatsNewToOptions(editor)
 
     CreateDragVisuals()
 

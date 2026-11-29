@@ -297,6 +297,7 @@ function ns.CreateKeyBindingsPage(parentCategory)
     end)
     page:SetScript("OnEvent", RefreshRows)
 
+    ns.AddWhatsNewToOptions(page)
     if Settings.RegisterCanvasLayoutSubcategory then
         Settings.RegisterCanvasLayoutSubcategory(parentCategory, page, "Key Bindings")
     else
