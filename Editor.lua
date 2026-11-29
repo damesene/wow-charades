@@ -1031,6 +1031,7 @@ local ACTION_HELP = {
     "|cffffd200[exists] /e waves at %t || /wave|r  macro conditions pick a variant; the one without is the fallback",
     "|cffffd200[combat] (/oom; /p OOM!) || /sit|r  conditions for a whole sequence",
     "|cffffd200[mod:alt] /e hugs %t || /wave|r  Alt held when you use it",
+    "|cffffd200[drawn] /e salutes with a blade || /salute|r  a weapon in your hand; [item:6256] that item equipped",
     "Checked when the step's turn comes. Units by game name (@focus, @party2), not by a character's name.",
     "Use \\[ for a [ at the start of text.",
     "|cffffd200/queue /e Nice to meet you|r  waits until you continue",

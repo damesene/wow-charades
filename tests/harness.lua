@@ -973,14 +973,14 @@ StaticPopupDialogs.CHARADES_RESET.OnAccept()
 check("reset", #ns.data.categories == 5 and ns.data.favorites[1] == "/sit" and ns.data.categories[1].title == "Social" and ns.data.categories[3].title == "Rest" and #ns.data.categories[3].items == 6)
 -- fresh install
 CharadesDB = nil; CharadesCharDB = nil; ns.InitDatabase()
-check("fresh defaults", #ns.data.categories == 5 and ns.data.categories[2].items[1].action == "/dance" and ns.data.version == 10 and ns.data.categories[2].items[1].label == "Dance" and ns.data.categories[2].items[1].icon == "@dance")
+check("fresh defaults", #ns.data.categories == 5 and ns.data.categories[2].items[1].action == "/dance" and ns.data.version == 11 and ns.data.categories[2].items[1].label == "Dance" and ns.data.categories[2].items[1].icon == "@dance")
 local defaultPlaces = {}
 for _, c in ipairs(ns.data.categories) do defaultPlaces[c.defaultId] = c.wheelAngle end
 check("fresh defaults have their wheel places", defaultPlaces.signals == 300 and defaultPlaces.reactions == 285 and defaultPlaces.greetings == 60 and defaultPlaces.moods == 75 and defaultPlaces.other == 90)
 -- v3 data gets default icons once, but keeps removed ones removed afterwards
 CharadesDB = { shared = { version = 3, favorites = {}, categories = { { title = "Nálady", defaultId = "moods", items = { { label = "T", action = "/dance" }, { label = "X", action = "/custom" } } } } } }
 CharadesCharDB = nil; ns.InitDatabase()
-check("v3 -> v7 icons", ns.data.categories[1].items[1].icon == "@dance" and ns.data.categories[1].items[2].icon == nil and ns.data.version == 10)
+check("v3 -> v7 icons", ns.data.categories[1].items[1].icon == "@dance" and ns.data.categories[1].items[2].icon == nil and ns.data.version == 11)
 check("custom label kept", ns.data.categories[1].items[1].label == "T" and ns.data.categories[1].title == "Moods")
 ns.data.categories[1].items[1].icon = false; ns.InitDatabase()
 check("removed icon stays removed", ns.data.categories[1].items[1].icon == false)
@@ -2119,14 +2119,14 @@ for _, a in ipairs({ "/dance; Hi | Hello", "(/bow; Hi) | (/wave; Hello)", "/queu
 end
 check("escape: other actions stay exactly as they are", unchanged)
 local json = ns.ExportData({ favorites = { "[Help] x" }, categories = { { title = "T", items = { { label = "L", action = "[Party] inv" } } } } })
-local fromOld = ns.ImportData((json:gsub('"version": 2', '"version": 1')))
+local fromOld = ns.ImportData((json:gsub('"version": 3', '"version": 1')))
 local fromNew = ns.ImportData(json)
 check("escape: an import from 1.1 keeps its meaning", fromOld.categories[1].items[1].action == "\\[Party] inv" and fromOld.favorites[1] == "\\[Help] x")
 check("escape: an import from 1.2 stays as it is", fromNew.categories[1].items[1].action == "[Party] inv" and fromNew.favorites[1] == "[Help] x")
 CharadesDB = { shared = { version = 9, favorites = { "[Help] hi" }, recent = { "[Help] hi" }, categories = { { title = "T", items = { { label = "H", action = "[Help] hi" }, { label = "D", action = "/dance" } } } } } }
 CharadesCharDB = nil; ns.InitDatabase()
 check("escape: a 1.1 profile keeps its meaning", ns.data.categories[1].items[1].action == "\\[Help] hi" and ns.data.favorites[1] == "\\[Help] hi"
-    and ns.data.recent[1] == "\\[Help] hi" and ns.data.categories[1].items[2].action == "/dance" and ns.data.version == 10)
+    and ns.data.recent[1] == "\\[Help] hi" and ns.data.categories[1].items[2].action == "/dance" and ns.data.version == 11)
 ns.InitDatabase()
 check("escape: only once", ns.data.categories[1].items[1].action == "\\[Help] hi")
 
@@ -2162,7 +2162,7 @@ check("fix3: a waiting step does not run on its own", #log == before and ns.GetS
 inCombat = false; state.exists = false; ns.CancelSequence()
 -- fourth review
 local hugeJson = ns.ExportData({ favorites = {}, categories = { { title = "T", items = { { label = "L", action = string.rep("a ", 40000) } } } } })
-local huge = ns.ImportData((hugeJson:gsub('"version": 2', '"version": 1')))
+local huge = ns.ImportData((hugeJson:gsub('"version": 3', '"version": 1')))
 check("fix4: a huge 1.1 action is cut", #huge.categories[1].items[1].action <= 750)
 -- twice the text takes about twice as long (four times would mean it is quadratic)
 local function timeEscape(n)
@@ -2180,7 +2180,7 @@ check("fix4: escaping is linear", large < math.max(small, 0.05) * 3)
 -- a 1.1 import escapes at most the 500 characters 1.1 kept
 local realEscape, longestEscaped = ns.EscapeOldAction, 0
 ns.EscapeOldAction = function(value) longestEscaped = math.max(longestEscaped, #value); return realEscape(value) end
-ns.ImportData((hugeJson:gsub('"version": 2', '"version": 1')))
+ns.ImportData((hugeJson:gsub('"version": 3', '"version": 1')))
 ns.EscapeOldAction = realEscape
 check("fix4: a 1.1 import is cut before it is escaped", longestEscaped > 0 and longestEscaped <= 500)
 check("fix5: stray bytes count the same when cutting", ns.CutText("\128\128abc", 3) == "\128\128abc")
@@ -2190,7 +2190,7 @@ check("fix6: cutting stays within the limit on broken text", ns.CutText("abc\255
 check("fix7: the byte limit never cuts a character in half", ns.CutText("\128\128\226\130\172", 1) == "\128\128" and ns.CutText("a\226\130\172", 1) == "a")
 local spaced = string.rep(" ", 10) .. string.rep("b", 500)
 local spacedJson = ns.ExportData({ favorites = {}, categories = { { title = "T", items = { { label = "L", action = "x" } } } } }):gsub('"action": "x"', '"action": "' .. spaced .. '"')
-check("fix5: a 1.1 import trims before cutting", ns.ImportData((spacedJson:gsub('"version": 2', '"version": 1'))).categories[1].items[1].action == string.rep("b", 500))
+check("fix5: a 1.1 import trims before cutting", ns.ImportData((spacedJson:gsub('"version": 3', '"version": 1'))).categories[1].items[1].action == string.rep("b", 500))
 state.exists = false; timers = {}
 ns.RunAction("[noexists] /s hi; /dance")
 check("fix4: the first step waits for you", ns.GetSequence().steps[1].status == "ready")
@@ -2210,7 +2210,7 @@ inCombat = false; ns.CancelSequence()
 check("fix4: characters, not bytes", ns.CharacterCount("čau") == 3 and ns.CutText("čaučau", 4) == "čauč" and ns.CutText("abc", 10) == "abc")
 local ru = string.rep("я", 500)
 local ruJson = ns.ExportData({ favorites = {}, categories = { { title = "T", items = { { label = "L", action = ru } } } } })
-check("fix4: a 500-letter 1.1 action in Cyrillic imports whole", ns.ImportData((ruJson:gsub('"version": 2', '"version": 1'))).categories[1].items[1].action == ru)
+check("fix4: a 500-letter 1.1 action in Cyrillic imports whole", ns.ImportData((ruJson:gsub('"version": 3', '"version": 1'))).categories[1].items[1].action == ru)
 
 state.exists = false
 check("fix2: an old \\[ stays a backslash and a bracket", ns.SecureMacroFor(ns.PickVariant(ns.EscapeOldAction("/s a :\\[ face"))) == "/s a :\\[ face")
@@ -2220,11 +2220,11 @@ check("fix2: a unit by name is text", not ns.HasConditions("[@Thrall, help] x") 
 check("fix2: /queue[cond] is escaped for 1.1", ns.EscapeConditions("/queue[group] go") == "/queue\\[group] go" and not ns.HasConditions(ns.EscapeConditions("/queue[group] go")))
 local long = string.rep("[party] a; ", 45) .. "end"
 local longJson = ns.ExportData({ favorites = {}, categories = { { title = "T", items = { { label = "L", action = long } } } } })
-local longBack = ns.ImportData((longJson:gsub('"version": 2', '"version": 1')))
+local longBack = ns.ImportData((longJson:gsub('"version": 3', '"version": 1')))
 check("fix2: a long 1.1 action keeps its end", longBack.categories[1].items[1].action:sub(-3) == "end" and #longBack.categories[1].items[1].action == #long + 45)
 local longest = string.rep("\\[", 250)
 local longestJson = ns.ExportData({ favorites = {}, categories = { { title = "T", items = { { label = "L", action = longest } } } } })
-check("fix3: the longest 1.1 action fits after escaping", #ns.ImportData((longestJson:gsub('"version": 2', '"version": 1'))).categories[1].items[1].action == 750)
+check("fix3: the longest 1.1 action fits after escaping", #ns.ImportData((longestJson:gsub('"version": 3', '"version": 1'))).categories[1].items[1].action == 750)
 
 -- nothing of the action is left: one line in chat
 ns.CancelSequence(); timers = {}; log = {}
@@ -2281,6 +2281,145 @@ secureClick(CharadesSecureWheel, "WheelKey")
 check("mod item: releasing with Shift on it uses the mod variant", last() == "EMOTE:CHEER" and not CharadesWheel.shown)
 item.mouseOver = nil; mods.shift = false
 ns.data.favorites = saved; ns.RefreshAll()
+end
+
+-- Conditions of Charades (1.3): [drawn] and [item:...]
+do
+ns.CancelSequence(); timers = {}
+local sheath, equippedItems, gameParsed = 1, {}, {}
+local gameExists = false
+GetSheathState = function() return sheath end
+IsEquippedItem = function(item) return equippedItems[item] == true end
+local oldParse = SecureCmdOptionParse
+SecureCmdOptionParse = function(text)
+  table.insert(gameParsed, text)
+  local inside, value = text:match("^%[(.-)%]%s*(.*)$")
+  for part in (inside .. ","):gmatch("([^,]*),") do
+    part = strtrim(part)
+    if part ~= "" and not part:find("^@") then
+      if part == "exists" then if not gameExists then return nil end
+      elseif part == "noexists" then if gameExists then return nil end
+      else return nil end
+    end
+  end
+  return value
+end
+
+check("own: recognised", ns.HasConditions("[drawn] x") and ns.HasConditions("[nodrawn] x") and ns.HasConditions("[item:6256] x")
+    and ns.HasConditions("[noitem:6256] x") and ns.HasConditions("[item:Fishing Pole] x") and ns.HasConditions("[item: 6256 / 6365] x")
+    and ns.HasConditions("[exists, drawn][item:1] x") and ns.HasConditions("[@target, drawn] x") and ns.HasConditions("[DRAWN] x"))
+check("own: wrong arguments stay text", not ns.HasConditions("[Item] for sale") and not ns.HasConditions("[item:] x")
+    and not ns.HasConditions("[drawn:1] x") and not ns.HasConditions("[nodrawn: sword] x") and not ns.HasConditions("[Items] x"))
+
+sheath = 1
+check("own: sheathed is not drawn", ns.PickVariant("[drawn] /e a | /e b") == "/e b" and ns.PickVariant("[nodrawn] /e a | /e b") == "/e a")
+sheath = 2
+check("own: a melee weapon in hand is drawn", ns.PickVariant("[drawn] /e a | /e b") == "/e a" and ns.PickVariant("[nodrawn] /e a | /e b") == "/e b")
+sheath = 3
+check("own: a ranged weapon in hand is drawn", ns.PickVariant("[drawn] /e a | /e b") == "/e a")
+local savedSheath = GetSheathState; GetSheathState = nil
+check("own: without the game function nothing is drawn", ns.PickVariant("[drawn] /e a | /e b") == "/e b")
+GetSheathState = savedSheath; sheath = 1
+
+equippedItems[6256] = true
+check("own: item by ID", ns.PickVariant("[item:6256] /e a | /e b") == "/e a" and ns.PickVariant("[item:1] /e a | /e b") == "/e b")
+check("own: either item", ns.PickVariant("[item:1/6256] /e a | /e b") == "/e a" and ns.PickVariant("[item: 1 / 6256 ] /e a | /e b") == "/e a")
+check("own: noitem", ns.PickVariant("[noitem:6256] /e a | /e b") == "/e b" and ns.PickVariant("[noitem:1] /e a | /e b") == "/e a")
+equippedItems[6256] = nil; equippedItems["Fishing Pole"] = true
+check("own: item by name", ns.PickVariant("[item:Fishing Pole] /e a | /e b") == "/e a")
+equippedItems["Fishing Pole"] = nil
+local savedEquipped = IsEquippedItem; IsEquippedItem = nil
+C_Item = { IsEquippedItem = function(item) return item == 6256 end }
+check("own: C_Item.IsEquippedItem where it exists", ns.PickVariant("[item:6256] /e a | /e b") == "/e a")
+C_Item = nil; IsEquippedItem = savedEquipped
+
+-- mixed with the game's conditions: Charades checks its own, the game gets the rest
+gameParsed = {}; sheath = 2; gameExists = false
+check("own: and with a game condition", ns.PickVariant("[drawn, exists] /e a | /e b") == "/e b")
+gameExists = true
+check("own: and with a game condition that holds", ns.PickVariant("[drawn, exists] /e a | /e b") == "/e a")
+local leaked = false
+for _, text in ipairs(gameParsed) do if text:lower():find("drawn") or text:lower():find("item") then leaked = true end end
+check("own: never sent to the game", not leaked)
+sheath = 1; gameExists = false
+check("own: or between brackets", ns.PickVariant("[drawn][item:6256] /e a | /e b") == "/e b")
+equippedItems[6256] = true
+check("own: or between brackets holds", ns.PickVariant("[drawn][item:6256] /e a | /e b") == "/e a")
+equippedItems[6256] = nil
+sheath = 2
+check("own: about you whatever @unit says", ns.PickVariant("[@target, drawn] /e a | /e b") == "/e a")
+check("own: [] still holds", ns.PickVariant("[] /e a | /e b") == "/e a")
+sheath = 1
+
+-- lazy: checked when the step's turn comes
+log = {}
+ns.RunAction("/bow; [drawn] /e grips the blade | /e reaches for the blade")
+check("own lazy: first step runs", last() == "EMOTE:BOW")
+sheath = 2
+timers[#timers].fn()
+check("own lazy: the step sees the weapon drawn after the start", ns.GetSequence().steps[2].text == "/e grips the blade")
+ns.CancelSequence(); sheath = 1
+
+-- 1.2 text that now reads as conditions keeps its meaning
+local E = ns.EscapeNewConditions
+check("escape new: [Drawn] text", E("[Drawn] blade") == "\\[Drawn] blade")
+check("escape new: item", E("[item:6256] fish; /bow") == "\\[item:6256] fish; /bow")
+check("escape new: after 1.2 conditions", E("[exists] [drawn] x") == "[exists] \\[drawn] x")
+check("escape new: a bracket mixing both", E("[exists, drawn] x") == "\\[exists, drawn] x")
+check("escape new: after /queue", E("/queue [item:1] x") == "/queue \\[item:1] x")
+check("escape new: in a variant", E("/bow | [drawn] x") == "/bow | \\[drawn] x")
+check("escape new: inside a group", E("[exists] ([drawn] a | b); /bow") == "[exists] (\\[drawn] a | b); /bow")
+check("escape new: 1.2 conditions stay", E("[exists] /e hi | /wave; [mod:alt] x") == "[exists] /e hi | /wave; [mod:alt] x")
+check("escape new: escaped text stays", E("\\[drawn] y") == "\\[drawn] y")
+check("escape new: other text stays", E("[Item] for sale; /s [drawn] later") == "[Item] for sale; /s [drawn] later")
+check("escape new: the 1.2 meaning", ns.SecureMacroFor(ns.PickVariant(E("[Drawn] blade"))) == "/s [Drawn] blade"
+    and ns.SecureMacroFor(ns.PickVariant(E("[exists] [drawn] x"))) == nil)
+gameExists = true
+check("escape new: the 1.2 meaning after conditions", ns.SecureMacroFor(ns.PickVariant(E("[exists] [drawn] x"))) == "/s [drawn] x")
+gameExists = false
+check("escape new: a 1.2 group that was not one", E("[drawn] (/bow; x) | y") == "\\[drawn] (/bow; x) | y")
+-- first review: /queue
+check("escape new: /queue[drawn] keeps its queue", E("/queue[drawn] blade") == "/queue \\[drawn] blade"
+    and ns.FirstVariant(E("/queue[drawn] blade")) == ns.FirstVariant("/queue \\[drawn] blade") and not ns.HasConditions(E("/queue[drawn] blade")))
+check("escape new: /queue[item:] keeps its queue", E("/queue[item:6256] fish") == "/queue \\[item:6256] fish")
+check("escape new: after conditions and /queue", E("[exists] /queue[drawn] x") == "[exists] /queue \\[drawn] x" and E("/queue[exists][drawn] x") == "/queue[exists]\\[drawn] x")
+check("escape new: /queue in a later variant", E("/wave | /queue [drawn] blade") == "/wave | /queue \\[drawn] blade"
+    and E("/wave | /queue[item:6256] fish") == "/wave | /queue \\[item:6256] fish" and E("/bow | [exists] /queue [drawn] x") == "/bow | [exists] /queue \\[drawn] x")
+check("escape new: a 1.2 /queue condition in a later variant stays", E("/wave | /queue [exists] x") == "/wave | /queue [exists] x")
+sheath = 2
+local seenVariants = {}
+for _ = 1, 40 do seenVariants[ns.PickVariant(E("/wave | /queue [drawn] blade"))] = true end
+check("escape new: the later variant keeps its 1.2 meaning", seenVariants["/wave"] == true and ns.HasConditions(E("/wave | /queue [drawn] blade")) == false)
+sheath = 1
+local groupPicks, groupCount = {}, 0
+for _ = 1, 60 do local p = ns.PickVariant("/wave | /queue (/bow; Hi)"); if not groupPicks[p] then groupPicks[p] = true; groupCount = groupCount + 1 end end
+check("/queue group in a later variant is a group", groupCount == 2 and groupPicks["/wave"] and groupPicks["/queue /bow; Hi"])
+local unchangedNew = true
+for _, category in ipairs(ns.DefaultCategories) do for _, item in ipairs(category.items) do if E(item.action) ~= item.action then unchangedNew = false end end end
+check("escape new: defaults stay", unchangedNew)
+
+-- saved 1.2 data and imports from 1.2
+CharadesDB = { shared = { version = 10, favorites = { "[Drawn] hi" }, recent = { "[item:1] x" }, categories = { { title = "T", items = { { label = "H", action = "[exists] [drawn] hi" }, { label = "C", action = "[exists] /e waves" } } } } } }
+CharadesCharDB = nil; ns.InitDatabase()
+check("migrate 1.2: escaped once", ns.data.favorites[1] == "\\[Drawn] hi" and ns.data.recent[1] == "\\[item:1] x"
+    and ns.data.categories[1].items[1].action == "[exists] \\[drawn] hi" and ns.data.categories[1].items[2].action == "[exists] /e waves" and ns.data.version == 11)
+ns.InitDatabase()
+check("migrate 1.2: only once", ns.data.favorites[1] == "\\[Drawn] hi" and ns.data.categories[1].items[1].action == "[exists] \\[drawn] hi")
+CharadesDB = { shared = { version = 9, favorites = { "[Drawn] hi" }, categories = { { title = "T", items = { { label = "H", action = "[exists] [drawn] hi" } } } } } }
+CharadesCharDB = nil; ns.InitDatabase()
+check("migrate 1.1: everything escaped once", ns.data.favorites[1] == "\\[Drawn] hi" and ns.data.categories[1].items[1].action == "\\[exists] [drawn] hi")
+local json12 = ns.ExportData({ favorites = { "[Drawn] x" }, categories = { { title = "T", items = { { label = "L", action = "[exists] [drawn] y" }, { label = "M", action = "[drawn] z" } } } } })
+check("export: format 3", json12:find('"version": 3', 1, true) ~= nil)
+local from12 = ns.ImportData((json12:gsub('"version": 3', '"version": 2')))
+check("import 1.2: escaped", from12.favorites[1] == "\\[Drawn] x" and from12.categories[1].items[1].action == "[exists] \\[drawn] y")
+local from13 = ns.ImportData(json12)
+check("import 1.3: stays", from13.favorites[1] == "[Drawn] x" and from13.categories[1].items[2].action == "[drawn] z")
+local long12 = string.rep("a", 740) .. "; [drawn] end"
+local long12Json = ns.ExportData({ favorites = {}, categories = { { title = "T", items = { { label = "L", action = long12 } } } } })
+local long12Back = ns.ImportData((long12Json:gsub('"version": 3', '"version": 2'))).categories[1].items[1].action
+check("import 1.2: cut before escaping, not after", long12Back == ns.EscapeNewConditions(ns.CutText(long12, ns.MAX_ACTION)) and long12Back:find("\\[drawn]", 1, true) ~= nil)
+
+SecureCmdOptionParse = oldParse; GetSheathState = nil; IsEquippedItem = nil
 end
 
 -- no FAIL lines expected

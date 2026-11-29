@@ -4,7 +4,7 @@ local _, ns = ...
 -- Imported text is only parsed, never executed as Lua.
 
 local FORMAT = "charades"
-local FORMAT_VERSION = 2 -- 2: actions may start with conditions (1.2)
+local FORMAT_VERSION = 3 -- 2: actions may start with conditions (1.2); 3: conditions of Charades (1.3)
 local MAX_CATEGORIES, MAX_ITEMS, MAX_FAVORITES = 50, 200, 100
 local MAX_LABEL, MAX_ACTION = 60, ns.MAX_ACTION
 local MAX_ICON = 200
@@ -283,14 +283,20 @@ local function ImportJson(text)
     end
 
     local data = { version = ns.DATA_VERSION, categories = {}, favorites = {} }
-    -- An export from 1.1: "[" that would now start conditions stays text (before the length limit)
-    local old = (tonumber(document.version) or 1) < 2
+    -- Exports from 1.1 and 1.2: a "[" that now starts conditions but did not then stays text
+    local version = tonumber(document.version) or 1
     local function Action(value)
-        if old then
+        if version < 2 then
             -- trimmed and cut to the 1.1 limit first, as 1.1 did (and a huge value does not take
             -- long to escape)
             value = Text(value, 500)
             value = value and ns.EscapeOldAction(value)
+        elseif version < 3 then
+            -- An export from 1.2: "[drawn]" or "[item:...]" that 1.2 read as text stays text. Cut
+            -- first and not after, so the end is kept; a "\\" comes only before a bracket of at
+            -- least 7 characters, so the action grows by a seventh at most.
+            value = Text(value, MAX_ACTION)
+            return value and ns.EscapeNewConditions(value)
         end
         return Text(value, MAX_ACTION)
     end
