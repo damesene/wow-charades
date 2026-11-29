@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0
+
+### New
+
+- **Conditions of Charades** that macros do not have, about you: `[drawn]` holds while you have a weapon in hand (`[nodrawn]` while you do not), and `[item:6256]` while that item is equipped. Several items with `/` hold when any of them is equipped (`[item:6256/6365]`), and an item name works too (`[item:Fishing Pole]`). They mix with the macro conditions: `[drawn, combat] /y Charge! | /e draws a blade`.
+
+### Fixed
+
+- `/queue (...)` in a variant other than the first (`/wave | /queue (/bow; Hi)`) is now a whole sequence; before, the `;` inside it split the step.
+
+### Changed
+
+- Items from 1.2 (saved or imported) whose text starts with brackets that now read as these conditions, such as `[Drawn] blade`, get a `\` in front, so they keep saying what they said.
+
 ## 1.2.0
 
 ### New

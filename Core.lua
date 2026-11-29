@@ -7,7 +7,7 @@ ns.STAR_TEXTURE = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1"
 ns.FAVORITE_BINDINGS = 10
 ns.RECENT_MAX = 20
 ns.RECENT_ICON = "@history"
-ns.DATA_VERSION = 10
+ns.DATA_VERSION = 11
 -- The longest action in characters: 500 typed in 1.1, with room for the "\\" 1.1 actions get
 -- (ns.EscapeOldAction)
 ns.MAX_ACTION = 750
@@ -300,22 +300,27 @@ local function AddNewDefaults(data)
     end
 end
 
--- Actions saved before conditions existed: a "[" that would now start conditions stays text
-function ns.EscapeOldActions(data)
+-- Every action of data through escape (ns.EscapeOldAction, ns.EscapeNewConditions)
+local function EscapeActions(data, escape)
     for _, category in ipairs(data.categories or {}) do
         for _, item in ipairs(category.items or {}) do
             if type(item.action) == "string" then
-                item.action = ns.EscapeOldAction(item.action)
+                item.action = escape(item.action)
             end
         end
     end
     for _, list in ipairs({ data.favorites or {}, data.recent or {} }) do
         for index, action in ipairs(list) do
             if type(action) == "string" then
-                list[index] = ns.EscapeOldAction(action)
+                list[index] = escape(action)
             end
         end
     end
+end
+
+-- Actions saved before conditions existed: a "[" that would now start conditions stays text
+function ns.EscapeOldActions(data)
+    EscapeActions(data, ns.EscapeOldAction)
 end
 
 local function PrepareData(data)
@@ -383,6 +388,10 @@ local function PrepareData(data)
         -- 1.2 reads "[...]" at the start of a step as conditions: text such as "[Help] anyone?"
         -- keeps saying what it said
         ns.EscapeOldActions(data)
+    elseif data.version < 11 then
+        -- 1.3 reads "[drawn]" and "[item:...]" as conditions: 1.2 text such as "[Drawn] blade"
+        -- keeps saying what it said
+        EscapeActions(data, ns.EscapeNewConditions)
     end
     data.version = ns.DATA_VERSION
     for _, category in ipairs(data.categories) do

@@ -72,6 +72,8 @@ local GAME_CODES = { c = true, r = true, H = true, h = true, T = true, t = true,
 --
 -- The game evaluates them (SecureCmdOptionParse), except "mod": Charades checks the modifier
 -- keys held when the action was used, since a later step comes after you let go of them.
+-- Charades adds conditions macros do not have, about you (whatever "@unit" says): "drawn" (a
+-- weapon in hand) and "item:6256" (that item equipped; "/" between items is "or").
 
 local KNOWN_CONDITIONS = {}
 for name in string.gmatch([[
@@ -82,6 +84,10 @@ swimming talent unithasvehicleui vehicleui
 ]], "%S+") do
     KNOWN_CONDITIONS[name] = true
 end
+
+-- Conditions of Charades (1.3): true when they take an argument ("item:6256"), false when they
+-- take none ("drawn")
+local OWN_CONDITIONS = { drawn = false, item = true }
 
 local UNITS = {}
 for unit in string.gmatch("player target focus mouseover pet vehicle none cursor npc softenemy softfriend softinteract softtarget anyenemy anyfriend anyinteract", "%S+") do
@@ -99,7 +105,8 @@ local function IsUnit(unit)
         or string.find(unit, "^boss%d$") or string.find(unit, "^nameplate%d%d?$") or false
 end
 
-local function IsKnownCondition(part)
+-- legacy: as 1.2 read it, before the conditions of Charades existed
+local function IsKnownCondition(part, legacy)
     part = strtrim(part)
     if part == "" then
         return true -- "[]" always holds, as in macros
@@ -113,12 +120,24 @@ local function IsKnownCondition(part)
     if not name or (rest ~= "" and not string.find(rest, "^%s*:")) then
         return false
     end
+    local own = OWN_CONDITIONS[name]
+    if own == nil and string.sub(name, 1, 2) == "no" then
+        own = OWN_CONDITIONS[string.sub(name, 3)]
+    end
+    if own ~= nil then
+        if legacy then
+            return false
+        end
+        -- "item" needs its item, "drawn" takes nothing: "[Item] for sale" stays text
+        local hasArgument = strtrim(string.match(rest, "^%s*:(.*)$") or "") ~= ""
+        return own == hasArgument
+    end
     return KNOWN_CONDITIONS[name] or (string.sub(name, 1, 2) == "no" and KNOWN_CONDITIONS[string.sub(name, 3)]) or false
 end
 
 -- The position of the last character of the conditions starting at start ("[exists][combat] "
--- with the spaces after them), or nil when no conditions start there
-local function ConditionEnd(text, start)
+-- with the spaces after them), or nil when no conditions start there. legacy: as 1.2 read them.
+local function ConditionEnd(text, start, legacy)
     local index, found = start, false
     -- "[exists] [OOC] brb": the conditions end where a bracket of text starts
     local function Stop()
@@ -134,7 +153,7 @@ local function ConditionEnd(text, start)
             return Stop()
         end
         for part in string.gmatch(inside .. ",", "([^,]*),") do
-            if not IsKnownCondition(part) then
+            if not IsKnownCondition(part, legacy) then
                 return Stop()
             end
         end
@@ -214,22 +233,69 @@ local function ModifierHolds(arg, mods)
     return false
 end
 
+-- A weapon in your hand (1: sheathed, 2: melee weapon drawn, 3: ranged weapon drawn)
+local function WeaponDrawn()
+    local state = GetSheathState and GetSheathState()
+    return type(state) == "number" and state > 1
+end
+
+-- "item:6256" / "item:6256/6365" (either) / "item:Fishing Pole": that item is equipped
+local function ItemEquipped(arg)
+    local isEquipped = (C_Item and C_Item.IsEquippedItem) or IsEquippedItem
+    if not isEquipped then
+        return false
+    end
+    for option in string.gmatch(arg, "[^/]+") do
+        option = strtrim(option)
+        if option ~= "" and isEquipped(tonumber(option) or option) then
+            return true
+        end
+    end
+    return false
+end
+
+-- A condition Charades checks itself: whether it holds, or nil for one the game checks
+local function OwnHolds(part, mods)
+    local name = string.match(string.lower(part), "^(%a+)")
+    if not name then
+        return nil
+    end
+    local negated = false
+    if OWN_CONDITIONS[name] == nil and name ~= "mod" and name ~= "modifier" and string.sub(name, 1, 2) == "no" then
+        negated = true
+        name = string.sub(name, 3)
+    end
+    local _, colon = string.find(part, ":", 1, true)
+    local arg = colon and strtrim(string.sub(part, colon + 1)) or ""
+    local holds
+    if name == "mod" or name == "modifier" then
+        holds = ModifierHolds(arg, mods)
+    elseif name == "drawn" then
+        holds = WeaponDrawn()
+    elseif name == "item" then
+        holds = ItemEquipped(arg)
+    else
+        return nil
+    end
+    if negated then
+        holds = not holds
+    end
+    return holds and true or false
+end
+
 -- One "[...]": every condition in it holds
 local function BracketHolds(inside, mods)
     local others = {}
     for part in string.gmatch(inside .. ",", "([^,]*),") do
         part = strtrim(part)
-        local name, arg = string.match(string.lower(part), "^(%a+)%s*:?%s*(.-)$")
-        local negated = name and string.sub(name, 1, 2) == "no" and (string.sub(name, 3) == "mod" or string.sub(name, 3) == "modifier")
-        if name and (name == "mod" or name == "modifier" or negated) then
-            local _, colon = string.find(part, ":", 1, true)
-            local holds = ModifierHolds(colon and strtrim(string.sub(part, colon + 1)) or "", mods)
-            if negated then
-                holds = not holds
-            end
-            if not holds then
-                return false
-            end
+        local own
+        if part ~= "" then
+            own = OwnHolds(part, mods)
+        end
+        if own == false then
+            return false
+        elseif own == true then
+            -- checked
         elseif part ~= "" then
             table.insert(others, part)
         end
@@ -318,7 +384,8 @@ end
 -- the start of a part opens a group that is kept whole. Edit boxes return a typed "|" doubled,
 -- so "||" and a lone "|" both separate variants; "\|" (typed "\||") and the game's codes do not.
 -- With seps (a table), variants keep their text exactly as written and seps gets each separator.
--- With escape, every "[" that would start conditions gets a "\\" in front (see ns.EscapeConditions).
+-- With escape true, every "[" that would start conditions gets a "\\" in front (see
+-- ns.EscapeConditions); with escape "new", only a "[" that 1.2 read as text (ns.EscapeNewConditions).
 -- A part written so far is checked for "/queue" (with conditions) only while it has at most this
 -- many pieces (characters, or a group or conditions kept whole), so long text is not searched
 -- for it again and again (that would make splitting slow on long actions)
@@ -327,33 +394,55 @@ local SplitTop
 function SplitTop(text, separator, seps, escape)
     local parts, current = {}, {}
     local atStart = true
+    -- Where the variant being read starts in current: "/queue" counts from there, as in Parse
+    -- ("/wave | /queue [exists] x")
+    local variantStart = 1
     local function Flush(sep)
         if seps and sep then
             table.insert(seps, sep)
         end
         table.insert(parts, table.concat(current))
         current = {}
+        variantStart = 1
         atStart = true
+    end
+    -- The variant so far is "/queue" (with conditions): what follows may be a group or conditions
+    local function AfterQueueWord()
+        return #current - variantStart < QUEUE_WORD_MAX and IsQueueWord(table.concat(current, "", variantStart))
     end
     local index, length = 1, #text
     while index <= length do
         local char = string.sub(text, index, index)
         local nextChar = string.sub(text, index + 1, index + 1)
         -- "/queue (...) | (...)" queues the whole step: a group may follow it, with or without a space
-        local afterQueue = char == "(" and not atStart and #current <= QUEUE_WORD_MAX and IsQueueWord(table.concat(current))
+        local afterQueue = char == "(" and not atStart and AfterQueueWord()
         local close = (atStart or afterQueue) and char == "(" and MatchingParen(text, index)
         -- Conditions at the start of a part: a group may still follow them
         -- (or right after "/queue": "/queue[exists] (/bow; Hi)")
-        local conditionsEnd = char == "[" and (atStart or (#current <= QUEUE_WORD_MAX and IsQueueWord(table.concat(current)))) and ConditionEnd(text, index)
-        if conditionsEnd then
-            table.insert(current, (escape and "\\" or "") .. string.sub(text, index, conditionsEnd))
+        local conditionsEnd = char == "[" and (atStart or AfterQueueWord()) and ConditionEnd(text, index)
+        -- escape "new": only where 1.2 read less as conditions (it stopped at oldEnd, or found none)
+        local oldEnd = conditionsEnd and escape == "new" and ConditionEnd(text, index, true)
+        if conditionsEnd and escape == "new" and oldEnd ~= conditionsEnd then
+            if oldEnd then
+                table.insert(current, string.sub(text, index, oldEnd))
+            end
+            -- 1.2 read on from here as text. Right after "/queue" ("/queue[drawn] x") a space
+            -- keeps the "/queue": 1.2 read it as "/queue [drawn] x"
+            if not oldEnd and not atStart then
+                table.insert(current, " ")
+            end
+            table.insert(current, "\\")
+            index = (oldEnd or index - 1) + 1
+            atStart = false
+        elseif conditionsEnd then
+            table.insert(current, (escape == true and "\\" or "") .. string.sub(text, index, conditionsEnd))
             index = conditionsEnd + 1
-            if escape then
+            if escape == true then
                 atStart = false
             end
         elseif close then
             if escape then
-                table.insert(current, "(" .. table.concat(SplitTop(string.sub(text, index + 1, close - 1), ";", nil, true), ";") .. ")")
+                table.insert(current, "(" .. table.concat(SplitTop(string.sub(text, index + 1, close - 1), ";", nil, escape), ";") .. ")")
             else
                 table.insert(current, string.sub(text, index, close))
             end
@@ -383,6 +472,7 @@ function SplitTop(text, separator, seps, escape)
                 table.insert(current, "|")
                 index = index + 1
             end
+            variantStart = #current + 1
             atStart = true
         elseif separator == "|" and char == "|" and nextChar == "|" then
             Flush("||")
@@ -397,7 +487,7 @@ function SplitTop(text, separator, seps, escape)
         else
             table.insert(current, char)
             if string.match(char, "%s") then
-                if not atStart and #current <= QUEUE_WORD_MAX and IsQueueWord(table.concat(current)) then
+                if not atStart and AfterQueueWord() then
                     atStart = true
                 end
             else
@@ -659,6 +749,12 @@ end
 -- before conditions existed: "[Help] Need a healer" stays text (saved data and imports from 1.1)
 function ns.EscapeConditions(action)
     return table.concat(SplitTop(action or "", ";", nil, true), ";")
+end
+
+-- The action with a "\\" before every "[" that 1.2 read as text and that now starts conditions
+-- of Charades ("[drawn]", "[item:...]"), so it does what it did in 1.2 (saved data and imports)
+function ns.EscapeNewConditions(action)
+    return table.concat(SplitTop(action or "", ";", nil, "new"), ";")
 end
 
 -- An action saved before conditions existed, so it does what it did: "\\[" was a backslash
