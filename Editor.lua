@@ -1028,6 +1028,11 @@ local ACTION_HELP = {
     "|cffffd200/queue (/bow; Hi) || (/wave)|r  the picked one waits for you",
     "Use \\|| or \\( for a || or ( inside the text.",
     "|cffffd200/e waves at %t|r  %t is your target's name",
+    "|cffffd200[exists] /e waves at %t || /wave|r  macro conditions pick a variant; the one without is the fallback",
+    "|cffffd200[combat] (/oom; /p OOM!) || /sit|r  conditions for a whole sequence",
+    "|cffffd200[mod:alt] /e hugs %t || /wave|r  Alt held when you use it",
+    "Checked when the step's turn comes. Units by game name (@focus, @party2), not by a character's name.",
+    "Use \\[ for a [ at the start of text.",
     "|cffffd200/queue /e Nice to meet you|r  waits until you continue",
     "Chat text after a pause waits too: Continue in the sequence panel.",
 }
@@ -1249,7 +1254,7 @@ function ns.CreateEditor()
     local help = ns.CreateHelpIcon(editor, "What an action can be", ACTION_HELP)
     help:SetPoint("LEFT", editor.actionCaption, "RIGHT", 6, 0)
     editor.actionHelp = help
-    editor.actionInput = CreateInput(editor, RIGHT_WIDTH - 38, 500, AddOrSaveItem, "e.g. /dance, Hello there!, /bow; /wait 1; Well met")
+    editor.actionInput = CreateInput(editor, RIGHT_WIDTH - 38, ns.MAX_ACTION, AddOrSaveItem, "e.g. /dance, Hello there!, /bow; /wait 1; Well met")
     editor.actionInput:SetPoint("TOPLEFT", RIGHT_X + 6, formTop - 58)
     -- An icon button that opens the action in a larger field, one step per line
     local expand = CreateFrame("Button", nil, editor, "BackdropTemplate")
@@ -1268,8 +1273,8 @@ function ns.CreateEditor()
     expand:SetScript("OnClick", function()
         ns.ShowActionEditor(editor.actionInput:GetText(), function(action)
             editor.actionInput:SetText(action)
-            if #action > 500 then
-                SetStatus("The action is longer than 500 characters; the end was cut off.", true)
+            if ns.CharacterCount(action) > ns.MAX_ACTION then
+                SetStatus("The action is longer than " .. ns.MAX_ACTION .. " characters; the end was cut off.", true)
             end
         end)
     end)

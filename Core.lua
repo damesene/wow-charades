@@ -7,7 +7,36 @@ ns.STAR_TEXTURE = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1"
 ns.FAVORITE_BINDINGS = 10
 ns.RECENT_MAX = 20
 ns.RECENT_ICON = "@history"
-ns.DATA_VERSION = 9
+ns.DATA_VERSION = 10
+-- The longest action in characters: 500 typed in 1.1, with room for the "\\" 1.1 actions get
+-- (ns.EscapeOldAction)
+ns.MAX_ACTION = 750
+
+-- How many characters (not bytes) text has
+function ns.CharacterCount(text)
+    return select(2, string.gsub(text, "[^\128-\191]", ""))
+end
+
+-- text cut to at most count characters, never in the middle of one. A character is what
+-- ns.CharacterCount counts: a byte that is not \128-\191 with the \128-\191 bytes after it.
+-- Broken text (long runs of \128-\191) is also cut to 4 bytes a character.
+function ns.CutText(text, count)
+    local most = count * 4
+    local _, stray = string.find(text, "^[\128-\191]*")
+    if stray >= most then
+        return string.sub(text, 1, most)
+    end
+    local index, seen = stray + 1, 0
+    while index <= #text and seen < count do
+        local _, last = string.find(text, "^[^\128-\191][\128-\191]*", index)
+        if last > most then
+            break -- a character that would go past the byte limit stays out whole
+        end
+        index = last + 1
+        seen = seen + 1
+    end
+    return string.sub(text, 1, index - 1)
+end
 
 local SETTING_DEFAULTS = {
     minimapAngle = 200,
@@ -271,6 +300,24 @@ local function AddNewDefaults(data)
     end
 end
 
+-- Actions saved before conditions existed: a "[" that would now start conditions stays text
+function ns.EscapeOldActions(data)
+    for _, category in ipairs(data.categories or {}) do
+        for _, item in ipairs(category.items or {}) do
+            if type(item.action) == "string" then
+                item.action = ns.EscapeOldAction(item.action)
+            end
+        end
+    end
+    for _, list in ipairs({ data.favorites or {}, data.recent or {} }) do
+        for index, action in ipairs(list) do
+            if type(action) == "string" then
+                list[index] = ns.EscapeOldAction(action)
+            end
+        end
+    end
+end
+
 local function PrepareData(data)
     data.categories = type(data.categories) == "table" and data.categories or {}
     data.favorites = type(data.favorites) == "table" and data.favorites or {}
@@ -331,6 +378,11 @@ local function PrepareData(data)
                 category.wheelAngle = default.wheelAngle
             end
         end
+    end
+    if (data.version or 0) < 10 then
+        -- 1.2 reads "[...]" at the start of a step as conditions: text such as "[Help] anyone?"
+        -- keeps saying what it said
+        ns.EscapeOldActions(data)
     end
     data.version = ns.DATA_VERSION
     for _, category in ipairs(data.categories) do
@@ -696,10 +748,13 @@ function ns.AddTooltip(widget, title, lines, place)
     widget:SetScript("OnLeave", GameTooltip_Hide)
 end
 
--- Tooltip lines about how an action behaves: variants, and chat text that needs a click
+-- Tooltip lines about how an action behaves: conditions or variants, and chat text that needs a click
 function ns.AddActionNotes(lines, action)
     local variants = ns.VariantCount(action)
-    if variants > 1 then
+    local conditional = ns.HasConditions(action)
+    if conditional then
+        table.insert(lines, "|cff66b3ffHas conditions: what it does depends on the moment|r")
+    elseif variants > 1 then
         table.insert(lines, "|cff66b3ffPicks one of " .. variants .. " variants at random|r")
     end
     if ns.HasProtectedSteps(action) then

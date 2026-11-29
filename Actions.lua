@@ -10,6 +10,7 @@ local _, ns = ...
 --   "(/bow; Hi) | (/wave; Hello)"  whole sequences as variants (see Variants below);
 --                        "/queue (/bow; Hi) | (/wave; Hello)" queues the picked one
 --   "/queue /e Hello"    the step waits until you continue the sequence (see Sequences below)
+--   "[exists] /e waves at %t | /wave"  macro conditions pick a variant (see Conditions below)
 --
 -- Chat text and Blizzard's secure commands (/cast, /target, ...) are protected: only a click or
 -- key press on a secure button may send them, the way a macro does (see Secure.lua).
@@ -53,10 +54,234 @@ local emoteByCommand
 local LITERAL_PIPE = "\001"
 local LITERAL_OPEN, LITERAL_CLOSE = "\002", "\003"
 local LITERAL_SEMICOLON = "\004" -- a ";" inside text kept in parentheses, such as "(OOC: brb; back soon)"
+local LITERAL_BRACKET = "\005" -- "\[": a "[" that never starts conditions
 
 -- A "|" followed by one of these is the game's own code, not a separator: item and spell links
 -- (|H...|h), colours (|c...|r), textures and atlases (|T...|t, |A...|a), names (|K...|k), new line
 local GAME_CODES = { c = true, r = true, H = true, h = true, T = true, t = true, A = true, a = true, K = true, k = true, n = true }
+
+-- Conditions -------------------------------------------------------------------------------
+-- A variant, a step or a group may start with macro conditions in brackets, written the way
+-- macros write them: "[exists] /e waves at %t | /wave". "," is "and", "[a][b]" is "or", "no"
+-- in front negates, "@unit" asks about another unit. Variants whose conditions hold win over
+-- variants without conditions (the fallback); among equals one is picked at random. A step
+-- whose variants all fail and that has no fallback is skipped.
+--
+-- Brackets count as conditions only when every condition in them is one the game knows, so
+-- text such as "[OOC] brb" stays text; "\[" is always a "[" of the text.
+--
+-- The game evaluates them (SecureCmdOptionParse), except "mod": Charades checks the modifier
+-- keys held when the action was used, since a later step comes after you let go of them.
+
+local KNOWN_CONDITIONS = {}
+for name in string.gmatch([[
+actionbar bar bonusbar btn button canexitvehicle channeling channel combat cursor dead equipped worn
+exists extrabar flyable advflyable flying form stance group harm help indoors known mod modifier mounted
+outdoors overridebar party pet petbattle possessbar pvptalent raid resting shapeshift spec stealth
+swimming talent unithasvehicleui vehicleui
+]], "%S+") do
+    KNOWN_CONDITIONS[name] = true
+end
+
+local UNITS = {}
+for unit in string.gmatch("player target focus mouseover pet vehicle none cursor npc softenemy softfriend softinteract softtarget anyenemy anyfriend anyinteract", "%S+") do
+    UNITS[unit] = true
+end
+
+-- A unit the game knows ("focus", "party2", "targettarget"), so "[@Thrall] For the Horde!" stays text
+local function IsUnit(unit)
+    unit = string.lower(strtrim(unit))
+    while #unit > 6 and string.sub(unit, -6) == "target" do
+        unit = string.sub(unit, 1, -7)
+    end
+    return UNITS[unit] or string.find(unit, "^party%d$") or string.find(unit, "^partypet%d$")
+        or string.find(unit, "^raid%d%d?$") or string.find(unit, "^raidpet%d%d?$") or string.find(unit, "^arena%d$") or string.find(unit, "^arenapet%d$")
+        or string.find(unit, "^boss%d$") or string.find(unit, "^nameplate%d%d?$") or false
+end
+
+local function IsKnownCondition(part)
+    part = strtrim(part)
+    if part == "" then
+        return true -- "[]" always holds, as in macros
+    end
+    local lower = string.lower(part)
+    local unit = string.sub(part, 1, 1) == "@" and string.sub(part, 2) or string.match(lower, "^target%s*=%s*(.*)$")
+    if unit then
+        return IsUnit(unit) and true or false
+    end
+    local name, rest = string.match(lower, "^(%a+)(.*)$")
+    if not name or (rest ~= "" and not string.find(rest, "^%s*:")) then
+        return false
+    end
+    return KNOWN_CONDITIONS[name] or (string.sub(name, 1, 2) == "no" and KNOWN_CONDITIONS[string.sub(name, 3)]) or false
+end
+
+-- The position of the last character of the conditions starting at start ("[exists][combat] "
+-- with the spaces after them), or nil when no conditions start there
+local function ConditionEnd(text, start)
+    local index, found = start, false
+    -- "[exists] [OOC] brb": the conditions end where a bracket of text starts
+    local function Stop()
+        return found and index - 1 or nil
+    end
+    while string.sub(text, index, index) == "[" do
+        local close = string.find(text, "]", index + 1, true)
+        if not close then
+            return Stop()
+        end
+        local inside = string.sub(text, index + 1, close - 1)
+        if string.find(inside, "[%[|;]") then
+            return Stop()
+        end
+        for part in string.gmatch(inside .. ",", "([^,]*),") do
+            if not IsKnownCondition(part) then
+                return Stop()
+            end
+        end
+        found = true
+        local _, spaces = string.find(text, "^%s*", close + 1)
+        index = spaces + 1
+    end
+    return found and index - 1 or nil
+end
+
+-- text without the conditions at its start, and those conditions (nil without any)
+local function TakeConditions(text)
+    local last = ConditionEnd(text, 1)
+    if not last then
+        return text, nil
+    end
+    return strtrim(string.sub(text, last + 1)), strtrim(string.sub(text, 1, last))
+end
+
+-- "/queue" as written so far, with conditions before or right after it allowed
+local function IsQueueWord(text)
+    text = TakeConditions(strtrim(text))
+    local rest = string.match(string.lower(text), "^/queue(.*)$")
+    if not rest then
+        return false
+    end
+    rest = strtrim(rest)
+    return rest == "" or ConditionEnd(rest, 1) == #rest
+end
+
+-- Modifier keys -----------------------------------------------------------------------------
+
+local MODIFIER_KEYS = { "lshift", "rshift", "lctrl", "rctrl", "lalt", "ralt", "shift", "ctrl", "alt" }
+
+local function KeyDown(fn)
+    return fn and fn() and true or false
+end
+
+-- The modifier keys held now
+function ns.SnapshotModifiers()
+    return {
+        shift = KeyDown(IsShiftKeyDown), ctrl = KeyDown(IsControlKeyDown), alt = KeyDown(IsAltKeyDown),
+        lshift = KeyDown(IsLeftShiftKeyDown), rshift = KeyDown(IsRightShiftKeyDown),
+        lctrl = KeyDown(IsLeftControlKeyDown), rctrl = KeyDown(IsRightControlKeyDown),
+        lalt = KeyDown(IsLeftAltKeyDown), ralt = KeyDown(IsRightAltKeyDown),
+    }
+end
+
+-- "mod" / "mod:shift" / "mod:shift/ctrl" (either) / "mod:altshift" (both) against the keys held
+local function ModifierHolds(arg, mods)
+    if not arg or arg == "" then
+        return mods.shift or mods.ctrl or mods.alt
+    end
+    for option in string.gmatch(arg, "[^/]+") do
+        local rest = string.lower(strtrim(option))
+        local holds = rest ~= ""
+        while rest ~= "" do
+            local matched
+            for _, key in ipairs(MODIFIER_KEYS) do
+                if string.sub(rest, 1, #key) == key then
+                    matched = key
+                    break
+                end
+            end
+            if not matched then
+                -- A modifier the game names, such as SELFCAST: asked now, the way macros ask it
+                holds = IsModifiedClick and IsModifiedClick(string.upper(strtrim(option))) and true or false
+                break
+            end
+            holds = holds and mods[matched]
+            rest = string.sub(rest, #matched + 1)
+        end
+        if holds then
+            return true
+        end
+    end
+    return false
+end
+
+-- One "[...]": every condition in it holds
+local function BracketHolds(inside, mods)
+    local others = {}
+    for part in string.gmatch(inside .. ",", "([^,]*),") do
+        part = strtrim(part)
+        local name, arg = string.match(string.lower(part), "^(%a+)%s*:?%s*(.-)$")
+        local negated = name and string.sub(name, 1, 2) == "no" and (string.sub(name, 3) == "mod" or string.sub(name, 3) == "modifier")
+        if name and (name == "mod" or name == "modifier" or negated) then
+            local _, colon = string.find(part, ":", 1, true)
+            local holds = ModifierHolds(colon and strtrim(string.sub(part, colon + 1)) or "", mods)
+            if negated then
+                holds = not holds
+            end
+            if not holds then
+                return false
+            end
+        elseif part ~= "" then
+            table.insert(others, part)
+        end
+    end
+    if #others == 0 then
+        return true
+    end
+    if not SecureCmdOptionParse then
+        return false
+    end
+    return SecureCmdOptionParse("[" .. table.concat(others, ",") .. "] 1") == "1"
+end
+
+-- Conditions as written ("[a,b][c]"): any bracket holds
+local function ConditionsHold(conditions, mods)
+    for inside in string.gmatch(conditions, "%[([^%]]*)%]") do
+        if BracketHolds(inside, mods) then
+            return true
+        end
+    end
+    return false
+end
+
+-- A variant's conditions (a list: "/queue" may add its own) all hold
+local function VariantHolds(variant, mods)
+    for _, conditions in ipairs(variant.conditions or {}) do
+        if not ConditionsHold(conditions, mods) then
+            return false
+        end
+    end
+    return true
+end
+
+-- The variants that may be picked: those whose conditions hold, else those without conditions
+local function Eligible(variants, mods)
+    local matched, fallback = {}, {}
+    for index, variant in ipairs(variants) do
+        if variant.conditions then
+            if VariantHolds(variant, mods) then
+                table.insert(matched, index)
+            end
+        else
+            table.insert(fallback, index)
+        end
+    end
+    return #matched > 0 and matched or fallback
+end
+
+-- A step offers a choice: several variants, or conditions
+local function IsChoice(variants)
+    return #variants > 1 or variants[1].conditions ~= nil
+end
 
 -- The ")" closing the "(" at position start, or nil when it is never closed. It must end a part
 -- (the text, a step or a variant ends after it), so a smiley inside does not close the group
@@ -93,7 +318,13 @@ end
 -- the start of a part opens a group that is kept whole. Edit boxes return a typed "|" doubled,
 -- so "||" and a lone "|" both separate variants; "\|" (typed "\||") and the game's codes do not.
 -- With seps (a table), variants keep their text exactly as written and seps gets each separator.
-local function SplitTop(text, separator, seps)
+-- With escape, every "[" that would start conditions gets a "\\" in front (see ns.EscapeConditions).
+-- A part written so far is checked for "/queue" (with conditions) only while it has at most this
+-- many pieces (characters, or a group or conditions kept whole), so long text is not searched
+-- for it again and again (that would make splitting slow on long actions)
+local QUEUE_WORD_MAX = 200
+local SplitTop
+function SplitTop(text, separator, seps, escape)
     local parts, current = {}, {}
     local atStart = true
     local function Flush(sep)
@@ -109,10 +340,23 @@ local function SplitTop(text, separator, seps)
         local char = string.sub(text, index, index)
         local nextChar = string.sub(text, index + 1, index + 1)
         -- "/queue (...) | (...)" queues the whole step: a group may follow it, with or without a space
-        local afterQueue = char == "(" and not atStart and string.lower(strtrim(table.concat(current))) == "/queue"
+        local afterQueue = char == "(" and not atStart and #current <= QUEUE_WORD_MAX and IsQueueWord(table.concat(current))
         local close = (atStart or afterQueue) and char == "(" and MatchingParen(text, index)
-        if close then
-            table.insert(current, string.sub(text, index, close))
+        -- Conditions at the start of a part: a group may still follow them
+        -- (or right after "/queue": "/queue[exists] (/bow; Hi)")
+        local conditionsEnd = char == "[" and (atStart or (#current <= QUEUE_WORD_MAX and IsQueueWord(table.concat(current)))) and ConditionEnd(text, index)
+        if conditionsEnd then
+            table.insert(current, (escape and "\\" or "") .. string.sub(text, index, conditionsEnd))
+            index = conditionsEnd + 1
+            if escape then
+                atStart = false
+            end
+        elseif close then
+            if escape then
+                table.insert(current, "(" .. table.concat(SplitTop(string.sub(text, index + 1, close - 1), ";", nil, true), ";") .. ")")
+            else
+                table.insert(current, string.sub(text, index, close))
+            end
             index = close + 1
             atStart = false
         elseif char == "\\" and (nextChar == "|" or nextChar == "(" or nextChar == ")") then
@@ -153,7 +397,7 @@ local function SplitTop(text, separator, seps)
         else
             table.insert(current, char)
             if string.match(char, "%s") then
-                if not atStart and string.lower(strtrim(table.concat(current))) == "/queue" then
+                if not atStart and #current <= QUEUE_WORD_MAX and IsQueueWord(table.concat(current)) then
                     atStart = true
                 end
             else
@@ -170,6 +414,7 @@ end
 -- literal bytes
 local function Literal(text)
     text = string.gsub(text, "\\|", LITERAL_PIPE)
+    text = string.gsub(text, "\\%[", LITERAL_BRACKET)
     text = string.gsub(text, "\\%(", LITERAL_OPEN)
     text = string.gsub(text, "\\%)", LITERAL_CLOSE)
     text = string.gsub(text, "%(", LITERAL_OPEN)
@@ -181,6 +426,25 @@ end
 -- { steps } where a step is { variants } and a variant is { text = ... } or { group = { steps } }
 local Parse
 
+-- A variant's text without its conditions, and the list of those conditions (nil without any):
+-- "[a] text", "[a] /queue [b] text" (both must hold) and "/queue [b] text"
+local function VariantConditions(text)
+    local list = {}
+    local conditions
+    text, conditions = TakeConditions(text)
+    table.insert(list, conditions)
+    local queue, rest = string.match(text, "^(/[Qq][Uu][Ee][Uu][Ee])%s*(%[.*)$")
+    if queue then
+        local after
+        after, conditions = TakeConditions(rest)
+        if conditions then
+            text = "/queue " .. after
+            table.insert(list, conditions)
+        end
+    end
+    return text, #list > 0 and list or nil
+end
+
 local function ParseVariants(rawStep)
     local variants = {}
     local rawVariants = {}
@@ -189,7 +453,21 @@ local function ParseVariants(rawStep)
             table.insert(rawVariants, strtrim(rawVariant))
         end
     end
-    for _, text in ipairs(rawVariants) do
+    for _, written in ipairs(rawVariants) do
+        local text, conditions = VariantConditions(written)
+        -- "[exists] /queue (/bow; Hi) | /wave": the group waits for you
+        local queuedGroup = string.match(text, "^/[Qq][Uu][Ee][Uu][Ee]%s*(%(.*)$")
+        local queued = queuedGroup and ParseVariants(queuedGroup)
+        local hasGroup = false
+        for _, variant in ipairs(queued or {}) do
+            if variant.group then
+                hasGroup = true
+            end
+        end
+        if hasGroup then
+            queued.queued = true
+            text = ""
+        end
         local inner = string.sub(text, 1, 1) == "(" and MatchingParen(text, 1) == #text and string.sub(text, 2, -2)
         -- A group holds variants, a command ("(/bow) | (/wave; Hi)"), or steps when it is one
         -- of several variants or any of them is a command ("/bow; (/wave; Hi)"). Text in
@@ -198,42 +476,38 @@ local function ParseVariants(rawStep)
         local hasVariants = inner and #SplitTop(inner, "|") > 1
         local hasCommand = false
         for _, step in ipairs(innerSteps or {}) do
-            if string.find(step, "^%s*/") then
+            if string.find(TakeConditions(strtrim(step)), "^/") then
                 hasCommand = true
             end
         end
         local hasSteps = inner and #innerSteps > 1 and (#rawVariants > 1 or hasCommand)
-        if hasVariants or hasCommand or hasSteps then
-            table.insert(variants, { group = Parse(inner) })
+        if hasGroup then
+            table.insert(variants, { group = { queued }, conditions = conditions })
+        elseif text == "" then
+            -- Conditions alone: "[combat] | /dance" does nothing in combat
+            table.insert(variants, { group = {}, conditions = conditions })
+        elseif hasVariants or hasCommand or hasSteps then
+            table.insert(variants, { group = Parse(inner), conditions = conditions })
         else
-            table.insert(variants, { text = Literal(text) })
+            table.insert(variants, { text = Literal(text), conditions = conditions })
         end
     end
     return variants
 end
 
-local function HasGroup(variants)
-    for _, variant in ipairs(variants) do
-        if variant.group then
-            return true
-        end
-    end
-    return false
-end
-
--- { steps } where a step is { variants } and a variant is { text = ... } or { group = { steps } };
--- a step with queued = true was "/queue (...) | (...)": the picked variant waits for you
+-- { steps } where a step is { variants } and a variant is { text = ... } or { group = { steps } },
+-- either with conditions = { "[...]", ... }; a step with queued = true was "/queue ...": the
+-- picked variant waits for you, whichever it is ("/queue (/bow; Hi) | (/wave; Hello)")
 function Parse(action)
     local steps = {}
     for _, rawStep in ipairs(SplitTop(action or "", ";")) do
-        local variants = ParseVariants(rawStep)
-        local queuedStep = string.match(rawStep, "^%s*/[Qq][Uu][Ee][Uu][Ee]%s*(%(.*)$")
-        if queuedStep then
-            local queuedVariants = ParseVariants(queuedStep)
-            if HasGroup(queuedVariants) then
-                variants = queuedVariants
-                variants.queued = true
-            end
+        local variants
+        local queuedStep = string.match(rawStep, "^%s*/[Qq][Uu][Ee][Uu][Ee]([%s%(%[].*)$")
+        if queuedStep and strtrim(queuedStep) ~= "" then
+            variants = ParseVariants(queuedStep)
+            variants.queued = true
+        else
+            variants = ParseVariants(rawStep)
         end
         if #variants > 0 then
             table.insert(steps, variants)
@@ -242,18 +516,33 @@ function Parse(action)
     return steps
 end
 
--- The plain steps when each step takes the variant pick(count) chooses
-local function Resolve(steps, pick, out)
+local function HasConditions(steps)
+    for _, variants in ipairs(steps) do
+        for _, variant in ipairs(variants) do
+            if variant.conditions or (variant.group and HasConditions(variant.group)) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- The plain steps when each step takes the variant choose(variants) picks (false: none, the
+-- step is skipped)
+local function Resolve(steps, choose, out)
     out = out or {}
     for _, variants in ipairs(steps) do
-        local chosen = variants[pick(#variants)]
+        local index = choose(variants)
+        local chosen = index and variants[index]
         local first = #out + 1
-        if chosen.group then
-            Resolve(chosen.group, pick, out)
+        if not chosen then
+            -- skipped
+        elseif chosen.group then
+            Resolve(chosen.group, choose, out)
         else
             table.insert(out, chosen.text)
         end
-        if variants.queued then
+        if chosen and variants.queued then
             -- the first step that is not a pause waits for you
             while out[first] and string.match(out[first], "^/wait%s+[%d%.]+$") do
                 first = first + 1
@@ -300,6 +589,7 @@ local function WithPipes(text)
     text = string.gsub(text, LITERAL_OPEN, "(")
     text = string.gsub(text, LITERAL_CLOSE, ")")
     text = string.gsub(text, LITERAL_SEMICOLON, ";")
+    text = string.gsub(text, LITERAL_BRACKET, "[")
     return text
 end
 
@@ -319,6 +609,8 @@ function ns.DisplayStep(text)
             table.insert(parts, ")")
         elseif char == LITERAL_SEMICOLON then
             table.insert(parts, ";")
+        elseif char == LITERAL_BRACKET then
+            table.insert(parts, "[")
         elseif char == "|" and GAME_CODES[nextChar] then
             table.insert(parts, "|" .. nextChar)
             index = index + 1
@@ -337,15 +629,47 @@ function ns.VariantCount(action)
     return CountChoices(Parse(action))
 end
 
--- The action with every step taking its first variant
+-- The action with every step taking its first variant, whatever its conditions
 function ns.FirstVariant(action)
-    return table.concat(Resolve(Parse(action), function() return 1 end), "; ")
+    return table.concat(Resolve(Parse(action), function(variants)
+        -- "[combat] | /dance": the first variant that does something
+        for index, variant in ipairs(variants) do
+            if not (variant.group and #variant.group == 0) then
+                return index
+            end
+        end
+        return 1
+    end), "; ")
 end
 
--- The action with a variant picked at random for every step. Picking a picked action again
--- gives the same action.
+-- The action with a variant picked at random for every step, among those whose conditions
+-- hold now (see Eligible). Picking a picked action again gives the same action.
 function ns.PickVariant(action)
-    return table.concat(Resolve(Parse(action), function(count) return math.random(count) end), "; ")
+    local mods = ns.SnapshotModifiers()
+    return table.concat(Resolve(Parse(action), function(variants)
+        if not IsChoice(variants) then
+            return 1
+        end
+        local eligible = Eligible(variants, mods)
+        return #eligible > 0 and eligible[math.random(#eligible)] or false
+    end), "; ")
+end
+
+-- The action with a "\\" before every "[" that would start conditions, so it does what it did
+-- before conditions existed: "[Help] Need a healer" stays text (saved data and imports from 1.1)
+function ns.EscapeConditions(action)
+    return table.concat(SplitTop(action or "", ";", nil, true), ";")
+end
+
+-- An action saved before conditions existed, so it does what it did: "\\[" was a backslash
+-- and a "[" of the text, and conditions did not exist
+function ns.EscapeOldAction(action)
+    return ns.EscapeConditions((string.gsub(action, "\\%[", "\\\\[")))
+end
+
+-- True when any step has conditions
+function ns.HasConditions(action)
+    return HasConditions(Parse(action))
 end
 
 -- The variants of a step exactly as written (groups kept whole) and the separators between them
@@ -576,10 +900,19 @@ end
 -- continue it (Continue in the sequence panel, its key, or using the same action again).
 -- "/queue <step>" always waits for you, even when it could run on its own.
 --
--- step.status: "pending", "waiting" (its pause runs), "ready" (waits for you), "done"
+-- A step's variant (its conditions and the random pick) is decided when its turn comes: after
+-- its pause, or for a step that waits for you, on the click that sends it. Until then the
+-- sequence holds the steps as they would come out now, so the panel always shows what will
+-- happen. A variant once shown stays while it may still be picked, so the preview does not
+-- jump between random picks.
+--
+-- step.status: "pending", "waiting" (its pause runs), "ready" (waits for you), "done",
+-- "skipped" (none of its variants could be picked)
 
 ns.CONTINUED = {} -- passed instead of a variant when a secure click continued the sequence
 ns.CONTINUE_FAILED = {} -- the same click, but the game did not run its macro: the step keeps waiting
+
+local REFRESH_INTERVAL = 0.25 -- seconds between looking again at the conditions of a running sequence
 
 local sequence
 
@@ -589,47 +922,281 @@ local function Changed()
     end
 end
 
-local function ParseSteps(variant)
-    local steps = {}
-    local gap
-    for _, text in ipairs(ns.SplitSteps(variant)) do
-        local wait = string.match(text, "^/wait%s+([%d%.]+)$")
-        if wait then
-            gap = tonumber(wait)
-        else
-            local inner = QueuedStep(text)
-            local delay = gap or (#steps == 0 and 0 or DEFAULT_STEP_GAP)
-            gap = nil
-            table.insert(steps, {
-                text = inner or text,
-                delay = delay,
-                protected = NeedsSecure(text),
-                queued = inner ~= nil,
-                status = "pending",
-            })
+-- One use of an action: its parsed steps, the choices decided so far, the variants shown so far
+-- and the modifier keys held when it was used
+function ns.NewRun(action)
+    local tree = Parse(action)
+    return {
+        action = action,
+        tree = tree,
+        conditional = HasConditions(tree),
+        decided = {},
+        shown = {},
+        waitedFor = {}, -- choices skipped after waiting for you
+        mods = ns.SnapshotModifiers(),
+    }
+end
+
+-- The variant a step takes now: the decided one, else the one shown before while it may still be
+-- picked, else a new random pick. false: none may be picked, the step is skipped.
+local function Choose(run, variants)
+    local decided = run.decided[variants]
+    if decided ~= nil then
+        return decided
+    end
+    if not IsChoice(variants) then
+        return 1
+    end
+    local eligible = Eligible(variants, run.mods)
+    if #eligible == 0 then
+        return false
+    end
+    local shown = run.shown[variants]
+    for _, index in ipairs(eligible) do
+        if index == shown then
+            return index
         end
     end
+    local index = eligible[math.random(#eligible)]
+    run.shown[variants] = index
+    return index
+end
+
+local function OwnConditions(variants)
+    for _, variant in ipairs(variants) do
+        if variant.conditions then
+            return true
+        end
+    end
+    return false
+end
+
+-- The text a step shows when it is skipped: its first step as written
+local function FirstText(variants)
+    for _, variant in ipairs(variants) do
+        if variant.text then
+            return QueuedStep(variant.text) or variant.text
+        end
+        for _, inner in ipairs(variant.group or {}) do
+            local text = FirstText(inner)
+            if text ~= "" then
+                return text
+            end
+        end
+    end
+    return ""
+end
+
+-- The steps of a run as they would come out now. A step has text, delay (the pause before it),
+-- protected, queued, choices (to decide when it runs: the choices met since the step before
+-- it), preview (it depends on conditions not decided yet) and options (the choice it comes
+-- from, for showing the other variants). A choice with nothing to pick gives a skipped step.
+local function Expand(run)
+    local steps = {}
+    local running = 0 -- steps that are not skipped: the first one has no pause
+    local gap -- a /wait for the next step
+    local met = {}
+
+    local function Add(step, deps, options)
+        step.choices = met
+        met = {}
+        step.options = options
+        for _, choice in ipairs(deps) do
+            if run.decided[choice] == nil and OwnConditions(choice) then
+                step.preview = true
+            end
+        end
+        -- A skipped step that waited for you counts too: the next step gets its full pause
+        if not step.skipped or run.waitedFor[options] then
+            running = running + 1
+        end
+        table.insert(steps, step)
+    end
+
+    local function NextDelay()
+        local delay = gap or (running == 0 and 0 or DEFAULT_STEP_GAP)
+        gap = nil
+        return delay
+    end
+
+    -- box: { pending = true } while the first step of a queued variant is still to come
+    local function Walk(list, deps, box, options)
+        for _, variants in ipairs(list) do
+            local here, own = deps, options
+            if IsChoice(variants) then
+                here = { unpack(deps) }
+                table.insert(here, variants)
+                own = variants
+                table.insert(met, variants)
+            end
+            local queue = box
+            if variants.queued and not (box and box.pending) then
+                queue = { pending = true }
+            end
+            local index = Choose(run, variants)
+            local chosen = index and variants[index]
+            if not chosen then
+                local text = FirstText(variants)
+                for _, variant in ipairs(variants) do
+                    -- "[nocombat]" alone has no text: show its conditions
+                    if text == "" and variant.conditions then
+                        text = table.concat(variant.conditions, " ")
+                    end
+                end
+                Add({ text = text, delay = NextDelay(), skipped = true }, here, own)
+            elseif chosen.group then
+                Walk(chosen.group, here, queue, own)
+            else
+                local wait = string.match(chosen.text, "^/wait%s+([%d%.]+)$")
+                if wait then
+                    gap = tonumber(wait)
+                else
+                    local inner = QueuedStep(chosen.text)
+                    local queued = inner ~= nil
+                    if queue and queue.pending then
+                        queued = true
+                        queue.pending = false
+                    end
+                    Add({
+                        text = inner or chosen.text,
+                        delay = NextDelay(),
+                        protected = NeedsSecure(chosen.text),
+                        queued = queued,
+                    }, here, own)
+                end
+            end
+        end
+    end
+
+    Walk(run.tree, {}, nil, nil)
     return steps
 end
 
--- The steps at the very start (no pause before them, not queued)
-local function ImmediateSteps(steps)
-    local list = {}
-    for _, step in ipairs(steps) do
+-- Decides the choices a step depends on, as they are now
+local function Commit(run, step)
+    for _, choice in ipairs(step.choices or {}) do
+        if run.decided[choice] == nil then
+            run.decided[choice] = Choose(run, choice)
+        end
+    end
+end
+
+local function CurrentStep()
+    return sequence and not sequence.done and sequence.steps[sequence.index] or nil
+end
+
+local function NeedsYou(step)
+    return not step.skipped and (step.queued or step.protected)
+end
+
+-- Looks at the conditions again: the steps behind keep what they were, the current step keeps
+-- its state (its pause, or waiting for you), the steps after it show what they would be now
+local function Refresh()
+    if not sequence or sequence.done then
+        return
+    end
+    local fresh = Expand(sequence.run)
+    for index = 1, sequence.index - 1 do
+        fresh[index] = sequence.steps[index]
+    end
+    local old, new = sequence.steps[sequence.index], fresh[sequence.index]
+    if old and new then
+        new.status, new.dueAt = old.status, old.dueAt
+        -- A step waiting for you keeps waiting for your click, whatever it turned into; only chat
+        -- text and secure commands wait for the end of combat
+        new.note = nil
+        if new.status == "ready" and new.protected then
+            new.note = InCombatLockdown() and "after combat" or old.note
+        end
+    end
+    -- The chat text the starting click sent
+    for index = sequence.index, math.min(sequence.sent or 0, #fresh) do
+        if fresh[index].protected and not fresh[index].skipped then
+            fresh[index].status = "done"
+        end
+    end
+    sequence.steps = fresh
+end
+
+local Advance -- below: runs the steps whose turn has come
+local StepSkipped -- below
+
+-- While a sequence with conditions runs, its preview follows what changes in the game
+local ticker = CreateFrame("Frame")
+ticker:Hide()
+local sinceTick = 0
+ticker:SetScript("OnUpdate", function(_, elapsed)
+    sinceTick = sinceTick + elapsed
+    if sinceTick >= REFRESH_INTERVAL then
+        sinceTick = 0
+        ns.RefreshSequenceState()
+    end
+end)
+
+local function Signature()
+    local parts = {}
+    for index = sequence.index, #sequence.steps do
+        local step = sequence.steps[index]
+        table.insert(parts, (step.skipped and "-" or "+") .. (step.preview and "?" or "") .. (step.queued and "q" or "") .. step.text)
+    end
+    return table.concat(parts, "\n")
+end
+
+-- Looks at the conditions of the running sequence again and redraws it when its steps changed
+function ns.RefreshSequenceState()
+    if not sequence or sequence.done then
+        ticker:Hide()
+        return
+    end
+    local before = Signature()
+    Refresh()
+    local step = CurrentStep()
+    if step and step.status == "ready" and step.skipped then
+        -- The step that waited for you has nothing to do any more: the sequence goes on
+        Commit(sequence.run, step)
+        StepSkipped(step, "reset")
+        Advance()
+    elseif Signature() ~= before then
+        Changed()
+    end
+end
+
+-- The sequence of this action waits for you, now or after the pause that runs
+function ns.IsWaitingFor(action)
+    Refresh()
+    local step = CurrentStep()
+    return step ~= nil and sequence.action == action
+        and (step.status == "ready" or (step.status == "waiting" and NeedsYou(step)))
+end
+
+-- The macro for a click that continues the sequence: the current step, when it is chat text or
+-- a secure command. Its variant is decided now, so the click sends what the panel shows.
+function ns.ContinueMacro()
+    Refresh()
+    local step = CurrentStep()
+    if not step or step.skipped then
+        return nil
+    end
+    Commit(sequence.run, step)
+    if step.protected then
+        return MacroLine(step.text)
+    end
+    return nil
+end
+
+-- The macro for the click that starts this run: the chat text and secure commands of the steps
+-- at the very start (no pause before them, not queued), whose variants are decided now. nil
+-- when there are none.
+function ns.StartMacro(run)
+    local lines = {}
+    run.immediate = 0
+    for index, step in ipairs(Expand(run)) do
         if step.delay > 0 or step.queued then
             break
         end
-        table.insert(list, step)
-    end
-    return list
-end
-
--- The macro for the click that starts this variant: its chat text and secure commands at the
--- very start. nil when there are none.
-function ns.StartMacro(variant)
-    local lines = {}
-    for _, step in ipairs(ImmediateSteps(ParseSteps(variant))) do
-        if step.protected then
+        run.immediate = index
+        Commit(run, step)
+        if step.protected and not step.skipped then
             local line = MacroLine(step.text)
             if line then
                 table.insert(lines, line)
@@ -642,33 +1209,34 @@ function ns.StartMacro(variant)
     return table.concat(lines, "\n")
 end
 
-local function CurrentStep()
-    return sequence and not sequence.done and sequence.steps[sequence.index] or nil
-end
-
-local function NeedsYou(step)
-    return step.queued or step.protected
-end
-
--- The sequence of this action waits for you, now or after the pause that runs
-function ns.IsWaitingFor(action)
-    local step = CurrentStep()
-    return step ~= nil and sequence.action == action
-        and (step.status == "ready" or (step.status == "waiting" and NeedsYou(step)))
-end
-
--- The macro for a click that continues the sequence: the current step, when it is chat text or
--- a secure command
-function ns.ContinueMacro()
-    local step = CurrentStep()
-    if step and step.protected then
-        return MacroLine(step.text)
-    end
-    return nil
-end
-
 function ns.GetSequence()
     return sequence
+end
+
+-- Lines for a tooltip about a choice: each variant with its conditions
+function ns.DescribeOptions(variants)
+    local conditional = OwnConditions(variants)
+    local lines = {}
+    for _, variant in ipairs(variants) do
+        local text
+        if variant.text then
+            text = ns.DisplayStep(QueuedStep(variant.text) or variant.text)
+        else
+            local steps = Resolve(variant.group, function() return 1 end)
+            for index, step in ipairs(steps) do
+                steps[index] = QueuedStep(step) or step
+            end
+            text = #steps > 0 and ns.DisplayStep(table.concat(steps, "; ")) or "|cff999999(nothing)|r"
+        end
+        local prefix = ""
+        if variant.conditions then
+            prefix = "|cff66b3ff" .. table.concat(variant.conditions, " ") .. "|r "
+        elseif conditional then
+            prefix = "|cff999999otherwise|r "
+        end
+        table.insert(lines, prefix .. text)
+    end
+    return conditional and "Depends on conditions" or "Picked at random", lines
 end
 
 local function PlayReadySound()
@@ -678,41 +1246,99 @@ local function PlayReadySound()
     end
 end
 
-local function Advance()
+-- The current step ran (or was sent): the next one's pause counts from now
+local function StepDone(step)
+    step.status = "done"
+    step.note = nil
+    sequence.index = sequence.index + 1
+    sequence.waited = 0
+    sequence.due = false
+end
+
+-- A skipped step takes no time of its own: the pause before it counts toward the next step's.
+-- how: "early" (Continue skipped it before its pause ran out: its pause does not count) or
+-- "reset" (it waited for you: the next pause runs in full from now)
+function StepSkipped(step, how)
+    step.status = "skipped"
+    step.note = nil
+    sequence.index = sequence.index + 1
+    if how == "reset" then
+        sequence.waited = 0
+        if step.options then
+            sequence.run.waitedFor[step.options] = true
+        end
+    elseif how ~= "early" then
+        sequence.waited = math.max(sequence.waited, step.delay)
+    end
+    sequence.due = false
+end
+
+-- Every step of the sequence was skipped: its conditions left nothing to do
+local function NothingDone(run)
+    if #run.steps == 0 then
+        return false
+    end
+    for _, step in ipairs(run.steps) do
+        if step.status ~= "skipped" then
+            return false
+        end
+    end
+    return true
+end
+
+function Advance()
     while sequence and not sequence.done do
+        Refresh()
         local step = sequence.steps[sequence.index]
         if not step then
             sequence.done = true
             sequence.finishedAt = GetTime()
-        elseif step.status == "done" then
+            ticker:Hide()
+            if NothingDone(sequence) then
+                ns.Print("its conditions left nothing of this action to do.")
+            end
+        elseif step.status == "done" or step.status == "skipped" then
             sequence.index = sequence.index + 1
-        elseif step.status == "waiting" then
-            break -- its timer runs
-        elseif step.status == "pending" and step.delay > 0 then
+        elseif step.status == "waiting" or step.status == "ready" then
+            break -- its timer runs, or it waits for you
+        elseif not sequence.due and step.delay - sequence.waited > 0 then
+            local pause = step.delay - sequence.waited
             step.status = "waiting"
-            step.dueAt = GetTime() + step.delay
+            step.dueAt = GetTime() + pause
             local current = sequence
-            sequence.timer = C_Timer.NewTimer(step.delay, function()
-                if sequence ~= current or step.status ~= "waiting" then
+            local timer
+            timer = C_Timer.NewTimer(pause, function()
+                if sequence ~= current or current.timer ~= timer then
                     return
                 end
-                sequence.timer = nil
-                step.delay = 0
-                step.status = "pending"
+                current.timer = nil
+                current.waited = current.waited + pause
+                current.due = true
+                local waiting = CurrentStep()
+                if waiting and waiting.status == "waiting" then
+                    waiting.status = "pending"
+                end
                 Advance()
             end)
+            sequence.timer = timer
             break
-        elseif NeedsYou(step) then
-            if step.status ~= "ready" then
+        else
+            -- Its turn: its variant is decided now
+            if step.skipped then
+                Commit(sequence.run, step)
+                StepSkipped(step)
+            elseif NeedsYou(step) then
+                -- Decided on the click that sends it
+                sequence.due = true
                 step.status = "ready"
                 step.note = step.protected and InCombatLockdown() and "after combat" or nil
                 PlayReadySound()
+                break
+            else
+                Commit(sequence.run, step)
+                ExecuteStep(step.text)
+                StepDone(step)
             end
-            break
-        else
-            ExecuteStep(step.text)
-            step.status = "done"
-            sequence.index = sequence.index + 1
         end
     end
     Changed()
@@ -726,55 +1352,59 @@ function ns.CancelSequence()
         sequence.timer:Cancel()
     end
     sequence = nil
+    ticker:Hide()
     Changed()
 end
 
--- clicked: a secure click started it and sent the chat text at the very start
-local function StartSequence(action, variant, clicked)
+-- clicked: a secure click started it and sent the chat text of the steps at the very start
+-- (ns.StartMacro decided them)
+local function StartSequence(action, run, clicked)
     if sequence and sequence.timer then
         sequence.timer:Cancel()
     end
-    local steps = ParseSteps(variant)
-    if clicked then
-        for _, step in ipairs(ImmediateSteps(steps)) do
-            if step.protected then
-                step.status = "done"
-            end
-        end
-    end
-    sequence = { action = action, variant = variant, steps = steps, index = 1 }
+    sequence = { action = action, run = run, steps = {}, index = 1, waited = 0, due = false, sent = clicked and run.immediate or 0 }
+    Refresh()
+    ticker:SetShown(run.conditional)
     Advance()
 end
 
 -- Runs the current step now (skipping what is left of its pause). sent: a secure click sent it
 -- when it is chat text or a secure command.
 function ns.ContinueSequence(sent)
+    Refresh()
     local step = CurrentStep()
     if not step then
         return
     end
+    local early = sequence.timer ~= nil
     if sequence.timer then
         sequence.timer:Cancel()
         sequence.timer = nil
     end
+    if step.skipped then
+        Commit(sequence.run, step)
+        StepSkipped(step, step.status == "ready" and "reset" or (early and "early" or nil))
+        Advance()
+        return
+    end
     if step.protected and not sent then
+        sequence.due = true
         step.status = "ready"
-        step.delay = 0
         step.note = InCombatLockdown() and "after combat" or "needs a click or key"
         Changed()
         return
     end
+    Commit(sequence.run, step)
     if not step.protected then
         ExecuteStep(step.text)
     end
-    step.status = "done"
-    step.note = nil
-    sequence.index = sequence.index + 1
+    StepDone(step)
     Advance()
 end
 
 -- Combat starts (true) or ends (false): chat text waiting for you can only be sent outside combat
 function ns.RefreshSequence(inCombat)
+    ns.RefreshSequenceState()
     local step = CurrentStep()
     if step and step.status == "ready" and step.protected then
         step.note = inCombat and "after combat" or nil
@@ -782,27 +1412,36 @@ function ns.RefreshSequence(inCombat)
     Changed()
 end
 
--- secureVariant: the variant a secure click picked (it sent the chat text at the very start),
--- ns.CONTINUED when a secure click continued the sequence, nil without a secure click.
+-- secure: what the secure click did. { run = <ns.NewRun>, sent = true } when it started the
+-- action and sent the chat text at the very start (sent = false: the game did not run its
+-- macro, so that chat text waits in the sequence), ns.CONTINUED / ns.CONTINUE_FAILED when it
+-- continued the sequence, nil without a secure click. A string is a variant already picked
+-- (ns.PickVariant) whose chat text at the very start was sent.
 -- notRecent: do not remember it in Recent (trying an action in the editor)
-function ns.RunAction(action, secureVariant, notRecent)
-    if secureVariant == ns.CONTINUED or secureVariant == ns.CONTINUE_FAILED then
-        ns.ContinueSequence(secureVariant == ns.CONTINUED)
+function ns.RunAction(action, secure, notRecent)
+    if secure == ns.CONTINUED or secure == ns.CONTINUE_FAILED then
+        ns.ContinueSequence(secure == ns.CONTINUED)
         return
     end
     -- Using the action again while its sequence waits for you continues it
-    if secureVariant == nil and ns.IsWaitingFor(action) then
+    if secure == nil and ns.IsWaitingFor(action) then
         ns.ContinueSequence(false)
         return
     end
     if not notRecent then
         ns.RecordRecent(action)
     end
-    -- A table: the variant the click picked, but the game did not run its macro, so its chat
-    -- text waits in the sequence instead of counting as sent
-    local clicked = type(secureVariant) == "string"
-    local variant = clicked and secureVariant or (type(secureVariant) == "table" and secureVariant.variant) or ns.PickVariant(action)
-    StartSequence(action, variant, clicked)
+    local run, clicked
+    if type(secure) == "table" and secure.run then
+        run, clicked = secure.run, secure.sent
+    elseif type(secure) == "string" then
+        run = ns.NewRun(secure)
+        ns.StartMacro(run)
+        clicked = true
+    else
+        run = ns.NewRun(action)
+    end
+    StartSequence(action, run, clicked)
 end
 
 -- Used by the menu: runs the action and hides the menu when "hide after use" is on

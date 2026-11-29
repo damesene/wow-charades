@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.0
+
+### New
+
+- **Conditions.** A variant, a step or a group may start with macro conditions: `[exists] /e waves at %t | /wave` waves at your target when you have one and just waves otherwise. The conditions are the ones macros know (`exists`, `help`, `harm`, `dead`, `combat`, `mounted`, `group`, `stealth`, `equipped:<type>`, `mod:alt` and more), written the same way: `,` is "and", `[a][b]` is "or", `no` in front negates, `@focus` asks about another unit (by its game name such as `focus`, `party2` or `mouseover`; a character's name, as in `[@Thrall]`, is not read as a unit, so such brackets stay text). Variants whose conditions hold win over variants without conditions (the fallback); among them one is picked at random. A step with nothing to pick is skipped and takes no time of its own; when the conditions leave nothing of the action, a line in chat says so. `[exists] (/e waves at %t | /e nods to %t) | /wave` puts one condition on a whole group, `[combat] | /dance` does nothing in combat.
+- Each step is checked when its turn comes: after its pause, or for a step that waits for you, on the click that sends it. So `/equip Fishing Pole; [equipped:Fishing Pole] /e casts a line` sees the pole the first step put on. `mod:` is the exception: it counts the modifier keys held when you used the item.
+- The sequence panel shows the steps ahead as they would come out right now and follows the game while the sequence runs: a step that depends on conditions is lighter, a step that would be skipped is struck through, and pointing at a step lists its variants with their conditions. The step that waits for you always shows exactly what the next click sends.
+- Brackets count as conditions only when every condition in them is one the game knows, so text such as `[OOC] brb` stays text; `\[` is a `[` of the text.
+- Item tooltips say when an item has conditions; the action help ("?") has examples.
+
+### Changed
+
+- Items from 1.1 (saved or imported) whose text starts with brackets that would now read as conditions, such as `[Help] Need a healer` or `[Party] inv`, get a `\` in front (`\[Help] Need a healer`), so they keep saying what they said. A `\[` they already had gets one more `\`, so it stays a backslash and a bracket.
+- An action can now be up to 750 characters long (was 500), so 1.1 actions keep their end after getting a `\`.
+- `/queue` in front of a step with variants now holds for whichever variant is picked: `/queue /e hugs %t | /e waves` waits for you before either one. Before, only the first variant waited.
+
 ## 1.1.1
 
 ### Changed
