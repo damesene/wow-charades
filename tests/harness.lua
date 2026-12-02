@@ -109,8 +109,16 @@ EMOTE7_TOKEN = "SILLY"; EMOTE7_CMD1 = "/silly"; EMOTE7_CMD2 = "/joke2"
 -- the same command under two tokens, as some clients define /incoming
 EMOTE8_TOKEN = "INCOMING"; EMOTE8_CMD1 = "/incoming"; EMOTE9_TOKEN = "INCOMING2"; EMOTE9_CMD1 = "/Incoming"
 local bindings, saved = {}, 0
-SetBinding = function(key, action) bindings[key] = action end
-GetBindingKey = function(action) local keys = {} for k, a in pairs(bindings) do if a == action then table.insert(keys, k) end end table.sort(keys) return keys[1], keys[2] end
+-- as in the game, an action's keys come back in the order they were bound
+do
+local bindingOrder = {}
+SetBinding = function(key, action)
+  for i = #bindingOrder, 1, -1 do if bindingOrder[i] == key then table.remove(bindingOrder, i) end end
+  bindings[key] = action
+  if action then table.insert(bindingOrder, key) end
+end
+GetBindingKey = function(action) local keys = {} for _, k in ipairs(bindingOrder) do if bindings[k] == action then table.insert(keys, k) end end return keys[1], keys[2] end
+end
 GetBindingAction = function(key) return bindings[key] or "" end
 SaveBindings = function() saved = saved + 1 end
 GetCurrentBindingSet = function() return 1 end
@@ -1035,8 +1043,8 @@ for _, w in ipairs(all) do if rawget(w, "parent") == ns.generalPage and rawget(w
 check("general page shows current values", hideCheck ~= nil)
 subpage:Show()
 local wheelBtn
-for _, w in ipairs(all) do if rawget(w, "command") == "CHARADES_WHEEL" then wheelBtn = w end end
-bindings["G"] = "SOMETHING_ELSE"; _G.BINDING_NAME_SOMETHING_ELSE = "Other thing"
+for _, w in ipairs(all) do if rawget(w, "command") == "CHARADES_WHEEL" and w.slot == 1 then wheelBtn = w end end
+SetBinding("G", "SOMETHING_ELSE"); _G.BINDING_NAME_SOMETHING_ELSE = "Other thing"
 GetCurrentKeyBoardFocus = function() return nil end
 wheelBtn.scripts.OnClick(wheelBtn, "LeftButton")
 local catcherFrame = CharadesKeyCatcher
@@ -1054,6 +1062,29 @@ wheelBtn.scripts.OnClick(wheelBtn, "LeftButton"); catcherFrame.scripts.OnMouseDo
 check("left click cancels", not catcherFrame.shown and bindings["BUTTON4"] == "CHARADES_WHEEL")
 wheelBtn.scripts.OnClick(wheelBtn, "RightButton")
 check("right-click clears", GetBindingKey("CHARADES_WHEEL") == nil and wheelBtn.text:find("Not bound") ~= nil)
+-- Key 2: a second key next to the first, each slot on its own
+do
+local wheelBtn2
+for _, w in ipairs(all) do if rawget(w, "command") == "CHARADES_WHEEL" and w.slot == 2 then wheelBtn2 = w end end
+check("two key columns per action", wheelBtn2 ~= nil)
+wheelBtn.scripts.OnClick(wheelBtn, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F5")
+wheelBtn2.scripts.OnClick(wheelBtn2, "LeftButton")
+check("Key 2 waits on its own", wheelBtn2.text:find("Waiting") ~= nil and wheelBtn.text == "F5" and catcherFrame.title.text:find("Key 2") ~= nil)
+catcherFrame.scripts.OnKeyDown(catcherFrame, "F6")
+local k1, k2 = GetBindingKey("CHARADES_WHEEL")
+check("Key 2 adds a second key, Key 1 stays", k1 == "F5" and k2 == "F6" and wheelBtn.text == "F5" and wheelBtn2.text == "F6")
+wheelBtn.scripts.OnClick(wheelBtn, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F7")
+k1, k2 = GetBindingKey("CHARADES_WHEEL")
+check("changing Key 1 keeps Key 2", k1 == "F7" and k2 == "F6" and bindings["F5"] == nil)
+wheelBtn2.scripts.OnClick(wheelBtn2, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F7")
+k1, k2 = GetBindingKey("CHARADES_WHEEL")
+check("Key 1's key pressed for Key 2 moves there", k1 == "F7" and k2 == nil)
+wheelBtn2.scripts.OnClick(wheelBtn2, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F8")
+wheelBtn.scripts.OnClick(wheelBtn, "RightButton")
+k1, k2 = GetBindingKey("CHARADES_WHEEL")
+check("right-click on Key 1 removes only it, Key 2 moves up", k1 == "F8" and k2 == nil and wheelBtn.text == "F8" and wheelBtn2.text:find("Not bound") ~= nil)
+wheelBtn.scripts.OnClick(wheelBtn, "RightButton")
+end
 InCombatLockdown = function() return true end
 wheelBtn.scripts.OnClick(wheelBtn, "LeftButton")
 check("combat refused", subpage.status.text:find("combat") ~= nil)

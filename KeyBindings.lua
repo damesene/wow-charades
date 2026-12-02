@@ -4,8 +4,12 @@ local _, ns = ...
 -- without going to the game's Keybindings screen. Uses the same bindings, so both stay in sync.
 
 local ROW_HEIGHT = 28
-local LABEL_WIDTH = 300
-local BUTTON_WIDTH = 200
+local LABEL_WIDTH = 240
+local BUTTON_WIDTH = 150
+local BUTTON_GAP = 8
+local FIRST_ROW_Y = -96 -- below the hint and the column headers
+-- Two keys per action, like the game's Keybindings screen: Key 1 and Key 2
+local SLOTS = 2
 
 local IGNORED_KEYS = {
     LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true,
@@ -16,7 +20,7 @@ local MOUSE_BUTTONS = { MiddleButton = "BUTTON3", Button4 = "BUTTON4", Button5 =
 
 local page
 local rows = {}
-local capturing -- the row button waiting for a key
+local capturing -- the key button (one slot of a row) waiting for a key
 local catcher -- full-screen frame that receives the key press
 
 local function Actions()
@@ -76,16 +80,14 @@ local function RefreshRows()
     ns.UpdateBindingNames()
     for _, row in ipairs(rows) do
         row.label:SetText(BindingName(row.command))
-        if capturing == row.button then
-            row.button:SetText("Waiting for a key...")
-        else
-            local key1, key2 = GetBindingKey(row.command)
-            if key1 and key2 then
-                row.button:SetText(KeyText(key1) .. ", " .. KeyText(key2))
-            elseif key1 then
-                row.button:SetText(KeyText(key1))
+        local keys = { GetBindingKey(row.command) }
+        for slot, button in ipairs(row.buttons) do
+            if capturing == button then
+                button:SetText("Waiting for a key...")
+            elseif keys[slot] then
+                button:SetText(KeyText(keys[slot]))
             else
-                row.button:SetText("|cff888888Not bound|r")
+                button:SetText("|cff888888Not bound|r")
             end
         end
     end
@@ -99,13 +101,14 @@ local function StopCapture()
     RefreshRows()
 end
 
-local function ClearBinding(command)
-    local key1, key2 = GetBindingKey(command)
-    if key1 then
-        SetBinding(key1)
+-- Binds keys to command in this order (Key 1 first), after clearing its old ones: the game
+-- lists an action's keys in the order they were bound
+local function BindInOrder(command, keys)
+    for _, key in ipairs({ GetBindingKey(command) }) do
+        SetBinding(key)
     end
-    if key2 then
-        SetBinding(key2)
+    for _, key in ipairs(keys) do
+        SetBinding(key, command)
     end
 end
 
@@ -113,16 +116,34 @@ local function Save()
     SaveBindings(GetCurrentBindingSet())
 end
 
-local function ApplyKey(command, key)
+-- The key in one slot changes; the other slot keeps its key
+local function ApplyKey(command, slot, key)
     if InCombatLockdown() then
         SetStatus("Key bindings cannot be changed in combat.", true)
         StopCapture()
         return
     end
     local previous = GetBindingAction(key)
-    -- One key per action here; the game's Keybindings screen can still add a second one
-    ClearBinding(command)
-    SetBinding(key, command)
+    local keys = { GetBindingKey(command) }
+    if keys[slot] == key then
+        StopCapture()
+        return
+    end
+    -- Already in the other slot: it moves here (so the action keeps it once)
+    for other = 1, SLOTS do
+        if other ~= slot and keys[other] == key then
+            keys[other] = nil
+        end
+    end
+    keys[slot] = key
+    local ordered = {}
+    for index = 1, SLOTS do
+        if keys[index] then
+            table.insert(ordered, keys[index])
+        end
+    end
+    -- The key leaves the action it had before (SetBinding takes it over)
+    BindInOrder(command, ordered)
     Save()
     if previous and previous ~= "" and previous ~= command then
         SetStatus(KeyText(key) .. " was bound to \"" .. BindingName(previous) .. "\"; it now belongs to \"" .. BindingName(command) .. "\".")
@@ -174,21 +195,21 @@ local function CreateCatcher()
         if IGNORED_KEYS[key] then
             return
         end
-        ApplyKey(capturing.command, ModifierPrefix() .. key)
+        ApplyKey(capturing.command, capturing.slot, ModifierPrefix() .. key)
     end)
     catcher:SetScript("OnMouseDown", function(self, mouseButton)
         if not capturing then
             return
         end
         if MOUSE_BUTTONS[mouseButton] then
-            ApplyKey(capturing.command, ModifierPrefix() .. MOUSE_BUTTONS[mouseButton])
+            ApplyKey(capturing.command, capturing.slot, ModifierPrefix() .. MOUSE_BUTTONS[mouseButton])
         else
             StopCapture()
         end
     end)
     catcher:SetScript("OnMouseWheel", function(self, delta)
         if capturing then
-            ApplyKey(capturing.command, ModifierPrefix() .. (delta > 0 and "MOUSEWHEELUP" or "MOUSEWHEELDOWN"))
+            ApplyKey(capturing.command, capturing.slot, ModifierPrefix() .. (delta > 0 and "MOUSEWHEELUP" or "MOUSEWHEELDOWN"))
         end
     end)
 end
@@ -207,27 +228,18 @@ local function StartCapture(button)
         focus:ClearFocus()
     end
     capturing = button
-    catcher.title:SetText(BindingName(button.command))
+    catcher.title:SetText(BindingName(button.command) .. " (Key " .. button.slot .. ")")
     catcher:Show()
     catcher:SetPropagateKeyboardInput(false)
     SetStatus("")
     RefreshRows()
 end
 
-local function CreateRow(index, command)
-    local row = { command = command }
-    local y = -76 - (index - 1) * ROW_HEIGHT
-
-    row.label = page:CreateFontString(nil, "OVERLAY")
-    row.label:SetFontObject(ns.fonts.buttonHighlight)
-    row.label:SetPoint("TOPLEFT", 16, y - 4)
-    row.label:SetWidth(LABEL_WIDTH)
-    row.label:SetJustifyH("LEFT")
-    row.label:SetWordWrap(false)
-
+local function CreateKeyButton(row, slot, y)
+    local command = row.command
     local button = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
     button:SetSize(BUTTON_WIDTH, 22)
-    button:SetPoint("TOPLEFT", 16 + LABEL_WIDTH + 10, y)
+    button:SetPoint("TOPLEFT", 16 + LABEL_WIDTH + 10 + (slot - 1) * (BUTTON_WIDTH + BUTTON_GAP), y)
     button:SetNormalFontObject(ns.fonts.button)
     button:SetHighlightFontObject(ns.fonts.buttonHighlight)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -242,22 +254,44 @@ local function CreateRow(index, command)
                 SetStatus("Key bindings cannot be changed in combat.", true)
                 return
             end
-            ClearBinding(command)
-            Save()
-            SetStatus("\"" .. BindingName(command) .. "\" unbound.")
+            -- Only this slot's key; the other stays (a Key 2 alone becomes Key 1, as in the game)
+            local key = select(slot, GetBindingKey(command))
+            if key then
+                SetBinding(key)
+                Save()
+                SetStatus(KeyText(key) .. " removed from \"" .. BindingName(command) .. "\".")
+            end
             RefreshRows()
             return
         end
         StartCapture(self)
     end)
     button.command = command
-    ns.AddTooltip(button, BindingName(command), {
+    button.slot = slot
+    ns.AddTooltip(button, BindingName(command) .. " (Key " .. slot .. ")", {
         "Left-click, then press a key or key combination",
-        "Right-click: remove binding",
+        "Right-click: remove this key",
         "Also works with the middle and side mouse buttons.",
     })
+    return button
+end
 
-    row.button = button
+local function CreateRow(index, command)
+    local row = { command = command, buttons = {} }
+    local y = FIRST_ROW_Y - (index - 1) * ROW_HEIGHT
+
+    row.label = page:CreateFontString(nil, "OVERLAY")
+    row.label:SetFontObject(ns.fonts.buttonHighlight)
+    row.label:SetPoint("TOPLEFT", 16, y - 4)
+    row.label:SetWidth(LABEL_WIDTH)
+    row.label:SetJustifyH("LEFT")
+    row.label:SetWordWrap(false)
+
+    for slot = 1, SLOTS do
+        row.buttons[slot] = CreateKeyButton(row, slot, y)
+    end
+    -- The first slot, for code that wants one button per row
+    row.button = row.buttons[1]
     return row
 end
 
@@ -273,9 +307,23 @@ function ns.CreateKeyBindingsPage(parentCategory)
     local hint = page:CreateFontString(nil, "OVERLAY")
     hint:SetFontObject(ns.fonts.small)
     hint:SetPoint("TOPLEFT", 16, -40)
-    hint:SetWidth(LABEL_WIDTH + BUTTON_WIDTH + 10)
+    hint:SetWidth(LABEL_WIDTH + 10 + SLOTS * BUTTON_WIDTH + (SLOTS - 1) * BUTTON_GAP)
     hint:SetJustifyH("LEFT")
     hint:SetText("These are the same bindings as in Options > Keybindings > AddOns > Charades. Favorite numbers follow the order of your favorites.")
+
+    -- Column headers over the two key buttons, as in the game's Keybindings screen
+    for slot = 1, SLOTS do
+        local header = page:CreateFontString(nil, "OVERLAY")
+        header:SetFontObject(ns.fonts.gold)
+        header:SetPoint("TOPLEFT", 16 + LABEL_WIDTH + 10 + (slot - 1) * (BUTTON_WIDTH + BUTTON_GAP), FIRST_ROW_Y + 18)
+        header:SetWidth(BUTTON_WIDTH)
+        header:SetJustifyH("CENTER")
+        header:SetText("Key " .. slot)
+    end
+    local actionHeader = page:CreateFontString(nil, "OVERLAY")
+    actionHeader:SetFontObject(ns.fonts.gold)
+    actionHeader:SetPoint("TOPLEFT", 16, FIRST_ROW_Y + 18)
+    actionHeader:SetText("Action")
 
     for index, action in ipairs(Actions()) do
         rows[index] = CreateRow(index, action.command)
@@ -283,7 +331,7 @@ function ns.CreateKeyBindingsPage(parentCategory)
 
     page.status = page:CreateFontString(nil, "OVERLAY")
     page.status:SetFontObject(ns.fonts.small)
-    page.status:SetPoint("TOPLEFT", 16, -76 - #rows * ROW_HEIGHT - 8)
+    page.status:SetPoint("TOPLEFT", 16, FIRST_ROW_Y - #rows * ROW_HEIGHT - 8)
 
 
     page:SetScript("OnShow", function(self)
