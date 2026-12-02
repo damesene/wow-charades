@@ -12,6 +12,7 @@
 ### Changed
 
 - **Key Bindings** page: two keys per action, *Key 1* and *Key 2*, as in the game's Keybindings screen. Each is set and removed on its own (right-click removes only that key; a Key 2 left alone becomes Key 1, as in the game). Before, binding a key here replaced both.
+- Ring: moving from the open category onto a neighbour under its items switches at once over a larger part of the neighbour (up to 65% of its depth, before half); only near its outer edge, on the way to an item, the neighbour waits for the cursor to rest.
 - The ring's room for categories follows what it shows: 12 places minus Favorites and Recent when they are turned on (10 with both, 11 with one, 12 with neither). Before, it was always 10.
 - The editor marks the categories the wheel has no room for with a *not in the wheel* line above the first of them, and fades them (icon too); Favorites is faded while *Show Favorites* is off.
 - Without Favorites, Recent takes the top place when it is free (in Boxes it has the top spot alone).
