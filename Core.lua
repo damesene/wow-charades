@@ -52,6 +52,7 @@ local SETTING_DEFAULTS = {
     wheelModifier = "SHIFT", -- held in the open wheel for Arrange and Options: SHIFT, CTRL or ALT
     wheelShowFavorites = true, -- off: no Favorites in the wheel, its place is free for a category
     wheelOpenFavorites = true, -- off: the wheel opens with the cursor in its middle, nothing open
+    wheelScale = 1, -- the wheel size, 0.85 to 1.5: the ring (or the spacing of the boxes); icons and text keep their size
     animatedOnly = true,
     showRecent = false,
     sequencePanel = "NEEDED", -- NEEDED (when an action has a step that waits for you), ALWAYS or RUNNING
