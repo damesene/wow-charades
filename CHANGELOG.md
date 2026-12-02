@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Show Favorites** on the General page (Wheel section, on by default): off, the wheel has no Favorites and its place is free; in the ring a category or Recent can be arranged there, and the ring has room for one more category. Turned on again, Favorites takes its place back at the top: what stood there moves to the next free place (its arranged place is kept, so it returns when Favorites is off again) and the last category that no longer fits drops out of the wheel. Favorites stay in the menu, the quick menu and their key bindings either way.
+- **Open on Favorites** right under it (on by default, the behaviour so far): off, the wheel opens with its middle under the cursor and nothing open. Without Favorites in the wheel it always opens that way. *Preview* opens the same way.
+
+### Changed
+
+- The ring's room for categories follows what it shows: 12 places minus Favorites and Recent when they are turned on (10 with both, 11 with one, 12 with neither). Before, it was always 10.
+- The editor marks the categories the wheel has no room for with a *not in the wheel* line above the first of them, and fades them (icon too); Favorites is faded while *Show Favorites* is off.
+- In Boxes without Favorites, Recent has the top spot alone.
+
 ## 1.3.0
 
 ### New

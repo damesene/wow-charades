@@ -896,6 +896,37 @@ local function CreateSelectableRow(width, height)
     return row
 end
 
+-- A line on a row's top edge with a small caption on it (captionX from the middle); it takes no
+-- room in the list. ShowRowDivider shows or hides it.
+local function CreateRowDivider(row, captionX)
+    row.divider = row:CreateTexture(nil, "ARTWORK")
+    row.divider:SetHeight(1)
+    row.divider:SetPoint("TOPLEFT", 0, 2)
+    row.divider:SetPoint("TOPRIGHT", 0, 2)
+    row.divider:Hide()
+    row.dividerLabel = row:CreateFontString(nil, "OVERLAY")
+    row.dividerLabel:SetDrawLayer("OVERLAY", 2)
+    row.dividerLabel:SetFontObject(ns.fonts.small)
+    row.dividerLabel:SetPoint("CENTER", row, "TOP", captionX, 2)
+    row.dividerLabel:Hide()
+    row.dividerBack = row:CreateTexture(nil, "OVERLAY")
+    row.dividerBack:SetDrawLayer("OVERLAY", 1)
+    row.dividerBack:SetColorTexture(0.05, 0.05, 0.05, 0.95)
+    row.dividerBack:SetPoint("TOPLEFT", row.dividerLabel, "TOPLEFT", -4, 1)
+    row.dividerBack:SetPoint("BOTTOMRIGHT", row.dividerLabel, "BOTTOMRIGHT", 4, -1)
+    row.dividerBack:Hide()
+end
+
+local function ShowRowDivider(row, caption)
+    row.divider:SetShown(caption ~= nil)
+    row.dividerLabel:SetShown(caption ~= nil)
+    row.dividerBack:SetShown(caption ~= nil)
+    row.dividerLabel:SetText(caption or "")
+end
+
+-- What the wheel leaves out (a category it has no room for, Favorites turned off) is faded
+local FADED_ALPHA = 0.4
+
 local function CreateCategoryRows()
     editor.categoryRows = {}
     for rowIndex = 1, CATEGORY_ROWS do
@@ -916,6 +947,9 @@ local function CreateCategoryRows()
         local text = CreateLabel(row, "", ns.fonts.header)
         text:SetWordWrap(false)
         row.label = text
+
+        -- Above the first category the wheel has no room for
+        CreateRowDivider(row, 0)
 
         -- Move and delete right in the row, like the items on the right
         local function ForRow(fn)
@@ -976,24 +1010,8 @@ local function CreateItemRows()
         row.label = CreateLabel(row, "", ns.fonts.buttonHighlight)
         row.label:SetWordWrap(false)
 
-        -- A line on the row's top edge where a new wheel column starts (or the wheel ends),
-        -- with a small caption on it; it takes no room in the list
-        row.divider = row:CreateTexture(nil, "ARTWORK")
-        row.divider:SetHeight(1)
-        row.divider:SetPoint("TOPLEFT", 0, 2)
-        row.divider:SetPoint("TOPRIGHT", 0, 2)
-        row.divider:Hide()
-        row.dividerLabel = row:CreateFontString(nil, "OVERLAY")
-        row.dividerLabel:SetDrawLayer("OVERLAY", 2)
-        row.dividerLabel:SetFontObject(ns.fonts.small)
-        row.dividerLabel:SetPoint("CENTER", row, "TOP", 60, 2)
-        row.dividerLabel:Hide()
-        row.dividerBack = row:CreateTexture(nil, "OVERLAY")
-        row.dividerBack:SetDrawLayer("OVERLAY", 1)
-        row.dividerBack:SetColorTexture(0.05, 0.05, 0.05, 0.95)
-        row.dividerBack:SetPoint("TOPLEFT", row.dividerLabel, "TOPLEFT", -4, 1)
-        row.dividerBack:SetPoint("BOTTOMRIGHT", row.dividerLabel, "BOTTOMRIGHT", 4, -1)
-        row.dividerBack:Hide()
+        -- A line on the row's top edge where a new wheel column starts (or the wheel ends)
+        CreateRowDivider(row, 60)
 
         row.action = CreateLabel(row, "")
         row.action:SetPoint("LEFT", 190, 0)
@@ -1383,6 +1401,9 @@ function ns.RefreshEditor()
         row.up:SetShown(movable)
         row.down:SetShown(movable)
         row.delete:SetShown(movable)
+        -- Faded: not in the wheel (Favorites turned off, or no room for the category)
+        local faded = false
+        local caption
         if index == FAVORITES then
             row.categoryIndex = FAVORITES
             row.star:Show()
@@ -1390,22 +1411,33 @@ function ns.RefreshEditor()
             row.label:SetText("Favorites  |cff999999(" .. #ns.data.favorites .. ")|r")
             ns.SetIcon(row.icon, nil)
             row.selected:SetShown(state.category == FAVORITES)
+            faded = not ns.WheelShowsFavorites()
             row:Show()
         elseif categories[index] then
             row.categoryIndex = index
             row.star:Hide()
             row.label:SetFontObject(ns.fonts.header)
             row.label:SetText(categories[index].title .. "  |cff999999(" .. #categories[index].items .. ")|r")
-            if index > ns.WheelCategoryLimit() then
-                -- The wheel has no room for it
-                row.label:SetTextColor(0.5, 0.5, 0.5)
-            end
             ns.SetIcon(row.icon, categories[index].icon, categories[index].iconColor)
             row.selected:SetShown(state.category == index)
+            -- The wheel has no room for it, nor for the ones below
+            faded = index > ns.WheelCategoryLimit()
+            if index == ns.WheelCategoryLimit() + 1 then
+                caption = "|cffff9933not in the wheel|r"
+                row.divider:SetColorTexture(1, 0.6, 0.2, 0.8)
+            end
             row:Show()
         else
             row:Hide()
         end
+        ShowRowDivider(row, caption)
+        if faded then
+            row.label:SetTextColor(0.5, 0.5, 0.5)
+        end
+        row.label:SetAlpha(faded and FADED_ALPHA + 0.3 or 1)
+        row.icon:SetAlpha(faded and FADED_ALPHA or 1)
+        row.star:SetAlpha(faded and FADED_ALPHA or 1)
+        row.star:SetDesaturated(faded)
     end
 
     -- Label positions depend only on the "show icons" setting
@@ -1455,6 +1487,9 @@ function ns.RefreshEditor()
     state.itemOffset = ClampOffset(state.itemOffset, #list, ITEM_ROWS)
     -- 1. The wheel's limits: too many items, or a category the wheel has no room for
     local title = isFavorites and "Favorites (order in menu, wheel and key bindings)" or selectedCategory.title
+    if isFavorites and not ns.WheelShowsFavorites() then
+        title = "Favorites  |cffff9933(not in the wheel: Show Favorites is off on the General page)|r"
+    end
     if not isFavorites then
         if state.category > ns.WheelCategoryLimit() then
             title = title .. "  |cffff9933(not in the wheel: it has room for " .. ns.WheelCategoryLimit() .. " categories)|r"
@@ -1514,10 +1549,7 @@ function ns.RefreshEditor()
                 caption = "|cffffd200wheel column " .. ((index - 1) / column + 1) .. "|r"
                 row.divider:SetColorTexture(1, 0.82, 0, 0.6)
             end
-            row.divider:SetShown(caption ~= nil)
-            row.dividerLabel:SetShown(caption ~= nil)
-            row.dividerBack:SetShown(caption ~= nil)
-            row.dividerLabel:SetText(caption or "")
+            ShowRowDivider(row, caption)
             if index > ns.WHEEL_MAX_ITEMS then
                 row.label:SetTextColor(0.5, 0.5, 0.5)
             else

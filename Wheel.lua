@@ -31,8 +31,6 @@ local RING_BOX_WIDTH, RING_BOX_HEIGHT = 56, 46 -- the icon and label in the midd
 local RING_ICON_SIZE = 20
 local RING_ARRANGE_ICON_Y = 4
 local RING_SETTINGS_ICON_Y = -27
--- Favorites, Recent and 10 categories fill the 12 places of the ring
-local RING_MAX_CATEGORIES = 10
 -- On the way out to an item over a neighbouring category (ring), that category only opens after
 -- the cursor rests on it this long
 local RING_REST_DELAY = 0.3
@@ -63,6 +61,16 @@ local RefreshRing -- below: draws the ring wheel from what is open and selected
 -- The ring unless Boxes was chosen (also for a value the addon does not know)
 local function IsRing()
     return ns.db ~= nil and ns.db.wheelStyle ~= "BOXES"
+end
+
+-- Favorites has a place in the wheel unless turned off on the General page; empty, it is still there
+local function ShowsFavorites()
+    return ns.db ~= nil and ns.db.wheelShowFavorites ~= false
+end
+
+-- The wheel opens with Favorites under the cursor (and open), otherwise with the cursor in the middle
+local function OpensOnFavorites()
+    return ShowsFavorites() and ns.db.wheelOpenFavorites ~= false
 end
 
 -- Style ------------------------------------------------------------------
@@ -380,11 +388,13 @@ end
 local function BuildSources()
     sources = {}
     -- The star is the Favorites node's icon; its items show their own icons
-    local favorites = { title = "Favorites", icon = ns.STAR_TEXTURE, style = "favorite", entries = {} }
-    for _, action in ipairs(ns.data.favorites) do
-        table.insert(favorites.entries, { label = ns.LabelFor(action), action = action, icon = ns.IconFor(action), iconColor = ns.IconColorFor(action) })
+    if ShowsFavorites() then
+        local favorites = { title = "Favorites", icon = ns.STAR_TEXTURE, style = "favorite", entries = {} }
+        for _, action in ipairs(ns.data.favorites) do
+            table.insert(favorites.entries, { label = ns.LabelFor(action), action = action, icon = ns.IconFor(action), iconColor = ns.IconColorFor(action) })
+        end
+        table.insert(sources, favorites)
     end
-    table.insert(sources, favorites)
 
     local recent
     local recentActions = ns.RecentActions()
@@ -395,8 +405,8 @@ local function BuildSources()
         end
     end
 
-    for _, category in ipairs(ns.data.categories) do
-        if #sources >= 1 + ns.WheelCategoryLimit() then
+    for index, category in ipairs(ns.data.categories) do
+        if index > ns.WheelCategoryLimit() then
             break
         end
         local source = { title = category.title, icon = category.icon, iconColor = category.iconColor, style = "normal", category = category, entries = {} }
@@ -445,9 +455,10 @@ local function OpenCategory(index)
     local source = sources[index]
     local count = math.min(#source.entries, MAX_ITEMS)
 
-    -- With Recent at the top, Favorites fans to the left and Recent to the right
+    -- With Recent at the top, Favorites fans to the left and Recent to the right (Recent alone
+    -- at the top fans out straight)
     local side
-    if sources[#sources].style == "recent" then
+    if sources[1].style == "favorite" and sources[#sources].style == "recent" then
         if source.style == "favorite" then
             side = "left"
         elseif source.style == "recent" then
@@ -609,10 +620,7 @@ end
 
 -- The cursor in the middle of the wheel: nothing is open or selected there, so releasing the
 -- key does nothing; pointing at a category opens it again
-local function CloseOpenCategory()
-    if not openIndex then
-        return
-    end
+local function ShowNothingOpen()
     SelectItem(nil)
     for index = 1, MAX_ITEMS do
         items[index].sector = false
@@ -627,6 +635,12 @@ local function CloseOpenCategory()
     ResizeWheel()
     RefreshRing()
     wheel.center:SetText("")
+end
+
+local function CloseOpenCategory()
+    if openIndex then
+        ShowNothingOpen()
+    end
 end
 
 local function OnUpdate()
@@ -896,6 +910,7 @@ end
 
 -- Layout -----------------------------------------------------------------
 -- Favorites sits at the top; with Recent, the two share the top spot side by side, centred.
+-- Without Favorites (turned off on the General page), Recent has the top spot alone.
 -- Saved places (category.wheelAngle) read like a clock: 0 at the top, clockwise. The drawing
 -- uses the maths way round (0 to the right, anticlockwise); this turns one into the other.
 local function ClockToMath(degrees)
@@ -923,10 +938,10 @@ end
 local function Positions(layout, radius, onlySaved)
     local positions = {}
     for index = 1, layout.count do
-        if index == 1 then
+        if index == 1 and layout.hasFavorites then
             positions[index] = { x = layout.hasRecent and -PAIR_OFFSET or 0, y = radius }
         elseif layout.hasRecent and index == layout.count then
-            positions[index] = { x = PAIR_OFFSET, y = radius }
+            positions[index] = { x = layout.hasFavorites and PAIR_OFFSET or 0, y = radius }
         elseif layout.angles[index] and (not onlySaved or layout.saved[index]) then
             local angle = math.rad(layout.angles[index])
             positions[index] = { x = math.cos(angle) * radius, y = math.sin(angle) * radius }
@@ -963,20 +978,34 @@ local function AnyOverlap(layout, radius)
     return false
 end
 
-local function ComputeLayout()
+-- What the wheel holds: how many nodes, whether Favorites is the first and Recent the last
+local function NewLayout()
     local count = #sources
-    local hasRecent = sources[count].style == "recent"
-    local ringCount = hasRecent and count - 1 or count
-    local layout = { count = count, hasRecent = hasRecent, angles = {}, saved = {} }
+    local hasFavorites = count > 0 and sources[1].style == "favorite"
+    local hasRecent = count > 0 and sources[count].style == "recent"
+    return { count = count, hasFavorites = hasFavorites, hasRecent = hasRecent, first = hasFavorites and 2 or 1 },
+        hasRecent and count - 1 or count
+end
+
+local function ComputeLayout()
+    local layout, ringCount = NewLayout()
+    layout.angles, layout.saved = {}, {}
+    local hasRecent = layout.hasRecent
 
     -- The even spread of Favorites and the categories, on the same SLOT grid that dragging snaps
     -- to, so Reset layout and dragging use the same positions (at most 14 nodes are 25 degrees
-    -- or more apart, so no two land on the same slot)
-    local even = {}
-    for index = 1, ringCount do
-        even[index] = math.floor((90 - (index - 1) * 360 / ringCount) / SLOT + 0.5) * SLOT
+    -- or more apart, so no two land on the same slot). Recent alone at the top (no Favorites)
+    -- takes the first place of the spread.
+    local shift = (hasRecent and not layout.hasFavorites) and 1 or 0
+    local spread = ringCount + shift
+    local even, fit = {}, {}
+    for index = 1, spread do
+        fit[index] = math.floor((90 - (index - 1) * 360 / spread) / SLOT + 0.5) * SLOT
     end
-    local radius = math.max(RING_MIN_RADIUS, ringCount > 1 and FitRadius(even, NODE_WIDTH, NODE_HEIGHT, 70, true) or 70)
+    for index = 1, ringCount do
+        even[index] = fit[index + shift]
+    end
+    local radius = math.max(RING_MIN_RADIUS, spread > 1 and FitRadius(fit, NODE_WIDTH, NODE_HEIGHT, 70, true) or 70)
     if arranging and arrangeRadius then
         -- Keeps its size while you drag, so a drop does not push the other nodes outwards
         radius = math.max(radius, arrangeRadius)
@@ -985,7 +1014,7 @@ local function ComputeLayout()
     -- Arranged categories first; an angle that can never fit (taken twice, or under the
     -- top pair) is ignored
     local pending = {}
-    for index = 2, ringCount do
+    for index = layout.first, ringCount do
         local saved = sources[index].category and sources[index].category.wheelAngle
         if type(saved) == "number" then
             saved = ClockToMath(saved)
@@ -1024,23 +1053,26 @@ local function ComputeLayout()
     return layout
 end
 
--- The ring wheel has 12 fixed places (Ring.INNER_SLOTS), Favorites at the top. Recent takes a
+-- The ring wheel has 12 fixed places (Ring.INNER_SLOTS), Favorites at the top (when shown: turned
+-- off, its place is free like any other, and turned on again it takes it back, the category or
+-- Recent there moves on to the next free place). Recent takes a
 -- place last, among those left free: its own (dragged there while arranging, kept in the
 -- profile as recentWheelAngle), else next to Favorites (right, then left), else the nearest
 -- free one. So the categories never move when Recent appears or goes. Arranged categories keep their place on the nearest of them (in clockwise
 -- order, so neighbours stay neighbours: a taken place sends a category to the next free one
 -- clockwise); the others take the free place nearest their even spread.
 local function ComputeRingLayout()
-    local count = #sources
-    local hasRecent = sources[count].style == "recent"
-    local ringCount = hasRecent and count - 1 or count
-    local layout = { count = count, hasRecent = hasRecent, slots = {}, saved = {}, radius = Ring.INNER_MIDDLE }
+    local layout, ringCount = NewLayout()
+    local count, hasRecent = layout.count, layout.hasRecent
+    layout.slots, layout.saved, layout.radius = {}, {}, Ring.INNER_MIDDLE
     local used = {}
     local function Take(index, slot)
         layout.slots[index] = slot
         used[slot] = index
     end
-    Take(1, 0)
+    if layout.hasFavorites then
+        Take(1, 0)
+    end
     local function NextFree(slot)
         for step = 0, Ring.INNER_SLOTS - 1 do
             local candidate = (slot + step) % Ring.INNER_SLOTS
@@ -1050,7 +1082,7 @@ local function ComputeRingLayout()
         end
     end
     local arranged, pending = {}, {}
-    for index = 2, ringCount do
+    for index = layout.first, ringCount do
         local saved = sources[index].category and sources[index].category.wheelAngle
         if type(saved) == "number" then
             table.insert(arranged, { index = index, angle = saved % 360 })
@@ -1280,10 +1312,10 @@ end
 
 function UpdateDrag()
     if IsRing() then
-        -- Onto one of the 12 places, not Favorites'. Whatever stands there (a category or
-        -- Recent) swaps places with the dragged one.
+        -- Onto one of the 12 places, not Favorites' (free when Favorites is off). Whatever
+        -- stands there (a category or Recent) swaps places with the dragged one.
         local slot = Ring.InnerSlot(Ring.Polar(CursorOffset()))
-        if slot == dragNode.lastSlot or slot == 0 or not dragNode.startAngles then
+        if slot == dragNode.lastSlot or (slot == 0 and layout.hasFavorites) or not dragNode.startAngles then
             return
         end
         dragNode.lastSlot = slot
@@ -1357,7 +1389,7 @@ local function StartDrag(node)
         -- whatever the dragged one passed on the way
         node.startSlot, node.lastSlot = node.slot, node.slot
         node.startAngles, node.startPlaces, node.startOccupants = {}, {}, {}
-        for index = 2, layout.count do
+        for index = layout.first, layout.count do
             node.startAngles[index] = RingPlace(index) or false
             node.startPlaces[index] = layout.saved[index] and layout.slots[index] or false
             if layout.slots[index] then
@@ -1521,14 +1553,24 @@ local function OpenWheel()
     BuildSources()
     ApplyLayout()
 
-    -- Open the wheel so the Favorites node sits right under the cursor: its items fan out
-    -- just above, so a short flick up picks one
+    -- Open on Favorites (General page): the Favorites node sits right under the cursor and its
+    -- items fan out just above, so a short flick up picks one. Otherwise (or without Favorites in
+    -- the wheel) the middle of the wheel is under the cursor and nothing is open.
+    local onFavorites = OpensOnFavorites() and layout.hasFavorites
     local scale = UIParent:GetEffectiveScale()
     local cursorX, cursorY = GetCursorPosition()
+    local offsetX, offsetY = 0, 0
+    if onFavorites then
+        offsetX, offsetY = nodes[1].x, nodes[1].y
+    end
     wheel:ClearAllPoints()
-    wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cursorX / scale - nodes[1].x, cursorY / scale - nodes[1].y)
+    wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cursorX / scale - offsetX, cursorY / scale - offsetY)
 
-    OpenCategory(1)
+    if onFavorites then
+        OpenCategory(1)
+    else
+        ShowNothingOpen()
+    end
     catcher:Show()
     wheel:Show()
     ShowSecureCatcher()
@@ -1562,7 +1604,12 @@ function ns.PreviewWheel()
     ApplyLayout()
     wheel:ClearAllPoints()
     wheel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
-    OpenCategory(1)
+    -- As the wheel key would open it
+    if OpensOnFavorites() and layout.hasFavorites then
+        OpenCategory(1)
+    else
+        ShowNothingOpen()
+    end
     previewing = true
     catcher:Show()
     wheel:Show()
@@ -1570,9 +1617,18 @@ end
 
 -- What the editor shows about the wheel's limits
 ns.WHEEL_MAX_ITEMS = MAX_ITEMS
+-- The ring's 12 places hold the categories and what is shown of Favorites and Recent (Recent
+-- counts when turned on, also before it has its first item, so no category vanishes then)
 function ns.WheelCategoryLimit()
-    return IsRing() and RING_MAX_CATEGORIES or ns.WHEEL_MAX_CATEGORIES
+    if not IsRing() then
+        return ns.WHEEL_MAX_CATEGORIES
+    end
+    local taken = (ShowsFavorites() and 1 or 0) + (ns.db.showRecent and 1 or 0)
+    return Ring.INNER_SLOTS - taken
 end
+
+-- Whether Favorites has a place in the wheel (the editor fades it otherwise)
+ns.WheelShowsFavorites = ShowsFavorites
 
 -- BOXES or RING (General page)
 function ns.SetWheelStyle(key)
