@@ -3212,6 +3212,18 @@ check("direct: the category is in the wheel", direct ~= nil and direct.slot ~= n
 check("direct: groups carry the bar on their outer edge, the direct one does not", lipShown(group) and lipShown(empty) and not lipShown(direct))
 check("direct: the open category has no bar", fav ~= nil and not lipShown(fav))
 check("direct: the bar in the theme's colour", group.sector.lip.vertex[4] == ns.THEMES.MODERN.ring.lip.normal[4])
+check("direct: Modern uses the small bar", not group.sector.lip2.shown)
+CharadesWheel:Hide()
+ns.SetTheme("BLIZZARD")
+cursor = { 500, 400 }
+Charades_Wheel("down")
+group, direct = node("Group"), node("Just roar")
+check("direct: Blizzard uses the larger bar", group.sector.lip2.shown and not group.sector.lip.shown and not direct.sector.lip2.shown)
+CharadesWheel:Hide()
+ns.SetTheme("MODERN")
+cursor = { 500, 400 }
+Charades_Wheel("down")
+group, direct, empty, fav = node("Group"), node("Just roar"), node("Empty"), node("Favorites")
 -- pointing at it selects its action, no items open
 ringAt(direct.slot * 30, R.INNER_MIDDLE)
 ringAt(direct.slot * 30, R.INNER_MIDDLE)
