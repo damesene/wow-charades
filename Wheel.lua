@@ -82,9 +82,10 @@ local function ApplyStyle(box, active)
     if IsRing() then
         -- The sector carries the colours; the box only holds the icon and the label
         if box.sector then
-            Ring.PaintSector(box.sector, Ring.Look(box.style, active))
+            Ring.PaintSector(box.sector, Ring.Look(box.style, active, box.opensFurther))
         end
         box.stripe:Hide()
+        box.lip:Hide()
         if style.text then
             box.label:SetTextColor(style.text[1], style.text[2], style.text[3], style.text[4])
         elseif box.fontObject then
@@ -94,6 +95,15 @@ local function ApplyStyle(box, active)
     end
     local bg = active and style.activeBg or style.bg
     box:SetBackdropColor(bg[1], bg[2], bg[3], bg[4])
+    -- A category that opens further: the bar on its outer edge (not while it is open)
+    local lips = theme.ring and theme.ring.lip
+    local lip = box.opensFurther and not active and lips and (lips[box.style] or lips.normal)
+    if lip then
+        box.lip:SetColorTexture(lip[1], lip[2], lip[3], lip[4])
+        box.lip:Show()
+    else
+        box.lip:Hide()
+    end
     if active then
         local border = theme.activeBorder
         box:SetBackdropBorderColor(border[1], border[2], border[3], border[4])
@@ -132,6 +142,12 @@ local function CreateBox(width, height)
     stripe:SetWidth(3)
     stripe:Hide()
     box.stripe = stripe
+
+    -- Boxes: the bar on the outer edge of a category that opens further (PlaceBoxLip)
+    local lip = box:CreateTexture(nil, "OVERLAY")
+    lip:Hide()
+    box.lip = lip
+    box.opensFurther = false
 
     local icon = box:CreateTexture(nil, "ARTWORK")
     icon:SetSize(ns.ICON_SIZE, ns.ICON_SIZE)
@@ -413,6 +429,8 @@ local function BuildSources()
         for _, item in ipairs(category.items) do
             table.insert(source.entries, { label = item.label, action = item.action, icon = item.icon, iconColor = item.iconColor })
         end
+        -- One action only: the category is the action itself, used right from the ring
+        source.direct = #source.entries == 1 and source.entries[1].action or nil
         table.insert(sources, source)
     end
 
@@ -445,15 +463,26 @@ local function SelectItem(item)
     UpdateCenterText()
 end
 
+-- Shown as open or under the cursor: an open category (one that is its action only while it is
+-- the selected one, so pointing away from it shows nothing selected)
+local function NodeActive(node)
+    local source = sources[node.index]
+    if node == selectedItem or node == dragNode then
+        return true
+    end
+    return node.index == openIndex and not (source and source.direct)
+end
+
 local function OpenCategory(index)
     openIndex = index
     selectedItem = nil
+    local source = sources[index]
     for nodeIndex = 1, #sources do
-        ApplyStyle(nodes[nodeIndex], nodeIndex == index)
+        ApplyStyle(nodes[nodeIndex], nodeIndex == index and not source.direct)
     end
 
-    local source = sources[index]
-    local count = math.min(#source.entries, MAX_ITEMS)
+    -- A category of one action shows no items: the category itself is the action
+    local count = source.direct and 0 or math.min(#source.entries, MAX_ITEMS)
 
     -- With Recent at the top, Favorites fans to the left and Recent to the right (Recent alone
     -- at the top fans out straight)
@@ -695,7 +724,9 @@ local function OnUpdate()
             -- Back on the open category: a later visit to a neighbour starts afresh
             hoverNode = nil
         end
-        SelectItem(nil)
+        -- On a category that is its action only: that action is the selected one
+        local open = openIndex and sources[openIndex]
+        SelectItem(nodeIndex == openIndex and open and open.direct and nodes[openIndex] or nil)
         return
     end
     hoverNode = nil
@@ -796,7 +827,13 @@ local function CloseWheel(runSelected, secureVariant)
     end
 end
 
+local DirectNodeUnderMouse -- below: a category of one action under the cursor
+
 local function ItemUnderMouse()
+    local direct = DirectNodeUnderMouse()
+    if direct then
+        return direct
+    end
     if IsRing() then
         -- On an item's sector (or just past the last arc)
         if itemCount == 0 or not openIndex then
@@ -822,6 +859,18 @@ local function ItemUnderMouse()
         if items[index]:IsMouseOver() then
             return items[index]
         end
+    end
+    return nil
+end
+
+function DirectNodeUnderMouse()
+    if arranging then
+        return nil
+    end
+    local index = NodeUnderCursor(CursorOffset())
+    local source = index and sources[index]
+    if source and source.direct then
+        return nodes[index]
     end
     return nil
 end
@@ -932,6 +981,24 @@ local arrangeRadius -- the ring's size when arranging started; it keeps it while
 
 local function PlaceAt(box, x, y)
     Place(box, math.deg(math.atan2(y, x)), math.sqrt(x * x + y * y))
+end
+
+-- Boxes: the bar of a category that opens further sits inside the box, along the middle of the
+-- edge that faces away from the middle of the wheel (inside the theme's border)
+local LIP_LENGTH, LIP_THICKNESS = 12, 2
+local function PlaceBoxLip(box)
+    local look = ns.Theme().box
+    local inset = (look.insets and look.insets.left) or look.edgeSize or 0
+    local lip = box.lip
+    lip:ClearAllPoints()
+    local dx, dy = box.x or 0, box.y or 0
+    if math.abs(dx) * NODE_HEIGHT > math.abs(dy) * NODE_WIDTH then
+        lip:SetSize(LIP_THICKNESS, LIP_LENGTH)
+        lip:SetPoint(dx > 0 and "RIGHT" or "LEFT", box, dx > 0 and "RIGHT" or "LEFT", dx > 0 and -inset or inset, 0)
+    else
+        lip:SetSize(LIP_LENGTH, LIP_THICKNESS)
+        lip:SetPoint(dy > 0 and "TOP" or "BOTTOM", box, dy > 0 and "TOP" or "BOTTOM", 0, dy > 0 and -inset or inset)
+    end
 end
 
 -- Where each node sits at this radius; onlySaved leaves out categories placed automatically
@@ -1180,11 +1247,17 @@ local function ApplyLayout()
                 node.slot, node.clock, node.sector = false, false, false
             end
             SetBoxContent(node, sources[index].style, sources[index].title, sources[index].icon, sources[index].iconColor)
+            -- What using it does: open its items, or run its one action (the hub shows its name)
+            node.opensFurther = not sources[index].direct
+            node.action = sources[index].direct
+            node.labelText = sources[index].title
+            ApplyStyle(node, NodeActive(node))
             if IsRing() then
                 Place(node, Ring.ClockToMath(node.clock), Ring.INNER_MIDDLE)
                 LayoutRingContent(node, Ring.INNER_RADIUS1, Ring.INNER_RADIUS2, Ring.INNER_WIDTH)
             else
                 PlaceAt(node, positions[index].x, positions[index].y)
+                PlaceBoxLip(node)
                 node.label:Show()
             end
             node:Show()
@@ -1255,7 +1328,7 @@ function RefreshRing()
         Ring.PlaceSector(sector, Ring.InnerClock(slot))
         local node = nodeAt[slot]
         if node then
-            Ring.PaintSector(sector, Ring.Look(node.style, node.index == openIndex or node == dragNode))
+            Ring.PaintSector(sector, Ring.Look(node.style, NodeActive(node), node.opensFurther))
         else
             Ring.PaintSector(sector, Ring.EmptyLook())
         end
@@ -1425,7 +1498,7 @@ local function ToggleArrangeItems(node)
         return
     end
     local source = sources[node.index]
-    if openIndex == node.index or not (source and source.category) then
+    if openIndex == node.index or not (source and source.category) or source.direct then
         CloseArrangeItems()
         return
     end
@@ -1798,6 +1871,14 @@ function ns.CreateWheel()
         node:SetScript("OnClick", function(self)
             if arranging then
                 ToggleArrangeItems(self)
+                return
+            end
+            local source = sources[self.index]
+            if source and source.direct and not previewing then
+                -- A category of one action: the click uses it, like a click on an item
+                OpenCategory(self.index)
+                SelectItem(self)
+                CloseWheel(true)
             else
                 OpenCategory(self.index)
             end
@@ -1849,7 +1930,7 @@ function ns.CreateWheel()
                 if not IsRing() then
                     box:SetBackdrop(theme.box)
                 end
-                ApplyStyle(box, (list == nodes and box.index == openIndex) or box == selectedItem)
+                ApplyStyle(box, list == nodes and NodeActive(box) or box == selectedItem)
             end
         end
         RefreshRing()
