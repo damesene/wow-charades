@@ -27,3 +27,7 @@ Turn Favorites on again and it takes its place back at the top; the category tha
 The ring has 12 places. Favorites and Recent take one each while they are on, the categories get the rest: 10 with both, 11 with one, 12 with neither.
 
 The category list in the options shows a **not in the wheel** line above the categories that do not fit, and fades them.
+
+## Two keys per action
+
+**Options > AddOns > Charades > Key Bindings** has two columns now, **Key 1** and **Key 2**, as in the game's own Keybindings screen. Set or remove each on its own: a right-click removes only that key.
