@@ -41,6 +41,7 @@ local function CreateCheck(x, y, text, get, set, tooltipLines)
         ns.AddTooltip(check, text, tooltipLines)
     end
     check.get = get
+    check.label = label
     table.insert(checks, check)
     return check
 end
@@ -253,11 +254,36 @@ local function CreateWheelSection(x)
         "Release the key: point at an item and let go of the wheel key.",
         "Left click: hold the key and click an item. Releasing the key closes the wheel without doing anything.",
     })
+    page.showFavoritesCheck = CreateCheck(x, -338, "Show Favorites", function() return ns.db.wheelShowFavorites ~= false end, function(value)
+        ns.db.wheelShowFavorites = value
+        for _, refresh in ipairs(refreshers) do
+            refresh()
+        end
+        -- The editor shows which categories the wheel has room for
+        ns.RefreshAll()
+    end, {
+        "On: Favorites has its own place at the top of the wheel, also when empty.",
+        "Off: no Favorites in the wheel; its place is free for a category or Recent, and the ring has room for one more category.",
+        "Favorites stay in the menu, the quick menu and their key bindings either way.",
+    })
+    -- Indented under Show Favorites: it only matters while Favorites is in the wheel
+    page.openFavoritesCheck = CreateCheck(x + 26, -364, "Open on Favorites", function() return ns.db.wheelOpenFavorites ~= false end, function(value)
+        ns.db.wheelOpenFavorites = value
+    end, {
+        "On: the wheel opens with Favorites under the cursor and its items ready; a short flick picks one.",
+        "Off: the cursor starts in the middle of the wheel and nothing is open.",
+    })
+    table.insert(refreshers, function()
+        local on = ns.db.wheelShowFavorites ~= false
+        page.openFavoritesCheck:SetEnabled(on)
+        page.openFavoritesCheck:SetAlpha(on and 1 or 0.45)
+        page.openFavoritesCheck.label:SetAlpha(on and 1 or 0.45)
+    end)
     local cancelGet, cancelSet = Setting("wheelRightClickCancels")
-    CreateCheck(x, -338, "Right-click closes the wheel", cancelGet, cancelSet, {
+    CreateCheck(x, -392, "Right-click closes the wheel", cancelGet, cancelSet, {
         "Works wherever the cursor is, also over an item. Escape always closes the wheel.",
     })
-    page.modifierIconsCheck = CreateCheck(x, -366, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)
+    page.modifierIconsCheck = CreateCheck(x, -420, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)
         ns.db.wheelModifierIcons = value
         for _, refresh in ipairs(refreshers) do
             refresh()
@@ -267,7 +293,7 @@ local function CreateWheelSection(x)
         "Off: holding it does nothing.",
     })
     -- Indented under the checkbox: the key belongs to the icons
-    page.modifierDropdown = CreateDropdownRow(x + 26, -392, "Hold this key", 80, {
+    page.modifierDropdown = CreateDropdownRow(x + 26, -446, "Hold this key", 80, {
         { key = "SHIFT", text = "Shift" },
         { key = "CTRL", text = "Ctrl" },
         { key = "ALT", text = "Alt" },
