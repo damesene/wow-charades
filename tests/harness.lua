@@ -2625,6 +2625,7 @@ check("ring: releasing the key uses the item", last() == "EMOTE:WAVE" and not Ch
 cursor = { 500, 400 }
 Charades_Wheel("down")
 local other
+local function isGroup(title) for _, c in ipairs(ns.data.categories) do if c.title == title then return #c.items ~= 1 end end end
 for _, w in ipairs(all) do
   if rawget(w, "slot") and rawget(w, "slot") ~= 0 and w.shown and rawget(w, "parent") == CharadesWheel and rawget(w, "index") then other = w end
 end
@@ -2639,7 +2640,9 @@ for slot = 0, 11 do
   if not taken then free = slot end
 end
 ringAt(free * 30, R.INNER_MIDDLE)
-check("ring: a free place opens nothing", CharadesWheel.center.text:find(other.label.text, 1, true) == 1)
+-- a group stays open; a category of one action is no longer selected there, so the hub is empty
+check("ring: a free place opens nothing", CharadesWheel.center.text:find(other.label.text, 1, true) == 1
+    or (not isGroup(other.label.text) and CharadesWheel.center.text == ""))
 CharadesWheel:Hide()
 
 -- a second arc for items 9 to 16
@@ -3082,8 +3085,32 @@ nodes = shownNodes()
 local back
 for _, w in pairs(nodes) do if ns.data.categories[w.index] == moverCategory then back = w end end
 check("favorites option: off again, the category is back at the top", back ~= nil and back.slot == 0)
--- dragging onto the free top place swaps, Favorites' place is not blocked
 CharadesWheel:Hide()
+-- the one on Favorites' place pushes no other arranged category when Favorites comes back
+ns.data.categories[1].wheelAngle, ns.data.categories[2].wheelAngle = 30, 60
+ns.db.wheelShowFavorites = true
+ns.ArrangeWheel()
+nodes = shownNodes()
+check("favorites option: arranged neighbours keep their places", nodes["C1"].slot == 1 and nodes["C2"].slot == 2)
+local pushed
+for _, w in pairs(nodes) do if ns.data.categories[w.index - 1] == moverCategory then pushed = w end end
+check("favorites option: the displaced one takes a free place", pushed == nil or (pushed.slot ~= 0 and pushed.slot ~= 1 and pushed.slot ~= 2))
+CharadesWheel:Hide()
+ns.data.categories[1].wheelAngle, ns.data.categories[2].wheelAngle = nil, nil
+ns.db.wheelShowFavorites = false
+-- Recent takes the top in the ring without Favorites, when it is free
+moverCategory.wheelAngle = nil
+ns.db.showRecent = true
+ns.RecordRecent("/wave")
+local savedList = ns.data.categories
+ns.data.categories = { { title = "Solo", items = { { label = "A", action = "/wave" }, { label = "B", action = "/bow" } }, wheelAngle = 90 } }
+ns.ArrangeWheel()
+nodes = shownNodes()
+check("favorites option: ring, Recent at the top without Favorites", nodes["Recent"] ~= nil and nodes["Recent"].slot == 0)
+CharadesWheel:Hide()
+ns.data.categories = savedList
+ns.ClearRecent()
+ns.db.showRecent = false
 
 -- the preview opens as the key would
 ns.PreviewWheel()
@@ -3268,6 +3295,31 @@ cursor = { 500, 400 }
 Charades_Wheel("down")
 check("direct: Favorites with one item opens its item", CharadesWheel.center.text == "Favorites" and lipShown(node("Group")))
 CharadesWheel:Hide()
+
+-- further out from a direct category the hub is empty: releasing there uses nothing
+cursor = { 500, 400 }
+Charades_Wheel("down")
+direct = node("Just roar")
+ringAt(direct.slot * 30, R.INNER_MIDDLE)
+ringAt(direct.slot * 30, R.INNER_MIDDLE)
+ringAt(direct.slot * 30, R.BandMiddle(1))
+check("direct: further out the hub is empty", CharadesWheel.center.text == "")
+CharadesWheel:Hide()
+-- a click on an open item's inner edge, over a direct neighbour, uses the item
+ns.data.categories[1].items = {}
+for i = 1, 8 do table.insert(ns.data.categories[1].items, { label = "G" .. i, action = "/bow" }) end
+ns.data.categories[1].wheelAngle, ns.data.categories[2].wheelAngle = 120, 150
+cursor = { 500, 400 }
+Charades_Wheel("down")
+group, direct = node("Group"), node("Just roar")
+ringAt(group.slot * 30, R.INNER_MIDDLE)
+ringAt(group.slot * 30, R.INNER_MIDDLE)
+ringAt(direct.slot * 30, R.ITEM_REACH - 2)
+log = {}
+secureClick(CharadesSecureWheel, "LeftButton")
+check("direct: an item's edge over a direct neighbour runs the item", last() == "EMOTE:BOW")
+CharadesWheel:Hide()
+ns.data.categories[1].wheelAngle, ns.data.categories[2].wheelAngle = nil, nil
 
 ns.data.favorites, ns.data.categories = savedFavorites, savedCategories
 ns.SetWheelStyle("BOXES")
