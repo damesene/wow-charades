@@ -32,10 +32,8 @@ STRIPE = 3  # the accent along the outer edge of an active sector (Modern)
 INSET = 4  # where the thin inner line of a framed sector runs
 METAL = 6  # width of the metal frame (Blizzard)
 # The mark of a category that opens further (inner ring only): a short bar along the middle of
-# the outer edge, inside the sector, in the room the label never takes
-LIP_FROM, LIP_TO, LIP_HALF = 0.6, 2.6, 6  # from the outer edge inwards; half its length
-# ...and a larger one (lip2) for themes whose frame would hide the small one (Blizzard's metal)
-LIP2_TO, LIP2_HALF = 4.6, 10
+# the outer edge, inside the sector, at the edge where the label hardly reaches
+LIP_FROM, LIP_TO, LIP_HALF = 0.6, 4.6, 10  # from the outer edge inwards; half its length
 
 
 def metal_profile(t):
@@ -232,7 +230,6 @@ def lip_set(prefix, r1, r2):
         return draw
 
     write_tga(prefix + "-lip.tga", pixels(bar(LIP_TO, LIP_HALF)))
-    write_tga(prefix + "-lip2.tga", pixels(bar(LIP2_TO, LIP2_HALF)))
 
 
 def hub_set():

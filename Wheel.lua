@@ -66,6 +66,13 @@ local function IsRing()
     return ns.db ~= nil and ns.db.wheelStyle ~= "BOXES"
 end
 
+-- The wheel size from the General page (1 = 100 %), within the ring's limits
+local function WheelScale()
+    local scale = tonumber(ns.db and ns.db.wheelScale) or 1
+    return math.max(Ring.MIN_SCALE, math.min(Ring.MAX_SCALE, scale))
+end
+ns.WheelScale = WheelScale
+
 -- Favorites has a place in the wheel unless turned off on the General page; empty, it is still there
 local function ShowsFavorites()
     return ns.db ~= nil and ns.db.wheelShowFavorites ~= false
@@ -1087,7 +1094,8 @@ local function ComputeLayout()
     for index = 1, ringCount do
         even[index] = fit[index + shift]
     end
-    local radius = math.max(RING_MIN_RADIUS, spread > 1 and FitRadius(fit, NODE_WIDTH, NODE_HEIGHT, 70, true) or 70)
+    -- The wheel size spreads the boxes further apart or closer (never so close that they overlap)
+    local radius = math.max(RING_MIN_RADIUS * WheelScale(), spread > 1 and FitRadius(fit, NODE_WIDTH, NODE_HEIGHT, 70, true) or 70)
     if arranging and arrangeRadius then
         -- Keeps its size while you drag, so a drop does not push the other nodes outwards
         radius = math.max(radius, arrangeRadius)
@@ -1621,6 +1629,8 @@ end
 -- The hub, its icons and texts and the Arrange buttons for the wheel style
 local function ApplyWheelStyle()
     local ringStyle = IsRing()
+    -- The ring's distances and textures follow the wheel size (icons and text keep theirs)
+    Ring.SetScale(WheelScale())
     UpdateBoxMouse()
     wheel.arrangeIcon:ClearAllPoints()
     wheel.arrangeIcon:SetPoint("CENTER", 0, ArrangeIconY())

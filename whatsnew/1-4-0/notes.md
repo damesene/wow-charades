@@ -4,6 +4,7 @@ summary:
 - "A category with **one action** is that action: point at it and let go"
 - "**Show Favorites** and **Open on Favorites**: Options > AddOns > Charades > General > Wheel"
 - "Without Favorites and Recent the ring holds **12 categories**"
+- "**Wheel size**: 85 % to 150 %, icons and text stay the same"
 ---
 ## One action, no extra step
 
@@ -21,6 +22,10 @@ Two new options in **Options > AddOns > Charades > General > Wheel**:
 - **Open on Favorites**: off, the wheel opens with its middle under the cursor and nothing open, instead of Favorites under the cursor.
 
 Turn Favorites on again and it takes its place back at the top; the category that stood there moves to a free place.
+
+## Wheel size
+
+**Options > AddOns > Charades > General > Wheel size** makes the wheel bigger or smaller, from 85 % to 150 %. Icons and text keep their size, so a bigger ring leaves the names more room. In Boxes the boxes move further apart or closer. **Preview** next to the theme shows it.
 
 ## More room in the ring
 

@@ -13,20 +13,33 @@ local addonName, ns = ...
 local R = {}
 ns.WheelRing = R
 
-R.HUB_RADIUS = 50
-R.INNER_RADIUS1, R.INNER_RADIUS2 = 54, 128
+-- The sizes at scale 1 (100 %). The wheel size on the General page scales the ring (R.SetScale):
+-- every distance and texture grows or shrinks; icons and text keep their size.
+local BASE = {
+    HUB_RADIUS = 50, INNER_RADIUS1 = 54, INNER_RADIUS2 = 128,
+    BAND_RADIUS1 = 132, BAND_DEPTH = 62, BAND_GAP = 4, REACH = 4,
+}
 R.INNER_SLOTS = 12
 R.INNER_WIDTH = 360 / R.INNER_SLOTS -- degrees of one category sector
-R.INNER_MIDDLE = (R.INNER_RADIUS1 + R.INNER_RADIUS2) / 2
 -- Item arcs ("bands"): up to BAND_ITEMS sectors each. In the first an item takes FIRST_WIDTH
 -- degrees; further out it is as wide along its arc as there, so it takes fewer degrees.
-R.BAND_RADIUS1, R.BAND_DEPTH, R.BAND_GAP = 132, 62, 4
 R.BANDS, R.BAND_ITEMS = 3, 8
 local FIRST_WIDTH = 16.5
--- Pointing this far past the categories already counts as pointing at the items
-R.ITEM_REACH = R.INNER_RADIUS2 + 4
+R.MIN_SCALE, R.MAX_SCALE = 0.85, 1.5
 
 local TEXTURE_SIZE = 128
+local rings = {} -- every ring made by R.Create, resized when the scale changes
+
+local function ApplyScale(scale)
+    R.scale = scale
+    R.HUB_RADIUS = BASE.HUB_RADIUS * scale
+    R.INNER_RADIUS1, R.INNER_RADIUS2 = BASE.INNER_RADIUS1 * scale, BASE.INNER_RADIUS2 * scale
+    R.INNER_MIDDLE = (R.INNER_RADIUS1 + R.INNER_RADIUS2) / 2
+    R.BAND_RADIUS1, R.BAND_DEPTH, R.BAND_GAP = BASE.BAND_RADIUS1 * scale, BASE.BAND_DEPTH * scale, BASE.BAND_GAP * scale
+    -- Pointing this far past the categories already counts as pointing at the items
+    R.ITEM_REACH = R.INNER_RADIUS2 + BASE.REACH * scale
+end
+ApplyScale(1)
 local PATH = "Interface\\AddOns\\" .. addonName .. "\\Textures\\ring-"
 
 function R.BandRadii(band)
@@ -239,7 +252,7 @@ local DRAW_LAYER = {
 
 local function Layer(parent, file, drawLayer, sublevel)
     local texture = parent:CreateTexture(nil, drawLayer, nil, sublevel)
-    texture:SetSize(TEXTURE_SIZE, TEXTURE_SIZE)
+    texture:SetSize(TEXTURE_SIZE * R.scale, TEXTURE_SIZE * R.scale)
     -- Clamped: the turned corners read outside the texture and must see its transparent edge
     texture:SetTexture(PATH .. file, "CLAMP", "CLAMP")
     texture:Hide()
@@ -247,13 +260,12 @@ local function Layer(parent, file, drawLayer, sublevel)
 end
 
 -- The bar on the outer edge of a category that opens further, over the frame
--- (lip2: a larger one for a theme whose frame hides the small one)
-local LIP_LAYERS = { "shadow", "fill", "grain", "shade", "line", "line2", "inset", "metal", "stripe", "glow", "lip", "lip2" }
+local LIP_LAYERS = { "shadow", "fill", "grain", "shade", "line", "line2", "inset", "metal", "stripe", "glow", "lip" }
 DRAW_LAYER.lip = { "BORDER", 5 }
-DRAW_LAYER.lip2 = { "BORDER", 5 }
 
+-- middle: the distance of the sector's middle at scale 1
 local function CreateSector(parent, name, middle, withLip)
-    local sector = { frame = parent, middle = middle, layers = withLip and LIP_LAYERS or LAYERS }
+    local sector = { frame = parent, baseMiddle = middle, middle = middle * R.scale, layers = withLip and LIP_LAYERS or LAYERS }
     for _, layer in ipairs(sector.layers) do
         sector[layer] = Layer(parent, name .. "-" .. layer, DRAW_LAYER[layer][1], DRAW_LAYER[layer][2])
     end
@@ -266,12 +278,12 @@ end
 function R.Create(frame)
     local ring = { inner = {}, bands = {}, frame = frame }
     for index = 1, R.INNER_SLOTS do
-        ring.inner[index] = CreateSector(frame, "inner", R.INNER_MIDDLE, true)
+        ring.inner[index] = CreateSector(frame, "inner", (BASE.INNER_RADIUS1 + BASE.INNER_RADIUS2) / 2, true)
     end
     for band = 1, R.BANDS do
         ring.bands[band] = {}
         for place = 1, R.BAND_ITEMS do
-            ring.bands[band][place] = CreateSector(frame, "band" .. band, R.BandMiddle(band))
+            ring.bands[band][place] = CreateSector(frame, "band" .. band, R.BandMiddle(band) / R.scale)
         end
     end
     ring.hub = {}
@@ -284,7 +296,39 @@ function R.Create(frame)
         texture:SetPoint("CENTER", frame, "CENTER", 0, 0)
         ring.hub[layer] = texture
     end
+    table.insert(rings, ring)
     return ring
+end
+
+-- Scales the ring (R.MIN_SCALE..R.MAX_SCALE, 1 = 100 %): its distances and textures; icons and
+-- text keep their size. Place the sectors again afterwards.
+function R.SetScale(scale)
+    scale = math.max(R.MIN_SCALE, math.min(R.MAX_SCALE, tonumber(scale) or 1))
+    if scale == R.scale then
+        return
+    end
+    ApplyScale(scale)
+    local size = TEXTURE_SIZE * scale
+    for _, ring in ipairs(rings) do
+        local sectors = {}
+        for _, sector in ipairs(ring.inner) do
+            table.insert(sectors, sector)
+        end
+        for _, band in ipairs(ring.bands) do
+            for _, sector in ipairs(band) do
+                table.insert(sectors, sector)
+            end
+        end
+        for _, sector in ipairs(sectors) do
+            sector.middle = sector.baseMiddle * scale
+            for _, layer in ipairs(sector.layers) do
+                sector[layer]:SetSize(size, size)
+            end
+        end
+        for _, texture in pairs(ring.hub) do
+            texture:SetSize(size, size)
+        end
+    end
 end
 
 local function HideSector(sector)
@@ -335,8 +379,7 @@ function R.PaintSector(sector, look)
     Color(sector.stripe, look.stripe)
     Color(sector.glow, look.glow)
     if sector.lip then
-        Color(sector.lip, not look.lipLarge and look.lip or nil)
-        Color(sector.lip2, look.lipLarge and look.lip or nil)
+        Color(sector.lip, look.lip)
     end
 end
 
@@ -364,7 +407,6 @@ function R.Look(style, active, opensFurther)
         stripe = active and theme.activeStripe or nil,
         glow = active and ring.glow or nil,
         lip = opensFurther and not active and ring.lip and (ring.lip[style] or ring.lip.normal) or nil,
-        lipLarge = ring.lipLarge,
     }
 end
 

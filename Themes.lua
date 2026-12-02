@@ -32,8 +32,8 @@ ns.THEMES = {
             outline = "line", shadow = 0.45, glow = { 0.35, 0.65, 1, 0.45 }, hubShade = 0.06,
             empty = { 0.09, 0.10, 0.12, 0.40 }, emptyLine = { 0.20, 0.22, 0.26, 0.6 },
             hub = { 0.06, 0.07, 0.09, 0.88 }, hubLine = { 0.20, 0.22, 0.26, 1 },
-            -- The bar on the outer edge of a category that opens further, a little lighter than the frame
-            lip = { normal = { 0.36, 0.40, 0.47, 1 }, favorite = { 0.70, 0.57, 0.26, 1 }, recent = { 0.26, 0.55, 0.60, 1 } },
+            -- The bar on the outer edge of a category that opens further, lighter than the frame
+            lip = { normal = { 0.42, 0.47, 0.55, 1 }, favorite = { 0.78, 0.64, 0.30, 1 }, recent = { 0.30, 0.62, 0.68, 1 } },
         },
         panel = {
             backdrop = { bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 },
@@ -71,8 +71,8 @@ ns.THEMES = {
                 active = { 1, 0.92, 0.62, 1 }, empty = { 0.42, 0.36, 0.26, 0.75 }, hub = { 0.95, 0.76, 0.36, 1 },
             },
             empty = { 0.04, 0.04, 0.05, 0.62 }, hub = { 0.02, 0.02, 0.03, 0.9 },
-            -- On the metal frame the small bar hardly shows: the larger one, in light gold
-            lip = { normal = { 1, 0.95, 0.72, 1 }, favorite = { 1, 0.98, 0.84, 1 }, recent = { 0.85, 0.97, 0.95, 1 } }, lipLarge = true,
+            -- Light gold, to show on the metal frame
+            lip = { normal = { 1, 0.95, 0.72, 1 }, favorite = { 1, 0.98, 0.84, 1 }, recent = { 0.85, 0.97, 0.95, 1 } },
         },
         panel = {
             backdrop = {
@@ -102,7 +102,7 @@ ns.THEMES = {
         -- No outlines: the active sector gets the blue stripe along its outer edge
         ring = {
             shadow = 0.25, hubShade = 0.05, empty = { 0.12, 0.13, 0.16, 0.32 }, hub = { 0.10, 0.11, 0.13, 0.85 },
-            lip = { normal = { 0.62, 0.66, 0.74, 0.55 }, favorite = { 0.95, 0.78, 0.35, 0.6 }, recent = { 0.55, 0.80, 0.85, 0.55 } },
+            lip = { normal = { 0.68, 0.72, 0.80, 0.65 }, favorite = { 0.98, 0.82, 0.40, 0.7 }, recent = { 0.60, 0.85, 0.90, 0.65 } },
         },
         panel = {
             backdrop = { bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 },
