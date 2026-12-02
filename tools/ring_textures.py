@@ -34,6 +34,8 @@ METAL = 6  # width of the metal frame (Blizzard)
 # The mark of a category that opens further (inner ring only): a short bar along the middle of
 # the outer edge, inside the sector, in the room the label never takes
 LIP_FROM, LIP_TO, LIP_HALF = 0.6, 2.6, 6  # from the outer edge inwards; half its length
+# ...and a larger one (lip2) for themes whose frame would hide the small one (Blizzard's metal)
+LIP2_TO, LIP2_HALF = 4.6, 10
 
 
 def metal_profile(t):
@@ -220,14 +222,17 @@ def sector_set(prefix, r1, r2, slot):
 def lip_set(prefix, r1, r2):
     middle = (r1 + r2) / 2
 
-    def lip(x, y):
-        wx, wy = x, y + middle
-        r = math.hypot(wx, wy)
-        along = abs(r * math.atan2(wx, wy))
-        outer = r2 - r
-        return clamp(min(outer - LIP_FROM, LIP_TO - outer, LIP_HALF - along) + 0.5)
+    def bar(to, half):
+        def draw(x, y):
+            wx, wy = x, y + middle
+            r = math.hypot(wx, wy)
+            along = abs(r * math.atan2(wx, wy))
+            outer = r2 - r
+            return clamp(min(outer - LIP_FROM, to - outer, half - along) + 0.5)
+        return draw
 
-    write_tga(prefix + "-lip.tga", pixels(lip))
+    write_tga(prefix + "-lip.tga", pixels(bar(LIP_TO, LIP_HALF)))
+    write_tga(prefix + "-lip2.tga", pixels(bar(LIP2_TO, LIP2_HALF)))
 
 
 def hub_set():

@@ -71,7 +71,8 @@ ns.THEMES = {
                 active = { 1, 0.92, 0.62, 1 }, empty = { 0.42, 0.36, 0.26, 0.75 }, hub = { 0.95, 0.76, 0.36, 1 },
             },
             empty = { 0.04, 0.04, 0.05, 0.62 }, hub = { 0.02, 0.02, 0.03, 0.9 },
-            lip = { normal = { 1, 0.93, 0.66, 1 }, favorite = { 1, 0.97, 0.80, 1 }, recent = { 0.85, 0.97, 0.95, 1 } },
+            -- On the metal frame the small bar hardly shows: the larger one, in light gold
+            lip = { normal = { 1, 0.95, 0.72, 1 }, favorite = { 1, 0.98, 0.84, 1 }, recent = { 0.85, 0.97, 0.95, 1 } }, lipLarge = true,
         },
         panel = {
             backdrop = {

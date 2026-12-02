@@ -247,8 +247,10 @@ local function Layer(parent, file, drawLayer, sublevel)
 end
 
 -- The bar on the outer edge of a category that opens further, over the frame
-local LIP_LAYERS = { "shadow", "fill", "grain", "shade", "line", "line2", "inset", "metal", "stripe", "glow", "lip" }
+-- (lip2: a larger one for a theme whose frame hides the small one)
+local LIP_LAYERS = { "shadow", "fill", "grain", "shade", "line", "line2", "inset", "metal", "stripe", "glow", "lip", "lip2" }
 DRAW_LAYER.lip = { "BORDER", 5 }
+DRAW_LAYER.lip2 = { "BORDER", 5 }
 
 local function CreateSector(parent, name, middle, withLip)
     local sector = { frame = parent, middle = middle, layers = withLip and LIP_LAYERS or LAYERS }
@@ -333,7 +335,8 @@ function R.PaintSector(sector, look)
     Color(sector.stripe, look.stripe)
     Color(sector.glow, look.glow)
     if sector.lip then
-        Color(sector.lip, look.lip)
+        Color(sector.lip, not look.lipLarge and look.lip or nil)
+        Color(sector.lip2, look.lipLarge and look.lip or nil)
     end
 end
 
@@ -361,6 +364,7 @@ function R.Look(style, active, opensFurther)
         stripe = active and theme.activeStripe or nil,
         glow = active and ring.glow or nil,
         lip = opensFurther and not active and ring.lip and (ring.lip[style] or ring.lip.normal) or nil,
+        lipLarge = ring.lipLarge,
     }
 end
 
