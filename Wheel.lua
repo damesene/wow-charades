@@ -34,6 +34,9 @@ local RING_SETTINGS_ICON_Y = -27
 -- On the way out to an item over a neighbouring category (ring), that category only opens after
 -- the cursor rests on it this long
 local RING_REST_DELAY = 0.3
+-- ...but only beyond this share of the sector's depth (from its inner edge); closer to the
+-- middle, moving onto it switches at once
+local RING_ON_THE_WAY = 0.65
 local RING_STILL_REACH = 3 -- UI units; moving less than this from where it stopped is resting
 
 local wheel
@@ -711,11 +714,12 @@ local function OnUpdate()
                 stillSince, stillX, stillY = now, dx, dy
             end
             -- In the ring, the open category's items stand over its neighbours too. In the
-            -- outer half of a neighbour, under the open arc, the cursor is on its way to an item:
-            -- the neighbour opens only when the cursor rests on it. In the inner half, moving
-            -- along the ring switches as usual.
+            -- outer part of a neighbour (past RING_ON_THE_WAY of its depth), under the open arc,
+            -- the cursor is on its way to an item: the neighbour opens only when the cursor rests
+            -- on it. Closer to the middle, moving along the ring switches as usual.
             local clock, distance = Ring.Polar(dx, dy)
-            local onTheWay = IsRing() and openIndex and itemCount > 0 and distance > Ring.INNER_MIDDLE
+            local onTheWayFrom = Ring.INNER_RADIUS1 + RING_ON_THE_WAY * (Ring.INNER_RADIUS2 - Ring.INNER_RADIUS1)
+            local onTheWay = IsRing() and openIndex and itemCount > 0 and distance > onTheWayFrom
                 and math.abs(Ring.Relative(clock, nodes[openIndex].clock)) <= math.min(itemCount, Ring.BAND_ITEMS) * Ring.ItemWidth(1) / 2
             if onTheWay then
                 if now - stillSince >= RING_REST_DELAY then
