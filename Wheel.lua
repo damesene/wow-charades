@@ -445,7 +445,12 @@ local function UpdateCenterText()
         wheel.center:SetText(selectedItem.labelText)
     elseif openIndex then
         local source = sources[openIndex]
-        wheel.center:SetText(#source.entries > 0 and source.title or (source.title .. ": empty"))
+        if source.direct then
+            -- Its name only while it is selected: pointing away from it uses nothing
+            wheel.center:SetText("")
+        else
+            wheel.center:SetText(#source.entries > 0 and source.title or (source.title .. ": empty"))
+        end
     end
 end
 
@@ -828,12 +833,18 @@ local function CloseWheel(runSelected, secureVariant)
 end
 
 local DirectNodeUnderMouse -- below: a category of one action under the cursor
+local OpenItemUnderMouse -- below: an item of the open category under the cursor
 
 local function ItemUnderMouse()
-    local direct = DirectNodeUnderMouse()
-    if direct then
-        return direct
+    -- An item of the open category first: its edge may overlap a neighbouring node's hit area
+    local item = OpenItemUnderMouse()
+    if item then
+        return item
     end
+    return DirectNodeUnderMouse()
+end
+
+function OpenItemUnderMouse()
     if IsRing() then
         -- On an item's sector (or just past the last arc)
         if itemCount == 0 or not openIndex then
@@ -1163,9 +1174,12 @@ local function ComputeRingLayout()
         end
         return a.index < b.index
     end)
-    for _, entry in ipairs(arranged) do
-        -- The nearest place; halfway between two, the earlier one
-        local slot = math.ceil(entry.angle / Ring.INNER_WIDTH - 0.5) % Ring.INNER_SLOTS
+    -- Arranged categories on the nearest place (halfway between two, the earlier one); a taken
+    -- place sends a category to the next free one clockwise, so neighbours stay neighbours. One
+    -- saved on Favorites' place (arranged there while Favorites was off) waits until the others
+    -- have theirs, so it pushes none of them out of its place.
+    local displaced = {}
+    local function Arrange(entry, slot)
         local free = NextFree(slot)
         if free then
             Take(entry.index, free)
@@ -1173,6 +1187,17 @@ local function ComputeRingLayout()
         else
             table.insert(pending, entry.index)
         end
+    end
+    for _, entry in ipairs(arranged) do
+        local slot = math.ceil(entry.angle / Ring.INNER_WIDTH - 0.5) % Ring.INNER_SLOTS
+        if layout.hasFavorites and slot == 0 then
+            table.insert(displaced, entry)
+        else
+            Arrange(entry, slot)
+        end
+    end
+    for _, entry in ipairs(displaced) do
+        Arrange(entry, 0)
     end
     for _, index in ipairs(pending) do
         local wanted = (index - 1) * 360 / ringCount
@@ -1194,6 +1219,10 @@ local function ComputeRingLayout()
         local wanted = {}
         if type(own) == "number" and own % Ring.INNER_WIDTH == 0 then
             table.insert(wanted, (own / Ring.INNER_WIDTH) % Ring.INNER_SLOTS)
+        end
+        -- Without Favorites the top place is Recent's first choice, as in Boxes
+        if not layout.hasFavorites then
+            table.insert(wanted, 0)
         end
         table.insert(wanted, 1)
         table.insert(wanted, Ring.INNER_SLOTS - 1)
