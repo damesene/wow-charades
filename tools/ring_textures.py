@@ -31,6 +31,9 @@ GAP = 1  # half the space between two sectors, in UI units
 STRIPE = 3  # the accent along the outer edge of an active sector (Modern)
 INSET = 4  # where the thin inner line of a framed sector runs
 METAL = 6  # width of the metal frame (Blizzard)
+# The mark of a category that opens further (inner ring only): a short bar along the middle of
+# the outer edge, inside the sector, in the room the label never takes
+LIP_FROM, LIP_TO, LIP_HALF = 0.6, 2.6, 6  # from the outer edge inwards; half its length
 
 
 def metal_profile(t):
@@ -214,6 +217,19 @@ def sector_set(prefix, r1, r2, slot):
     write_tga(prefix + "-metal.tga", [[a for a, _ in row] for row in rows], [[l for _, l in row] for row in rows])
 
 
+def lip_set(prefix, r1, r2):
+    middle = (r1 + r2) / 2
+
+    def lip(x, y):
+        wx, wy = x, y + middle
+        r = math.hypot(wx, wy)
+        along = abs(r * math.atan2(wx, wy))
+        outer = r2 - r
+        return clamp(min(outer - LIP_FROM, LIP_TO - outer, LIP_HALF - along) + 0.5)
+
+    write_tga(prefix + "-lip.tga", pixels(lip))
+
+
 def hub_set():
     def distance(x, y):
         return HUB_R - math.hypot(x, y)
@@ -248,6 +264,7 @@ def hub_set():
 def main():
     os.makedirs(OUT, exist_ok=True)
     sector_set("ring-inner", INNER_R1, INNER_R2, INNER_SLOT)
+    lip_set("ring-inner", INNER_R1, INNER_R2)
     for band in range(BANDS):
         r1 = BAND_R1 + band * (BAND_DEPTH + BAND_GAP)
         sector_set("ring-band%d" % (band + 1), r1, r1 + BAND_DEPTH, BAND_SLOTS[band])

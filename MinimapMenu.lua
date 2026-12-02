@@ -225,11 +225,24 @@ local function BuildMainEntries()
 
     table.insert(entries, { kind = "title", label = "Categories", font = ns.fonts.gold })
     for _, category in ipairs(ns.data.categories) do
-        local source = { title = category.title, entries = {} }
-        for _, item in ipairs(category.items) do
-            table.insert(source.entries, { label = item.label, action = item.action, icon = item.icon, iconColor = item.iconColor })
+        if #category.items == 1 then
+            -- One action only: the category is that action, used right here (no submenu, no arrow)
+            local action = category.items[1].action
+            table.insert(entries, {
+                kind = "action",
+                label = category.title,
+                icon = category.icon,
+                iconColor = category.iconColor,
+                action = action,
+                onClick = function(_, _, secureVariant) RunAndClose(action, secureVariant) end,
+            })
+        else
+            local source = { title = category.title, entries = {} }
+            for _, item in ipairs(category.items) do
+                table.insert(source.entries, { label = item.label, action = item.action, icon = item.icon, iconColor = item.iconColor })
+            end
+            table.insert(entries, { kind = "category", label = category.title, icon = category.icon, iconColor = category.iconColor, category = source })
         end
-        table.insert(entries, { kind = "category", label = category.title, icon = category.icon, iconColor = category.iconColor, category = source })
     end
     return entries
 end

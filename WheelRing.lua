@@ -246,9 +246,13 @@ local function Layer(parent, file, drawLayer, sublevel)
     return texture
 end
 
-local function CreateSector(parent, name, middle)
-    local sector = { frame = parent, middle = middle }
-    for _, layer in ipairs(LAYERS) do
+-- The bar on the outer edge of a category that opens further, over the frame
+local LIP_LAYERS = { "shadow", "fill", "grain", "shade", "line", "line2", "inset", "metal", "stripe", "glow", "lip" }
+DRAW_LAYER.lip = { "BORDER", 5 }
+
+local function CreateSector(parent, name, middle, withLip)
+    local sector = { frame = parent, middle = middle, layers = withLip and LIP_LAYERS or LAYERS }
+    for _, layer in ipairs(sector.layers) do
         sector[layer] = Layer(parent, name .. "-" .. layer, DRAW_LAYER[layer][1], DRAW_LAYER[layer][2])
     end
     -- The light of an active sector adds to what is under it
@@ -260,7 +264,7 @@ end
 function R.Create(frame)
     local ring = { inner = {}, bands = {}, frame = frame }
     for index = 1, R.INNER_SLOTS do
-        ring.inner[index] = CreateSector(frame, "inner", R.INNER_MIDDLE)
+        ring.inner[index] = CreateSector(frame, "inner", R.INNER_MIDDLE, true)
     end
     for band = 1, R.BANDS do
         ring.bands[band] = {}
@@ -282,7 +286,7 @@ function R.Create(frame)
 end
 
 local function HideSector(sector)
-    for _, layer in ipairs(LAYERS) do
+    for _, layer in ipairs(sector.layers) do
         sector[layer]:Hide()
     end
 end
@@ -293,7 +297,7 @@ function R.PlaceSector(sector, clock)
     local angle = math.rad(R.ClockToMath(clock))
     local x, y = math.cos(angle) * sector.middle, math.sin(angle) * sector.middle
     sector.clock = clock
-    for _, layer in ipairs(LAYERS) do
+    for _, layer in ipairs(sector.layers) do
         local texture = sector[layer]
         texture:ClearAllPoints()
         texture:SetPoint("CENTER", sector.frame, "CENTER", x, y)
@@ -316,7 +320,7 @@ local BLACK = { 0, 0, 0, 1 }
 
 -- Colours a placed sector. look: shadow and grain (alphas), fill, shade (an alpha for the
 -- sheen), line (with outline "line" or "line2"), inset, metal (the tint of a metal frame),
--- stripe and glow; any may be missing
+-- stripe, glow and lip (the mark of a category that opens further); any may be missing
 function R.PaintSector(sector, look)
     Color(sector.shadow, look.shadow and BLACK or nil, look.shadow)
     Color(sector.fill, look.fill)
@@ -328,11 +332,15 @@ function R.PaintSector(sector, look)
     Color(sector.metal, look.metal)
     Color(sector.stripe, look.stripe)
     Color(sector.glow, look.glow)
+    if sector.lip then
+        Color(sector.lip, look.lip)
+    end
 end
 
 -- The look of a sector holding something of this style ("favorite", "normal", "recent") in the
--- current theme; active: open or under the cursor
-function R.Look(style, active)
+-- current theme; active: open or under the cursor; opensFurther: a category whose items open
+-- outside it gets the bar on its outer edge (not while it is open: its items show then)
+function R.Look(style, active, opensFurther)
     local theme = ns.Theme()
     local look = theme.styles[style] or theme.styles.normal
     local ring = theme.ring or {}
@@ -352,6 +360,7 @@ function R.Look(style, active)
         shade = ring.shade and (active and ring.shade * 1.6 or ring.shade) or nil,
         stripe = active and theme.activeStripe or nil,
         glow = active and ring.glow or nil,
+        lip = opensFurther and not active and ring.lip and (ring.lip[style] or ring.lip.normal) or nil,
     }
 end
 
