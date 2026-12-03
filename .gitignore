@@ -4,3 +4,6 @@
 Thumbs.db
 tools/.cache/
 __pycache__/
+
+# the in-game recording before compression (over GitHub's 100 MB limit)
+assets/charades-usage.gif
