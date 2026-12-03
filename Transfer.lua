@@ -482,21 +482,9 @@ local function CreateDialog()
     end)
     clear:SetPoint("LEFT", selectAll, "RIGHT", 6, 0)
     dialog.clearButton = clear
-
-    -- Only for editing an action (ns.ShowActionEditor)
-    dialog.doneButton = CreateTextButton("Done", 120, function()
-        local onDone = dialog.onDone
-        dialog.onDone = nil
-        dialog:Hide()
-        if onDone then
-            onDone(ns.LinesToAction(input:GetText()))
-        end
-    end)
-    dialog.doneButton:SetPoint("RIGHT", closeButton, "LEFT", -6, 0)
-    dialog.doneButton:Hide()
 end
 
--- The Edit action window shows the action exactly as it is, only with its steps on lines of
+-- The Edit action window (ActionEditor.lua) shows the action exactly as it is, only with its steps on lines of
 -- their own: nothing is added or taken away. A step whose variants include a sequence in
 -- parentheses spreads over lines, with the parentheses on lines of their own:
 --   (
@@ -652,23 +640,6 @@ local function SetMode(title, hint, mode)
     dialog.hint:SetText(hint)
     dialog.importButton:SetShown(mode == "import")
     dialog.clearButton:SetShown(mode ~= "export")
-    dialog.doneButton:SetShown(mode == "action")
-    if mode ~= "action" then
-        dialog.onDone = nil
-    end
-end
-
--- A large field for a long action: one step per line. onDone(action) gets the result.
-function ns.ShowActionEditor(action, onDone)
-    if not dialog then
-        CreateDialog()
-    end
-    SetMode("Edit action", "One step per line (instead of separating them with ;). A line ending with | goes on with the next variant. A sequence used as a variant goes between a line ending with ( and a line starting with ), one step per line. Nothing else changes. Done puts the action back into the Action field; it is saved with Add or Save.", "action")
-    dialog.onDone = onDone
-    dialog.input:SetText(ns.ActionToLines(action))
-    dialog.scroll:SetVerticalScroll(0)
-    dialog:Show()
-    dialog.input:SetFocus()
 end
 
 function ns.ShowExport()

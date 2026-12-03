@@ -107,6 +107,17 @@ local function HandleSlashCommand(input)
         ns.Print(ns.db.hideAfterUse and "menu hides after use." or "menu stays open after use.")
     elseif command == "wheel" then
         ns.ArrangeWheel()
+    elseif command == "anim" or string.find(command, "^anim%s") then
+        -- For checking the emote animations on the Edit action window's model
+        local id = tonumber(string.match(command, "^anim%s+(%d+)$"))
+        if id then
+            ns.PlayModelAnimation(id)
+        else
+            ns.Print("/charades anim <animation number>, for example /charades anim 69 (dance)")
+        end
+    elseif command == "actions" or command == "action" then
+        -- The Edit action window on its own: the guide and a place to try an action
+        ns.ShowActionEditor("", nil, { keepOpen = true })
     elseif command == "whatsnew" or command == "news" then
         ns.ShowWhatsNewWindow()
     elseif command == "reset-whatsnew" then
@@ -118,7 +129,7 @@ local function HandleSlashCommand(input)
     elseif command == "import" then
         ns.ShowImport()
     elseif command == "help" then
-        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades wheel (arrange the wheel), /charades whatsnew, /charades minimap, /charades autohide")
+        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades wheel (arrange the wheel), /charades actions (how to write actions), /charades anim <number> (an animation on the model there), /charades whatsnew, /charades minimap, /charades autohide")
     else
         Charades_Toggle()
     end

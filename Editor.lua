@@ -283,12 +283,18 @@ local function ClampOffset(offset, total, visible)
     return math.max(0, math.min(offset, math.max(0, total - visible)))
 end
 
+-- The dialogs open now, by name: the category each asks about (true: all built-in ones). What is
+-- typed in it waits for the answer (see Waiting, below).
+local asked = {}
+
 local function ConfirmDialog(name, text, onAccept)
     StaticPopupDialogs[name] = {
         text = text,
         button1 = YES,
         button2 = NO,
-        OnAccept = function(_, data) onAccept(data) end,
+        -- (answered: what waited for it is free before the answer is acted on)
+        OnAccept = function(_, data) asked[name] = nil; onAccept(data) end,
+        OnHide = function() asked[name] = nil end,
         timeout = 0,
         whileDead = true,
         hideOnEscape = true,
@@ -297,34 +303,88 @@ end
 
 -- Category actions ---------------------------------------------------------
 
--- New: the typed name, or "New category" when the field still shows the selected one's name
-local function AddCategory()
-    local title = strtrim(editor.categoryInput:GetText() or "")
-    local selected = SelectedCategory()
-    if title == "" or (selected and title == selected.title) then
-        title = "New category"
+local function IndexOf(list, value)
+    for index, entry in ipairs(list) do
+        if entry == value then
+            return index
+        end
     end
-    table.insert(ns.data.categories, { title = title, items = {} })
-    state.category = #ns.data.categories
-    state.item = nil
-    editor.categoryInput:SetText(title)
-    SetStatus("Category \"" .. title .. "\" created. Change its name above and press Enter to rename it.")
-    ns.RefreshAll()
+    return nil
 end
 
-local function RenameCategory()
-    local category = SelectedCategory()
-    local title = strtrim(editor.categoryInput:GetText() or "")
-    if not category then
-        SetStatus("Favorites cannot be renamed, select a category.", true)
+-- With saving as you go, below: a change waiting for the selected item is saved now (false: it
+-- was refused, the error stays), or the selection is dropped along with any waiting change
+local FlushPending, DropSelection, DropSelectionIfGone, FavoriteStale, SameItemSet, FavoriteItems, FormDiffers
+local saveAt -- when the change typed into the selected item is saved (see saving as you go)
+
+-- A dialog about this category (true: all built-in ones), remembered while it is open
+local function AskAbout(category, name, text, data)
+    if StaticPopup_Show(name, text, nil, data) then
+        asked[name] = category or true
+    end
+end
+
+-- The selected category's name saves itself, like an item: shortly after typing stops, on
+-- Enter, or when the field is left. An empty name keeps the old one.
+local NAME_DELAY = 0.8
+local nameSaveAt -- when the name typed for nameCategory is saved
+local nameCategory -- the category whose name the field shows
+
+local function SaveCategoryName(category, typed)
+    nameSaveAt = nil
+    category = category or nameCategory
+    if not category or not IndexOf(ns.data.categories, category) then
         return
     end
+    local title = strtrim(typed or editor.categoryInput:GetText() or "")
     if title == "" then
-        SetStatus("Type the new name in the Category name field.", true)
+        SetStatus("A category needs a name: the old one is kept.", true)
         return
     end
-    category.title = title
-    SetStatus("Category renamed.")
+    if title ~= category.title then
+        category.title = title
+        SetStatus("Saved.")
+        ns.RefreshAll()
+    end
+end
+
+-- The field shows this category's name from now on (a name still waiting is saved first)
+local function ShowCategoryName(category)
+    local waiting, typed = nameSaveAt and nameCategory, editor.categoryInput:GetText()
+    nameSaveAt = nil
+    -- (saved after the switch: the refresh it makes finds the field on the right one)
+    nameCategory = category
+    editor.categoryInput:SetText(category and category.title or "")
+    if waiting then
+        SaveCategoryName(waiting, typed)
+        if waiting == category then
+            editor.categoryInput:SetText(category.title)
+        end
+    end
+end
+
+-- New: a category named "New category" (or what is typed while Favorites is selected), selected,
+-- its name ready to be typed over
+local function AddCategory()
+    if not FlushPending() then
+        return
+    end
+    if nameSaveAt then
+        SaveCategoryName()
+    end
+    local title = "New category"
+    local typed = strtrim(editor.categoryInput:GetText() or "")
+    if not SelectedCategory() and typed ~= "" then
+        title = typed
+    end
+    local category = { title = title, items = {} }
+    table.insert(ns.data.categories, category)
+    state.category = #ns.data.categories
+    DropSelection()
+    ShowCategoryName(category)
+    editor.categoryInput:SetFocus()
+    editor.categoryInput:HighlightText()
+    SetStatus("Category created: type its name, it is saved as you go.")
     ns.RefreshAll()
 end
 
@@ -335,30 +395,77 @@ local function MoveCategory(delta)
     end
 end
 
-ConfirmDialog("CHARADES_DELETE_CATEGORY", "Delete category \"%s\" with all its items?", function(index)
+-- The dialogs get the category itself: the list may change while one is open
+ConfirmDialog("CHARADES_DELETE_CATEGORY", "Delete category \"%s\" with all its items?", function(category)
+    local index = IndexOf(ns.data.categories, category)
+    if not index then
+        return
+    end
+    -- Its selected item goes with it, unsaved (saving would move its favorite to a gone action),
+    -- and so does a new item typed in it, and a selected favorite with items in it
+    local favoriteIn = false
+    if state.favSel then
+        for _, found in ipairs(FavoriteItems(state.favSel.action)) do
+            favoriteIn = favoriteIn or found.category == category
+        end
+    end
+    if favoriteIn then
+        local typed = saveAt ~= nil or FormDiffers()
+        DropSelection()
+        if typed then
+            SetStatus("The favorite had items in the deleted category: what was typed was not saved.", true)
+        end
+    elseif state.itemCategory == category or (not state.itemEntry and not state.favSel and SelectedCategory() == category) then
+        DropSelection()
+    elseif not state.favSel then
+        FlushPending()
+    end
     table.remove(ns.data.categories, index)
-    state.category = FAVORITES
-    state.item = nil
+    -- (a favorite's change after the category is gone: an action only it had is free now)
+    if state.favSel then
+        FlushPending()
+    end
+    -- (a favorite selected in Favorites stays, with what it holds; Favorites shows otherwise)
+    if not state.favSel then
+        state.category = FAVORITES
+        DropSelection()
+    end
     ns.RefreshAll()
 end)
 
-ConfirmDialog("CHARADES_RESET_CATEGORY", "Restore category \"%s\" to its default? Your changes in it will be lost; other categories and favorites stay.", function(index)
-    if ns.ResetCategory(index) then
-        state.item = nil
+ConfirmDialog("CHARADES_RESET_CATEGORY", "Restore category \"%s\" to its default? Your changes in it will be lost; other categories and favorites stay.", function(category)
+    local index = IndexOf(ns.data.categories, category)
+    -- A new item typed in it would not be default: it goes with the rest of the changes
+    local formIn = not state.itemEntry and SelectedCategory() == category
+    if index and ns.ResetCategory(index) then
+        if formIn then
+            DropSelection()
+        end
+        -- Decided after it: a selection in the replaced category goes unsaved (saving would move
+        -- its favorite to an action it may not have any more), one elsewhere is saved
+        DropSelectionIfGone()
+        FlushPending()
         ns.RefreshAll()
         ns.Print("category restored to default.")
     end
 end)
 
 ConfirmDialog("CHARADES_RESTORE_BUILTIN", "Restore the built-in categories to their original items and bring back the deleted ones? Your own categories and favorites stay as they are.", function()
+    -- Decided after it, by what was really replaced: a selection there goes unsaved, one in a
+    -- category that stayed is saved (so is a new item typed in one)
+    local formCategory = not state.itemEntry and SelectedCategory()
     ns.RestoreBuiltInCategories()
-    state.item = nil
+    if formCategory and not IndexOf(ns.data.categories, formCategory) then
+        DropSelection()
+    end
+    DropSelectionIfGone()
+    FlushPending()
     ns.RefreshAll()
 end)
 
 ConfirmDialog("CHARADES_RESET", "Restore the active profile to defaults? Custom categories will be deleted and favorites reset.", function()
     state.category = FAVORITES
-    state.item = nil
+    DropSelection()
     ns.ResetToDefaults()
     ns.Print("defaults restored.")
 end)
@@ -369,7 +476,10 @@ local function DeleteCategory()
         SetStatus("Favorites cannot be deleted.", true)
         return
     end
-    StaticPopup_Show("CHARADES_DELETE_CATEGORY", category.title, nil, state.category)
+    -- (the row's button saved what was typed and emptied the form; the category shows selected,
+    -- and a new item typed while asked waits for the answer)
+    ns.RefreshAll()
+    AskAbout(category, "CHARADES_DELETE_CATEGORY", category.title, category)
 end
 
 local function ResetSelectedCategory()
@@ -378,34 +488,604 @@ local function ResetSelectedCategory()
         SetStatus("Only built-in categories have a default.", true)
         return
     end
-    StaticPopup_Show("CHARADES_RESET_CATEGORY", category.title, nil, state.category)
+    AskAbout(category, "CHARADES_RESET_CATEGORY", category.title, category)
 end
 
 -- Item actions -------------------------------------------------------------
 
-local function ReadItemForm()
-    local action = strtrim(editor.actionInput:GetText() or "")
-    if action == "" then
-        SetStatus("Enter a command, emote or text.", true)
-        return nil
-    end
-    local label = strtrim(editor.labelInput:GetText() or "")
-    if label == "" then
-        label = ns.DefaultLabel(action)
-    end
-    return action, label
-end
 
-local function ContainsAction(items, action, exceptIndex)
-    for index, item in ipairs(items) do
-        if item.action == action and index ~= exceptIndex then
+-- Saving as you go -----------------------------------------------------------------------
+-- What is typed is saved by itself: a name or action shortly after typing stops (or on Enter, or
+-- when the field is left), an icon, a colour or Done in the Edit action window at once. A selected
+-- item takes the change; an empty form (New item) becomes a new item as soon as it has an action,
+-- and is then the selected one. Revert puts the item back as it was when selected (or created).
+-- An empty action is never saved, nor one already in the category.
+
+local AUTOSAVE_DELAY = 0.8
+-- A new item waits longer: half-typed ("/s"), it would be created as that (Enter or leaving the
+-- field creates it at once)
+local CREATE_DELAY = 2.5
+local windowForNew -- the Edit action window is open for the new item's form (it waits for Done)
+local SaveSelectedItem
+
+local autosaver = CreateFrame("Frame")
+autosaver:Hide()
+-- What is typed waits, its time come or not, while a dialog asks about its category (the
+-- answer decides: a deleted or restored one takes it along), and a new item while the Edit action
+-- window is open for it (not created half-typed; Done creates it)
+local function Waiting()
+    if not state.itemEntry and not state.favSel and windowForNew then
+        return true
+    end
+    -- (a favorite: while a dialog asks about a category of one of its items)
+    if state.favSel and next(asked) then
+        for _, found in ipairs(FavoriteItems(state.favSel.action)) do
+            for _, about in pairs(asked) do
+                if about == found.category or (about == true and found.category.defaultId) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+    local category = state.itemCategory or (not state.itemEntry and SelectedCategory())
+    for _, about in pairs(asked) do
+        if category and (about == category or (about == true and category.defaultId)) then
             return true
         end
     end
     return false
 end
 
+autosaver:SetScript("OnUpdate", function(self)
+    if saveAt and GetTime() >= saveAt and not Waiting() then
+        SaveSelectedItem()
+    end
+    if nameSaveAt and GetTime() >= nameSaveAt then
+        SaveCategoryName()
+    end
+    if not saveAt and not nameSaveAt then
+        self:Hide()
+    end
+end)
+
+local function SaveSoon()
+    if state.itemEntry or state.favSel or SelectedCategory() then
+        saveAt = GetTime() + ((state.itemEntry or state.favSel) and AUTOSAVE_DELAY or CREATE_DELAY)
+        autosaver:Show()
+    end
+end
+
+local function SameItem(a, b)
+    return a.label == b.label and a.action == b.action and (a.icon or false) == (b.icon or false) and a.iconColor == b.iconColor
+end
+
+-- What the form holds (the label as typed, not filled in)
+local function FormValues()
+    return {
+        label = strtrim(editor.labelInput:GetText() or ""),
+        action = strtrim(editor.actionInput:GetText() or ""),
+        icon = state.icon or false,
+        iconColor = state.iconColor,
+    }
+end
+
+-- Revert is on while the item, or what the form shows, differs from how it was when selected
+local FavoriteDiffers
+local function UpdateRevert()
+    local item, original = state.itemEntry, state.original
+    if state.favSel then
+        editor.revertButton:SetEnabled(saveAt ~= nil or FavoriteDiffers() or FormDiffers())
+        return
+    end
+    if not item then
+        editor.revertButton:SetEnabled(false)
+        return
+    end
+    local form = FormValues()
+    if form.label == "" then
+        form.label = item.label
+    end
+    editor.revertButton:SetEnabled(saveAt ~= nil or (original ~= nil and not SameItem(item, original)) or not SameItem(item, form))
+end
+
+-- Another item (in any category) with this action
+local function OtherItemHas(item, action)
+    for _, category in ipairs(ns.data.categories) do
+        for _, other in ipairs(category.items) do
+            if other ~= item and other.action == action then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- An item's values. A favorite is an action: when the item's action changes, its favorite goes
+-- with it, unless another item still has the old action (then it stays that one's). It keeps its
+-- place; when the new action is a favorite already, the old one just goes.
+local function WriteItem(item, values)
+    local favorite = IndexOf(ns.data.favorites, item.action)
+    if item.action ~= values.action and favorite and not OtherItemHas(item, item.action) then
+        if IndexOf(ns.data.favorites, values.action) then
+            table.remove(ns.data.favorites, favorite)
+        else
+            ns.data.favorites[favorite] = values.action
+        end
+    end
+    item.label, item.action, item.icon, item.iconColor = values.label, values.action, values.icon or false, values.iconColor
+end
+
+-- Why the selected item (or a new one) cannot take this action, or nil when it can
+local function RefusedAction(action)
+    local category, item = state.itemCategory or SelectedCategory(), state.itemEntry
+    if action == "" then
+        return "An item needs an action."
+    end
+    for _, other in ipairs(category and category.items or {}) do
+        if other ~= item and other.action == action then
+            return "This action is already in the category."
+        end
+    end
+    return nil
+end
+
+-- The form selects this item from now on (just created, or chosen in the list)
+local function Select(category, index)
+    local item = category.items[index]
+    state.item, state.itemEntry, state.itemCategory = index, item, category
+    state.original = { label = item.label, action = item.action, icon = item.icon, iconColor = item.iconColor }
+end
+
+-- Editing a favorite ------------------------------------------------------------------------
+-- A favorite is an action. Selected in Favorites, the form edits every item with that action, in
+-- every category, and the favorite itself: a changed name, icon, colour or action goes to all of
+-- them (what was not changed stays each item's own). A favorite without an item (it was deleted,
+-- its category restored...) has only its action to change.
+
+-- The items with this action, in the order the wheel looks for its name
+function FavoriteItems(action)
+    local found = {}
+    for _, category in ipairs(ns.data.categories) do
+        for _, item in ipairs(category.items) do
+            if item.action == action then
+                table.insert(found, { item = item, category = category })
+            end
+        end
+    end
+    return found
+end
+
+-- What the favorite shows: its first item's values (as the wheel shows them)
+local function FavoriteValues(action)
+    local first = FavoriteItems(action)[1]
+    if first then
+        local item = first.item
+        return { label = item.label, action = item.action, icon = item.icon or false, iconColor = item.iconColor }
+    end
+    return { label = ns.DefaultLabel(action), action = action, icon = false }
+end
+
+-- Why the selected favorite cannot take this action, or nil when it can: another favorite has it,
+-- or an item that is not the favorite's (in any category: its items would be tied to the
+-- favorite from then on, and a pause while typing would do it)
+local function FavoriteRefused(action)
+    if action == "" then
+        return "A favorite needs an action."
+    end
+    local own = state.favSel.action
+    if action == own then
+        return nil
+    end
+    if IndexOf(ns.data.favorites, action) then
+        return "This action is already a favorite."
+    end
+    local other = FavoriteItems(action)[1]
+    if other then
+        return "This action is already in \"" .. other.category.title .. "\"."
+    end
+    return nil
+end
+
+-- Where the selected favorite's change goes, for the status
+local function FavoriteTargets(action)
+    local found = FavoriteItems(action)
+    if #found == 0 then
+        return "This favorite has no item: only its action can be changed."
+    end
+    local titles = {}
+    for _, entry in ipairs(found) do
+        table.insert(titles, entry.category.title)
+    end
+    return (#found == 1 and "Changes go to 1 item" or "Changes go to " .. #found .. " items") .. " (" .. table.concat(titles, ", ") .. ") and the favorite."
+end
+
+-- Rename the favorite entry, in its place (its key stays; every entry, should an import have
+-- brought it twice)
+local function RenameFavorite(old, new)
+    for index, action in ipairs(ns.data.favorites) do
+        if action == old then
+            ns.data.favorites[index] = new
+        end
+    end
+end
+
+-- The fields that differ from what the form showed (sel.shown: taken when it was filled, so a
+-- reorder that makes another item the first changes nothing) go to all its items, and the
+-- favorite follows the action
+local function WriteFavorite(values)
+    local sel = state.favSel
+    local shown = sel.shown
+    for _, found in ipairs(FavoriteItems(sel.action)) do
+        local item = found.item
+        if values.label ~= shown.label then
+            item.label = values.label
+        end
+        if state.iconTouched or (values.icon or false) ~= (shown.icon or false) then
+            item.icon = values.icon or false
+        end
+        if state.colorTouched or values.iconColor ~= shown.iconColor then
+            item.iconColor = values.iconColor
+        end
+        item.action = values.action
+    end
+    RenameFavorite(sel.action, values.action)
+    sel.action = values.action
+end
+
+-- The selected favorite's items are not the ones it was selected with: some were replaced or
+-- deleted (Revert would have nothing to go back to), or new ones came (a restore, an import: the
+-- form does not show them)
+function FavoriteStale()
+    local sel = state.favSel
+    if not sel then
+        return false
+    end
+    -- (another profile)
+    if sel.data ~= ns.data then
+        return true
+    end
+    local present = {}
+    for _, c in ipairs(ns.data.categories) do
+        for _, item in ipairs(c.items) do
+            present[item] = true
+        end
+    end
+    for item in pairs(sel.original.items) do
+        if not present[item] then
+            return true
+        end
+    end
+    for _, found in ipairs(FavoriteItems(sel.action)) do
+        if not sel.original.items[found.item] then
+            return true
+        end
+    end
+    return false
+end
+
+-- The selected favorite and its items, changed from when it was selected
+function FavoriteDiffers()
+    local sel = state.favSel
+    if sel.action ~= sel.original.action then
+        return true
+    end
+    for item, before in pairs(sel.original.items) do
+        if not SameItem(item, before) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Two favorite selections over the same items
+function SameItemSet(a, b)
+    for item in pairs(a) do
+        if not b[item] then
+            return false
+        end
+    end
+    for item in pairs(b) do
+        if not a[item] then
+            return false
+        end
+    end
+    return true
+end
+
+-- Selected in Favorites: the form shows the favorite, Revert goes back to how its items were
+local function SelectFavorite(action)
+    ns.CloseIconPicker(editor.itemIconButton)
+    ClosePalette()
+    local items = {}
+    for _, found in ipairs(FavoriteItems(action)) do
+        local item = found.item
+        items[item] = { label = item.label, action = item.action, icon = item.icon, iconColor = item.iconColor }
+    end
+    state.item, state.itemEntry, state.itemCategory = nil, nil, nil
+    state.original = nil
+    local values = FavoriteValues(action)
+    state.favSel = { action = action, shown = values, data = ns.data, original = { action = action, items = items } }
+    state.iconTouched, state.colorTouched = nil, nil
+    editor.labelInput:SetText(values.label)
+    editor.actionInput:SetText(action)
+    state.icon = values.icon or nil
+    state.iconColor = values.iconColor
+    ShowIconPreview(editor.itemIconButton, state.icon, state.iconColor)
+end
+
+local function SaveFavorite()
+    local sel = state.favSel
+    -- (gone, or its items are not the ones it was selected with: an import, another profile)
+    if not IndexOf(ns.data.favorites, sel.action) or FavoriteStale() then
+        DropSelection()
+        ns.RefreshEditor()
+        SetStatus("This favorite is not there any more, or its items changed: nothing was saved.", true)
+        return false, "gone"
+    end
+    -- A dialog asks about a category of its items: the change waits for the answer
+    if Waiting() then
+        saveAt = GetTime()
+        autosaver:Show()
+        SetStatus("Waits: a dialog asks about a category of this favorite's items. Answer it first.", true)
+        UpdateRevert()
+        return false, "waiting"
+    end
+    local action = strtrim(editor.actionInput:GetText() or "")
+    local empty = action == ""
+    if empty then
+        action = sel.action
+    end
+    local refused = not empty and FavoriteRefused(action)
+    if refused then
+        SetStatus(refused .. " Not saved (Revert brings the favorite back).", true)
+        UpdateRevert()
+        return false, "taken"
+    end
+    local shown = sel.shown
+    local count = #FavoriteItems(sel.action)
+    local noName = false
+    local values
+    if count == 0 then
+        values = { label = shown.label, action = action, icon = false }
+    else
+        local label = strtrim(editor.labelInput:GetText() or "")
+        if label == "" then
+            -- (emptied: each item keeps its own; the field shows the name again once it is left)
+            label = shown.label
+            noName = true
+        end
+        values = { label = label, action = action, icon = state.icon or false, iconColor = state.iconColor }
+    end
+    local touched = count > 0 and (state.iconTouched or state.colorTouched)
+    if SameItem(shown, values) and not touched then
+        if empty then
+            SetStatus("A favorite needs an action: the old one is kept.", true)
+        elseif noName then
+            SetStatus("A favorite's name cannot be empty: each item keeps its own.", true)
+        end
+        UpdateRevert()
+        return not empty, empty and "empty" or nil
+    end
+    WriteFavorite(values)
+    state.iconTouched, state.colorTouched = nil, nil
+    sel.shown = { label = values.label, action = values.action, icon = values.icon or false, iconColor = values.iconColor }
+    if count == 0 then
+        sel.shown = FavoriteValues(sel.action)
+    end
+    local saved = count == 0 and "Saved." or count == 1 and "Saved: 1 item and the favorite." or "Saved: " .. count .. " items and the favorite."
+    if noName then
+        saved = saved .. " An empty name: each item keeps its own."
+    end
+    SetStatus(empty and "Saved; a favorite needs an action, the old one is kept." or saved, empty or noName)
+    ns.RefreshAll()
+    UpdateRevert()
+    return not empty, empty and "empty" or nil
+end
+
+-- The favorite's items back as they were when it was selected, and the favorite with them
+local function RevertFavorite()
+    local sel = state.favSel
+    if not IndexOf(ns.data.favorites, sel.action) or FavoriteStale() then
+        DropSelection()
+        ns.RefreshEditor()
+        SetStatus("This favorite is not there any more, or its items changed: nothing was reverted.", true)
+        return
+    end
+    -- (like saving: a dialog asks about a category of its items, the answer comes first)
+    if Waiting() then
+        SetStatus("Waits: a dialog asks about a category of this favorite's items. Answer it first.", true)
+        return
+    end
+    saveAt = nil
+    local original = sel.original
+    -- The old action has become another favorite meanwhile: the action stays as it is now (going
+    -- back would move the items to that favorite), the rest goes back
+    local keepAction = false
+    if sel.action ~= original.action then
+        keepAction = IndexOf(ns.data.favorites, original.action) ~= nil
+        -- (or an item that is not its own has the old action now: it would be tied to it)
+        for _, found in ipairs(FavoriteItems(original.action)) do
+            keepAction = keepAction or not original.items[found.item]
+        end
+    end
+    for item, before in pairs(original.items) do
+        item.label, item.icon, item.iconColor = before.label, before.icon, before.iconColor
+        if keepAction then
+            before.action = item.action
+        else
+            item.action = before.action
+        end
+    end
+    if keepAction then
+        original.action = sel.action
+    else
+        RenameFavorite(sel.action, original.action)
+        sel.action = original.action
+    end
+    state.iconTouched, state.colorTouched = nil, nil
+    local values = FavoriteValues(sel.action)
+    sel.shown = values
+    editor.labelInput:SetText(values.label)
+    editor.actionInput:SetText(sel.action)
+    state.icon = values.icon or nil
+    state.iconColor = values.iconColor
+    ShowIconPreview(editor.itemIconButton, state.icon, state.iconColor)
+    SetStatus(keepAction and "Reverted, but the action stays: the old one is another favorite's or item's now." or "Reverted.")
+    ns.RefreshAll()
+    UpdateRevert()
+end
+
+-- An empty form with an action becomes a new item (selected from then on). Nothing to create
+-- yet (no action) is fine; false when the action is refused.
+local function CreateItem()
+    local category = SelectedCategory()
+    if not category then
+        return true
+    end
+    local form = FormValues()
+    if form.action == "" then
+        if form.label ~= "" or form.icon or form.iconColor then
+            SetStatus("Type an action to create the item.")
+        end
+        return true
+    end
+    local refused = RefusedAction(form.action)
+    if refused then
+        SetStatus(refused .. " Not created.", true)
+        return false
+    end
+    local label = form.label ~= "" and form.label or ns.DefaultLabel(form.action)
+    table.insert(category.items, { label = label, action = form.action, icon = form.icon, iconColor = form.iconColor })
+    Select(category, #category.items)
+    SetStatus("Created: " .. label)
+    ns.RefreshAll()
+    UpdateRevert()
+    return true
+end
+
+-- false when the change was refused (the status says why); the form keeps it, Revert is on
+function SaveSelectedItem()
+    saveAt = nil
+    if state.favSel then
+        return SaveFavorite()
+    end
+    local category, item = state.itemCategory, state.itemEntry
+    if not item then
+        return CreateItem()
+    end
+    if not category then
+        return true
+    end
+    local action = strtrim(editor.actionInput:GetText() or "")
+    local empty = action == ""
+    if empty then
+        -- Emptied (to be typed again): the name, icon and colour are saved, the action stays
+        action = item.action
+    end
+    local refused = not empty and RefusedAction(action)
+    if refused then
+        SetStatus(refused .. " Not saved (Revert brings the item back).", true)
+        UpdateRevert()
+        return false, "taken"
+    end
+    local label = strtrim(editor.labelInput:GetText() or "")
+    if label == "" then
+        -- (both emptied to be typed again: the name stays too)
+        label = empty and item.label or ns.DefaultLabel(action)
+    end
+    local values = { label = label, action = action, icon = state.icon or false, iconColor = state.iconColor }
+    if SameItem(item, values) then
+        if empty then
+            SetStatus("An item needs an action: the old one is kept.", true)
+        end
+        UpdateRevert()
+        return not empty, empty and "empty" or nil
+    end
+    WriteItem(item, values)
+    SetStatus(empty and "Saved; an item needs an action, the old one is kept." or "Saved.", empty)
+    ns.RefreshAll()
+    UpdateRevert()
+    return not empty, empty and "empty" or nil
+end
+
+-- The form holds something the selected item does not (typed, or refused before)
+function FormDiffers()
+    local item = state.itemEntry
+    if state.favSel then
+        local shown, form = state.favSel.shown, FormValues()
+        if #FavoriteItems(state.favSel.action) == 0 then
+            return form.action ~= shown.action
+        end
+        return form.action ~= shown.action or (form.label ~= "" and form.label ~= shown.label)
+            or form.icon ~= (shown.icon or false) or form.iconColor ~= shown.iconColor
+    end
+    if not item then
+        return false
+    end
+    local form = FormValues()
+    return form.action ~= item.action or (form.label ~= "" and form.label ~= item.label)
+        or form.icon ~= (item.icon or false) or form.iconColor ~= item.iconColor
+end
+
+-- Before the form shows something else: true when that may happen. Only an action already in the
+-- category holds it back (what was typed would be lost); an emptied action just keeps the old one.
+function FlushPending()
+    if state.favSel then
+        if saveAt or FormDiffers() then
+            -- (a dialog asks about a category of its items: it waits, and holds the form, like a
+            -- refused change, until the dialog is answered)
+            local saved, why = SaveSelectedItem()
+            return saved ~= false or why == "empty" or why == "gone", why
+        end
+        return true
+    end
+    -- A new item's form with an action: created now, and held when refused
+    if not state.itemEntry then
+        if saveAt or FormValues().action ~= "" then
+            return SaveSelectedItem() ~= false
+        end
+        return true
+    end
+    if saveAt or FormDiffers() then
+        local saved, why = SaveSelectedItem()
+        return saved ~= false or why == "empty"
+    end
+    return true
+end
+
+-- After a category was restored, deleted or replaced: the selection goes if its category did
+function DropSelectionIfGone()
+    local category = state.itemCategory
+    if category and not IndexOf(ns.data.categories, category) then
+        DropSelection()
+    end
+    if FavoriteStale() then
+        local typed = saveAt ~= nil or FormDiffers()
+        DropSelection()
+        if typed then
+            SetStatus("The favorite's items were replaced: what was typed was not saved.", true)
+        end
+    end
+end
+
+-- The selected item is gone or replaced (its category restored, deleted, another profile): its
+-- waiting change goes too, and the form is empty
+function DropSelection()
+    saveAt = nil
+    state.item, state.itemEntry, state.itemCategory, state.original, state.favSel = nil, nil, nil, nil, nil
+    state.icon, state.iconColor = nil, nil
+    editor.labelInput:SetText("")
+    editor.actionInput:SetText("")
+    ShowIconPreview(editor.itemIconButton, nil)
+end
+
 local function ClearItemForm()
+    -- A change still waiting is saved first: the form is about to be emptied
+    FlushPending()
+    ns.CloseIconPicker(editor.itemIconButton)
+    ClosePalette()
+    state.original, state.itemCategory, state.favSel = nil, nil, nil
     state.item = nil
     state.icon = nil
     state.iconColor = nil
@@ -415,83 +1095,84 @@ local function ClearItemForm()
     ShowIconPreview(editor.itemIconButton, nil)
 end
 
-local function AddItem()
-    local category = SelectedCategory()
-    if not category then
-        SetStatus("Add favorites with the star next to an item in a category.", true)
+-- The selected item back as it was when it was selected
+local function RevertItem()
+    if state.favSel then
+        RevertFavorite()
         return
     end
-    local action, label = ReadItemForm()
-    if not action then
+    local item, original = state.itemEntry, state.original
+    if not item or not original then
         return
     end
-    if ContainsAction(category.items, action) then
-        SetStatus("This action is already in the category.", true)
-        return
-    end
-    table.insert(category.items, { label = label, action = action, icon = state.icon or false, iconColor = state.iconColor })
-    ClearItemForm()
-    SetStatus("Added: " .. label)
-    ns.RefreshAll()
-end
-
-local SaveItem
-
--- The form's one button: Save when an item is selected, Add otherwise
-local function AddOrSaveItem()
-    if state.item then
-        SaveItem()
-    else
-        AddItem()
-    end
-end
-
-function SaveItem()
-    local category = SelectedCategory()
-    if not category or not state.item then
-        SetStatus("Click an item in the list first.", true)
-        return
-    end
-    local action, label = ReadItemForm()
-    if not action then
-        return
-    end
-    if ContainsAction(category.items, action, state.item) then
-        SetStatus("This action is already in the category.", true)
-        return
-    end
-    local item = category.items[state.item]
-    -- Keep the favorite when the action changes
-    if item.action ~= action then
-        for index, favorite in ipairs(ns.data.favorites) do
-            if favorite == item.action then
-                ns.data.favorites[index] = action
-            end
-        end
-    end
-    item.action = action
-    item.label = label
-    item.icon = state.icon or false
-    item.iconColor = state.iconColor
-    ClearItemForm()
-    SetStatus("Changes saved.")
-    ns.RefreshAll()
-end
-
-local function OnRowSelect(row)
-    local category = SelectedCategory()
-    if not category or not row.index then
-        return
-    end
-    state.item = row.index
-    local item = category.items[row.index]
-    state.itemEntry = item
+    saveAt = nil
+    WriteItem(item, original)
     editor.labelInput:SetText(item.label)
     editor.actionInput:SetText(item.action)
     state.icon = item.icon or nil
     state.iconColor = item.iconColor
     ShowIconPreview(editor.itemIconButton, state.icon, state.iconColor)
-    SetStatus("Edit the name or action and click Save.")
+    SetStatus("Reverted.")
+    ns.RefreshAll()
+    UpdateRevert()
+end
+
+-- Enter in a field: saves the selected item now, or creates the new one
+local function AddOrSaveItem()
+    SaveSelectedItem()
+end
+
+local function OnRowSelect(row)
+    local category = SelectedCategory()
+    if not row.index then
+        return
+    end
+    if not category then
+        -- A favorite: the form edits it and all its items
+        local action = ns.data.favorites[row.index]
+        if not action or (state.favSel and state.favSel.action == action) then
+            return
+        end
+        local flushed, why = FlushPending()
+        if not flushed then
+            return
+        end
+        -- (the save may have renamed or merged favorites: the row's favorite by its place now)
+        action = ns.data.favorites[row.index]
+        if not action then
+            return
+        end
+        SelectFavorite(action)
+        -- (a change that could not be saved keeps its message)
+        if why ~= "gone" and why ~= "empty" then
+            SetStatus(FavoriteTargets(action))
+        end
+        ns.RefreshEditor()
+        return
+    end
+    -- The item selected before keeps what was typed into it; a refused change stays to be fixed
+    if not FlushPending() then
+        return
+    end
+    local item = category.items[row.index]
+    if not item then
+        return
+    end
+    -- (a picker opened for the item before goes)
+    if item ~= state.itemEntry then
+        ns.CloseIconPicker(editor.itemIconButton)
+        ClosePalette()
+    end
+    -- Selected again: Revert still goes back to how it was the first time
+    local original = item == state.itemEntry and state.original
+    Select(category, row.index)
+    state.original = original or state.original
+    editor.labelInput:SetText(item.label)
+    editor.actionInput:SetText(item.action)
+    state.icon = item.icon or nil
+    state.iconColor = item.iconColor
+    ShowIconPreview(editor.itemIconButton, state.icon, state.iconColor)
+    SetStatus("Changes are saved as you go; Revert puts the item back.")
     ns.RefreshEditor()
 end
 
@@ -506,124 +1187,38 @@ end
 local function OnRowDelete(row)
     local category = SelectedCategory()
     if category then
+        -- The selected item goes: what was typed into it goes with it; another item's going
+        -- leaves the selection as it is
+        if category.items[row.index] == state.itemEntry then
+            DropSelection()
+        end
         table.remove(category.items, row.index)
     else
+        local selected = state.favSel and ns.data.favorites[row.index] == state.favSel.action
+        -- (its items stay: what was typed for them is saved first; held or refused, the
+        -- favorite stays too, with the reason)
+        if selected and not FlushPending() then
+            return
+        end
         table.remove(ns.data.favorites, row.index)
+        -- (gone, unless an import had it twice)
+        if selected and state.favSel and not IndexOf(ns.data.favorites, state.favSel.action) then
+            DropSelection()
+        end
     end
-    ClearItemForm()
     ns.RefreshAll()
 end
 
 local function OnRowFavorite(row)
     local category = SelectedCategory()
     if category then
-        ns.ToggleFavorite(category.items[row.index].action)
+        local item = category.items[row.index]
+        if not item then
+            return
+        end
+        ns.ToggleFavorite(item.action)
         ns.RefreshAll()
     end
-end
-
--- Emote picker (optional helper, the action field still accepts anything) ---
-
-local PICKER_ROWS = 14
-local picker
-local pickerOffset = 0
-local pickerMatches = {}
-
-local function RefreshPicker()
-    local query = ns.Fold(strtrim(picker.search:GetText() or ""))
-    pickerMatches = {}
-    for _, emote in ipairs(ns.GetEmoteList()) do
-        if query == "" or string.find(emote.command, query, 1, true) or string.find(string.lower(emote.token), query, 1, true) then
-            table.insert(pickerMatches, emote)
-        end
-    end
-    pickerOffset = ClampOffset(pickerOffset, #pickerMatches, PICKER_ROWS)
-    for index, row in ipairs(picker.rows) do
-        local emote = pickerMatches[pickerOffset + index]
-        if emote then
-            row.emote = emote
-            row.label:SetText(emote.command)
-            row:Show()
-        else
-            row:Hide()
-        end
-    end
-    picker.count:SetText(#pickerMatches .. " emotes (mouse wheel)")
-end
-
-local function PickEmote(emote)
-    editor.actionInput:SetText(emote.command)
-    if strtrim(editor.labelInput:GetText() or "") == "" then
-        editor.labelInput:SetText(string.sub(emote.command, 2))
-    end
-    picker:Hide()
-    SetStatus("Emote selected, adjust the name and click Add or Save.")
-end
-
-local function CreatePicker()
-    picker = CreateFrame("Frame", "CharadesEmotePicker", UIParent, "BackdropTemplate")
-    picker:SetSize(240, 120 + PICKER_ROWS * 20)
-    picker:SetFrameStrata("FULLSCREEN_DIALOG")
-    ns.ApplyDialogBackdrop(picker)
-    ns.MakeMovable(picker)
-    picker:Hide()
-    table.insert(UISpecialFrames, "CharadesEmotePicker")
-
-    CreateLabel(picker, "Choose emote", ns.fonts.title):SetPoint("TOP", 0, -16)
-    local close = CreateFrame("Button", nil, picker, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -6, -6)
-
-    picker.search = CreateInput(picker, 196, 30)
-    picker.search:SetPoint("TOPLEFT", 24, -44)
-    picker.search:SetScript("OnTextChanged", function()
-        pickerOffset = 0
-        RefreshPicker()
-    end)
-    picker.search:SetScript("OnEnterPressed", function()
-        if pickerMatches[1] then
-            PickEmote(pickerMatches[1])
-        end
-    end)
-
-    picker.rows = {}
-    for index = 1, PICKER_ROWS do
-        local row = CreateFrame("Button", nil, picker)
-        row:SetSize(200, 18)
-        row:SetPoint("TOPLEFT", 20, -72 - (index - 1) * 20)
-        local highlight = row:CreateTexture(nil, "HIGHLIGHT")
-        highlight:SetAllPoints()
-        highlight:SetColorTexture(1, 1, 1, 0.1)
-        row.label = CreateLabel(row, "", ns.fonts.buttonHighlight)
-        row.label:SetPoint("LEFT", 4, 0)
-        row:SetScript("OnClick", function(self) PickEmote(self.emote) end)
-        picker.rows[index] = row
-    end
-
-    picker.count = CreateLabel(picker, "")
-    picker.count:SetPoint("BOTTOMLEFT", 22, 18)
-
-    picker:EnableMouseWheel(true)
-    picker:SetScript("OnMouseWheel", function(_, delta)
-        pickerOffset = pickerOffset - delta * 3
-        RefreshPicker()
-    end)
-end
-
-local function TogglePicker()
-    if not picker then
-        CreatePicker()
-    end
-    if picker:IsShown() then
-        picker:Hide()
-        return
-    end
-    picker:ClearAllPoints()
-    picker:SetPoint("TOPLEFT", editor.pickerButton, "TOPRIGHT", 8, 0)
-    picker.search:SetText("")
-    pickerOffset = 0
-    picker:Show()
-    RefreshPicker()
-    picker.search:SetFocus()
 end
 
 -- Drag and drop -----------------------------------------------------------
@@ -763,27 +1358,28 @@ local function MoveWithin(list, from, to)
     table.insert(list, to, entry)
 end
 
-local function IndexOf(list, value)
-    for index, entry in ipairs(list) do
-        if entry == value then
-            return index
-        end
-    end
-    return nil
-end
 
 local function FinishDrag()
     if not drag then
         return
     end
+    -- A change waiting for the dragged item counts in the checks of where it goes; a refused one
+    -- stops the drop (it stays to be fixed or reverted)
     local finished = drag
+    local saved = true
+    if finished.entry and finished.entry == state.itemEntry then
+        saved = FlushPending()
+        if not saved then
+            SetStatus("Not moved: fix the selected item's action first, or Revert it.", true)
+        end
+    end
     drag = nil
     editor:SetScript("OnUpdate", nil)
     editor.dragGhost:Hide()
     ClearDropHighlights()
 
     local target = finished.target
-    if not target then
+    if not target or not saved then
         ns.RefreshEditor()
         return
     end
@@ -815,7 +1411,10 @@ local function FinishDrag()
         end
         table.remove(finished.list, finished.from)
         table.insert(destination.items, finished.entry)
-        ClearItemForm()
+        -- The selected item moved away: the form empties; another item's move leaves it
+        if finished.entry == state.itemEntry then
+            ClearItemForm()
+        end
         SetStatus("Moved \"" .. finished.entry.label .. "\" to \"" .. destination.title .. "\".")
     end
     ns.RefreshAll()
@@ -954,9 +1553,12 @@ local function CreateCategoryRows()
         -- Move and delete right in the row, like the items on the right
         local function ForRow(fn)
             return function(self)
+                if not FlushPending() then
+                    return
+                end
+                ClearItemForm()
                 state.category = self:GetParent().categoryIndex
                 state.itemOffset = 0
-                ClearItemForm()
                 fn()
             end
         end
@@ -971,13 +1573,16 @@ local function CreateCategoryRows()
         ns.AddTooltip(row.delete, "Delete category")
 
         row:SetScript("OnClick", function(self)
+            -- What was typed into the selected item is saved first (a refused change stays)
+            if not FlushPending() then
+                return
+            end
+            ClearItemForm()
             state.category = self.categoryIndex
             state.itemOffset = 0
-            ClearItemForm()
-            SetStatus("")
-            -- Its name is ready to be changed
-            local category = ns.data.categories[self.categoryIndex]
-            editor.categoryInput:SetText(category and category.title or "")
+            SetStatus(self.categoryIndex == FAVORITES and "Click a favorite to change it, together with every item that has its action." or "")
+            -- Its name is ready to be changed (a name still typed for the one before is saved)
+            ShowCategoryName(ns.data.categories[self.categoryIndex])
             ns.RefreshEditor()
         end)
         local dropTarget = row:CreateTexture(nil, "BORDER")
@@ -1024,6 +1629,7 @@ local function CreateItemRows()
         down:SetPoint("RIGHT", -28, 0)
         local delete = CreateIconButton(row, "Interface\\Buttons\\UI-GroupLoot-Pass-Up", 18, function(self) OnRowDelete(self:GetParent()) end)
         delete:SetPoint("RIGHT", -4, 0)
+        row.deleteButton = delete
         ns.AddTooltip(delete, function()
             return state.category == FAVORITES and "Remove from favorites" or "Delete item"
         end)
@@ -1034,26 +1640,12 @@ local function CreateItemRows()
     end
 end
 
+-- The "?" next to the Action field: a short tooltip; a click opens the Edit action window with the
+-- whole guide (ActionGuide.lua)
 local ACTION_HELP = {
-    "|cffffd200/dance|r  emote with animation",
-    "|cffffd200/command|r  any command, including other addons",
-    "|cffffd200/e waves|r  custom text emote (/s and /y too)",
-    "|cffffd200Hello!|r  text without a slash is said aloud",
-    "|cffffd200/bow; /wait 1; Hello|r  sequence, steps separated by ;",
-    "Steps are 2 s apart by default, /wait N changes the pause.",
-    "|cffffd200/dance; Hi || Hello|r  a step's variants, one picked at random",
-    "|cffffd200(/bow; Hi) || (/wave; Hello)|r  whole sequences as variants",
-    "|cffffd200/queue (/bow; Hi) || (/wave)|r  the picked one waits for you",
-    "Use \\|| or \\( for a || or ( inside the text.",
-    "|cffffd200/e waves at %t|r  %t is your target's name",
-    "|cffffd200[exists] /e waves at %t || /wave|r  macro conditions pick a variant; the one without is the fallback",
-    "|cffffd200[combat] (/oom; /p OOM!) || /sit|r  conditions for a whole sequence",
-    "|cffffd200[mod:alt] /e hugs %t || /wave|r  Alt held when you use it",
-    "|cffffd200[drawn] /e salutes with a blade || /salute|r  a weapon in your hand; [item:6256] that item equipped",
-    "Checked when the step's turn comes. Units by game name (@focus, @party2), not by a character's name.",
-    "Use \\[ for a [ at the start of text.",
-    "|cffffd200/queue /e Nice to meet you|r  waits until you continue",
-    "Chat text after a pause waits too: Continue in the sequence panel.",
+    "|cffffd200/dance|r emote, |cffffd200/command|r any command, |cffffd200Hello!|r said aloud",
+    "|cffffd200;|r steps one after another, |cffffd200|||r a random variant, |cffffd200[combat]|r conditions",
+    "Click for the full guide, with what your action would do.",
 }
 
 local function HasSettingsApi()
@@ -1087,13 +1679,18 @@ function ns.CreateEditor()
         ns.RefreshEditor()
     end)
     editor:SetScript("OnHide", function()
+        -- Closing the options keeps what was typed (what waits for a dialog or the Edit action
+        -- window is saved by the timer once it is closed)
+        if saveAt and not Waiting() then
+            SaveSelectedItem()
+        end
+        if nameSaveAt then
+            SaveCategoryName()
+        end
         ClosePalette()
         if drag then
             drag.target = nil
             FinishDrag()
-        end
-        if picker then
-            picker:Hide()
         end
         ns.CloseIconPicker()
     end)
@@ -1115,7 +1712,12 @@ function ns.CreateEditor()
     CreateLabel(editor, "Categories", ns.fonts.gold):SetPoint("TOPLEFT", LEFT_X, -70)
     -- Built-in categories back to their original items; the player's own ones stay
     local restoreBuiltIn = CreateTextButton(editor, "Restore", 70, function()
-        StaticPopup_Show("CHARADES_RESTORE_BUILTIN")
+        -- (a favorite's change is saved before the question: its items in categories that stay
+        -- would lose it otherwise)
+        if state.favSel and not FlushPending() then
+            return
+        end
+        AskAbout(nil, "CHARADES_RESTORE_BUILTIN")
     end)
     restoreBuiltIn:SetPoint("TOPRIGHT", editor, "TOPLEFT", LEFT_X + LEFT_WIDTH, -66)
     ns.AddTooltip(restoreBuiltIn, "Restore built-in categories", function()
@@ -1163,23 +1765,34 @@ function ns.CreateEditor()
         ns.RefreshAll()
     end)
 
-    -- Enter renames the selected category, or creates one when Favorites is selected
+    -- The selected category's name saves itself; with Favorites selected, Enter creates a category
     editor.categoryInput = CreateInput(editor, LEFT_WIDTH - 36, 40, function()
         if SelectedCategory() then
-            RenameCategory()
+            SaveCategoryName()
         else
             AddCategory()
         end
     end, "Name of the category")
     editor.categoryInput:SetPoint("TOPLEFT", LEFT_X + 36, formTop - 16)
+    editor.categoryInput:HookScript("OnTextChanged", function(_, userInput)
+        if userInput and nameCategory and SelectedCategory() == nameCategory then
+            nameSaveAt = GetTime() + NAME_DELAY
+            autosaver:Show()
+        end
+    end)
+    editor.categoryInput:HookScript("OnEditFocusLost", function()
+        if nameSaveAt then
+            SaveCategoryName()
+        end
+    end)
 
-    local newButton = CreateTextButton(editor, "New", 98, AddCategory)
-    ns.AddTooltip(newButton, "New category", { "Creates a category with the name typed above, or \"New category\" if the field shows the selected one." })
-    newButton:SetPoint("TOPLEFT", LEFT_X, formTop - 42)
-    local renameButton = CreateTextButton(editor, "Rename", 98, RenameCategory)
-    renameButton:SetPoint("LEFT", newButton, "RIGHT", 4, 0)
-
-    editor.categoryButtons = { renameButton }
+    -- New, above the name field (as New item is above the Action field)
+    local newButton = CreateTextButton(editor, "New", 70, AddCategory)
+    newButton:SetHeight(20)
+    newButton:SetPoint("BOTTOMRIGHT", editor.categoryInput, "TOPRIGHT", 0, 2)
+    ns.AddTooltip(newButton, "New category", { "Creates a category and selects it: type its name, it is saved as you go." })
+    editor.newCategoryButton = newButton
+    editor.categoryButtons = {}
 
 
     -- Right column: items of the selected category (or favorites)
@@ -1248,28 +1861,44 @@ function ns.CreateEditor()
     editor.itemIconButton:SetScript("OnClick", function(self, mouseButton)
         if mouseButton == "RightButton" then
             state.icon = nil
+            state.iconTouched = true
             ShowIconPreview(self, nil)
+            SaveSelectedItem()
             return
         end
         ns.OpenIconPicker(self, function(icon)
             state.icon = icon or nil
+            state.iconTouched = true
             ShowIconPreview(self, state.icon, state.iconColor)
-            SetStatus(state.item and "Icon selected, click Save." or "Icon selected, click Add.")
+            SaveSelectedItem()
         end)
     end)
-    ns.AddTooltip(editor.itemIconButton, "Icon (optional)", { "Left-click: choose icon", "Right-click: no icon", "Saved with Add or Save." })
+    ns.AddTooltip(editor.itemIconButton, "Icon (optional)", { "Left-click: choose icon", "Right-click: no icon" })
     AddColorSwatch(editor.itemIconButton, function(color)
         state.iconColor = color
+        state.colorTouched = true
         ShowIconPreview(editor.itemIconButton, state.icon, state.iconColor)
-        SetStatus(state.item and "Colour selected, click Save." or "Colour selected, click Add.")
+        SaveSelectedItem()
     end)
     ShowIconPreview(editor.itemIconButton, nil)
 
-    editor.labelInput = CreateInput(editor, 150, 40, AddOrSaveItem, "Shown on the button")
+    -- (255: room for any label an item may have, links and colours too, so selecting an item never
+    -- cuts its name)
+    editor.labelInput = CreateInput(editor, 150, 255, AddOrSaveItem, "Shown on the button")
     editor.labelInput:SetPoint("TOPLEFT", RIGHT_X + 36, formTop - 16)
-    editor.pickerButton = CreateTextButton(editor, "Choose emote", 120, TogglePicker)
-    editor.pickerButton:SetPoint("TOPLEFT", RIGHT_X + 196, formTop - 15)
-    ns.AddTooltip(editor.pickerButton, "Choose emote", { "List of all emotes the client knows. Optional: the Action field accepts anything." })
+    -- New item: an empty form; it becomes an item as soon as it has an action
+    editor.clearButton = CreateTextButton(editor, "New item", 120, function()
+        -- A refused change of the selected item stays, with its error
+        if not FlushPending() then
+            return
+        end
+        ClearItemForm()
+        SetStatus("Type an action (and a name) to create a new item.")
+        ns.RefreshEditor()
+        editor.actionInput:SetFocus()
+    end)
+    editor.clearButton:SetPoint("TOPLEFT", RIGHT_X + 196, formTop - 15)
+    ns.AddTooltip(editor.clearButton, "New item", { "Empties the form for a new item: it is created as soon as it has an action." })
 
     editor.actionCaption = CreateLabel(editor, "Action: emote, command, text or sequence")
     editor.actionCaption:SetPoint("TOPLEFT", RIGHT_X, formTop - 42)
@@ -1293,57 +1922,101 @@ function ns.CreateEditor()
     local expandHighlight = expand:CreateTexture(nil, "HIGHLIGHT")
     expandHighlight:SetAllPoints()
     expandHighlight:SetColorTexture(1, 1, 1, 0.15)
-    expand:SetScript("OnClick", function()
-        ns.ShowActionEditor(editor.actionInput:GetText(), function(action)
-            editor.actionInput:SetText(action)
+    -- The Edit action window (ActionEditor.lua): Done puts the action back here, unless another
+    -- item was selected in the meantime (the window is not modal)
+    local function WindowClosed()
+        windowForNew = nil
+    end
+    local function OpenActionEditor(options)
+        -- The category itself (its place in the list may change while the window is open)
+        local function Category()
+            return state.category == FAVORITES and FAVORITES or ns.data.categories[state.category]
+        end
+        -- What waits for a selected item is saved first. A new form is not created from a
+        -- half-typed action: it waits while the window is open (Done creates it).
+        if saveAt and (state.itemEntry or state.favSel) then
+            local _, why = SaveSelectedItem()
+            -- (the favorite is gone: nothing to edit)
+            if why == "gone" then
+                return
+            end
+        end
+        options = options or {}
+        options.onClose = WindowClosed
+        local category, entry, favorite = Category(), state.itemEntry, state.favSel
+        local opened = ns.ShowActionEditor(editor.actionInput:GetText(), function(action)
+            -- (a favorite by its action: selected again, it is the same one)
+            if favorite and not state.favSel then
+                return false, "The favorite this was opened for is not selected any more (left, removed, or its items changed): select it again, then click Done."
+            end
+            local sameFavorite = state.favSel == favorite or (state.favSel ~= nil and favorite ~= nil and state.favSel.action == favorite.action
+                and SameItemSet(state.favSel.original.items, favorite.original.items))
+            if Category() ~= category or state.itemEntry ~= entry or not sameFavorite then
+                return false, "Another item is selected in the options now. Select the one you opened this for, then click Done."
+            end
+            -- Too long: the window keeps it to be shortened (the field would cut it in a step)
             if ns.CharacterCount(action) > ns.MAX_ACTION then
-                SetStatus("The action is longer than " .. ns.MAX_ACTION .. " characters; the end was cut off.", true)
+                return false, "Longer than " .. ns.MAX_ACTION .. " characters: shorten it before Done."
             end
-        end)
-    end)
-    ns.AddTooltip(expand, "Open in a larger field", { "One step per line, for long sequences." })
+            -- Saved at once (a new form becomes an item); one it cannot take stays in the window,
+            -- the Action field as it was
+            local refused
+            if state.favSel then
+                refused = FavoriteRefused(strtrim(action))
+            elseif state.itemEntry or SelectedCategory() then
+                refused = RefusedAction(strtrim(action))
+            end
+            if refused then
+                return false, refused
+            end
+            -- (a dialog asks about a category of the favorite's items: the field stays as it was)
+            if state.favSel and Waiting() then
+                return false, "A dialog in the options asks about a category of this favorite's items: answer it, then click Done."
+            end
+            editor.actionInput:SetText(action)
+            local _, why = SaveSelectedItem()
+            if why == "gone" then
+                return false, "The favorite is not there any more (or its items changed): nothing was saved."
+            elseif why == "waiting" then
+                return false, "A dialog in the options asks about a category of this favorite's items: answer it, then click Done."
+            end
+            return true
+        end, options)
+        -- (only a window opened now takes WindowClosed; one just raised is someone else's)
+        if opened then
+            windowForNew = (not entry and not favorite) or nil
+        end
+    end
+    expand:SetScript("OnClick", function() OpenActionEditor() end)
+    ns.AddTooltip(expand, "Edit action", { "One step per line, what the action would do now, and the guide with examples." })
     editor.expandButton = expand
-    ns.AddTooltip(editor.actionInput, "What an action can be", ACTION_HELP)
+    -- The "?" opens the same window, for its guide
+    help:SetScript("OnClick", function() OpenActionEditor({ guide = true }) end)
+    editor.helpButton = help
 
-    editor.addButton = CreateTextButton(editor, "Add", 100, AddOrSaveItem)
-    editor.addButton:SetPoint("TOPLEFT", RIGHT_X, formTop - 84)
-    editor.clearButton = CreateTextButton(editor, "New item", 110, function()
-        ClearItemForm()
-        SetStatus("")
-        ns.RefreshEditor()
-    end)
-    editor.clearButton:SetPoint("LEFT", editor.addButton, "RIGHT", 4, 0)
-    ns.AddTooltip(editor.clearButton, "New item", { "Empties the form, to add a new item instead of changing the selected one." })
-
-    -- Runs what is typed in the Action field, without saving it
-    local function TryAction(button, mouseButton, secureVariant)
-        local action = strtrim(editor.actionInput:GetText() or "")
-        if action == "" then
-            SetStatus("Enter a command, emote or text to try.", true)
-            return
-        end
-        ns.RunAction(action, secureVariant, true)
-    end
-    editor.tryButton = CreateTextButton(editor, "Try", 60, function(self, mouseButton)
-        TryAction(self, mouseButton)
-    end)
-    editor.tryButton:SetPoint("LEFT", editor.clearButton, "RIGHT", 4, 0)
-    ns.AddTooltip(editor.tryButton, "Try", { "Runs the action as typed, without saving it." })
-    local function CoverTryButton(self)
-        self.action = strtrim(editor.actionInput:GetText() or "")
-        ns.CoverWithSecureButton(self, function(owner, mouseButton, secureVariant)
-            if mouseButton == "LeftButton" then
-                TryAction(owner, mouseButton, secureVariant)
+    editor.autosaver = autosaver -- (for the tests)
+    -- Revert: the selected item as it was when selected (on only when something changed)
+    editor.revertButton = CreateTextButton(editor, "Revert", 100, RevertItem)
+    ns.AddTooltip(editor.revertButton, "Revert", { "Puts back what you changed since you selected it (a favorite: all its items).", "Changes are saved as you go." })
+    -- Typing saves shortly after (a new form becomes an item); leaving the field saves at once
+    for _, input in ipairs({ editor.labelInput, editor.actionInput }) do
+        input:HookScript("OnTextChanged", function(_, userInput)
+            if userInput then
+                SaveSoon()
+                UpdateRevert()
+            end
+        end)
+        input:HookScript("OnEditFocusLost", function(self)
+            if saveAt then
+                SaveSelectedItem()
+            end
+            -- (a favorite's emptied name: its items kept theirs, the field shows it again)
+            if self == editor.labelInput and state.favSel and strtrim(self:GetText() or "") == "" then
+                self:SetText(state.favSel.shown.label)
             end
         end)
     end
-    editor.tryButton:HookScript("OnEnter", CoverTryButton)
-    -- Typing while the mouse rests on the button
-    editor.actionInput:HookScript("OnTextChanged", function()
-        if editor.tryButton:IsMouseOver() then
-            CoverTryButton(editor.tryButton)
-        end
-    end)
+    editor.revertButton:SetPoint("TOPLEFT", RIGHT_X, formTop - 84)
 
     editor.status = CreateLabel(editor, "")
     editor.status:SetPoint("TOPLEFT", RIGHT_X, formTop - 112)
@@ -1380,10 +2053,7 @@ function ns.RefreshEditor()
         state.category = FAVORITES
         state.categoryOffset = 0
         state.itemOffset = 0
-        state.item = nil
-        state.icon = nil
-        editor.labelInput:SetText("")
-        editor.actionInput:SetText("")
+        DropSelection()
     end
 
     if state.category ~= FAVORITES and not categories[state.category] then
@@ -1462,8 +2132,22 @@ function ns.RefreshEditor()
         if moved then
             state.item = moved
         else
-            ClearItemForm()
+            -- Gone from its list (an import, the panel): nothing to save into
+            DropSelection()
         end
+    end
+    -- The selected favorite removed (here, the panel, the wheel, another profile): the form empties
+    if state.favSel and (not isFavorites or not IndexOf(ns.data.favorites, state.favSel.action) or FavoriteStale()) then
+        local typed = saveAt ~= nil or FormDiffers()
+        DropSelection()
+        if typed then
+            SetStatus("The favorite was removed or its items changed: what was typed was not saved.", true)
+        end
+    end
+    -- The name field follows the selected category (arrows on another row, a restore, a delete,
+    -- another profile): a name still typed for the one before is saved to it first
+    if SelectedCategory() ~= nameCategory then
+        ShowCategoryName(SelectedCategory())
     end
     ShowIconPreview(editor.categoryIconButton, SelectedCategory() and SelectedCategory().icon, SelectedCategory() and SelectedCategory().iconColor)
     editor.categoryIconButton.swatch:SetShown(not isFavorites)
@@ -1538,7 +2222,7 @@ function ns.RefreshEditor()
                 row.favorite:GetNormalTexture():SetDesaturated(not on)
                 row.favorite:GetNormalTexture():SetAlpha(on and 1 or 0.35)
             end
-            row.selected:SetShown(not isFavorites and state.item == index)
+            row.selected:SetShown((not isFavorites and state.item == index) or (isFavorites and state.favSel ~= nil and state.favSel.action == entry))
             -- Where the wheel starts a new column, and what it cannot show
             local column = ns.WHEEL_COLUMN_SIZE
             local caption
@@ -1563,20 +2247,29 @@ function ns.RefreshEditor()
     end
 
     if #list == 0 then
-        SetStatus(isFavorites and "Nothing yet. Use the star next to an item in a category to add it." or "This category is empty, add an item with the form below.")
+        SetStatus(isFavorites and "Nothing yet. Use the star next to an item in a category to add it." or "This category is empty: click New item and type an action.")
     end
 
-    -- The add/edit form only applies to categories
-    for _, widget in ipairs({ editor.itemIconButton, editor.labelInput, editor.actionInput, editor.labelCaption, editor.actionCaption, editor.pickerButton, editor.addButton, editor.clearButton, editor.tryButton, editor.actionHelp, editor.expandButton, editor.itemIconButton.swatch }) do
-        widget:SetShown(not isFavorites)
+    -- The form: a category's items, or in Favorites the selected favorite (no New item there; a
+    -- favorite without an item has only its action)
+    local formShown = not isFavorites or state.favSel ~= nil
+    local valuesShown = formShown and not (state.favSel and #FavoriteItems(state.favSel.action) == 0)
+    for _, widget in ipairs({ editor.actionInput, editor.actionCaption, editor.revertButton, editor.actionHelp, editor.expandButton }) do
+        widget:SetShown(formShown)
     end
+    for _, widget in ipairs({ editor.itemIconButton, editor.labelInput, editor.labelCaption, editor.itemIconButton.swatch }) do
+        widget:SetShown(valuesShown)
+    end
+    editor.clearButton:SetShown(not isFavorites)
+    if not valuesShown then
+        ns.CloseIconPicker(editor.itemIconButton)
+        ClosePalette()
+    end
+    -- (Favorites has no icon of its own: a category's picker goes)
     if isFavorites then
-        if picker then
-            picker:Hide()
-        end
-        ns.CloseIconPicker()
+        ns.CloseIconPicker(editor.categoryIconButton)
     end
-    editor.addButton:SetText(state.item and "Save" or "Add")
+    UpdateRevert()
 
 end
 

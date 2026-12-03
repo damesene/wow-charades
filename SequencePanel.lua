@@ -87,20 +87,37 @@ local function KeyHint()
 end
 
 -- A line through the text of a skipped step
-local function DrawStrike(row, shown)
-    row.strike:SetShown(shown)
+local function DrawStrike(text, strike, shown)
+    strike:SetShown(shown)
     if shown then
-        local width = row.text:GetStringWidth()
-        local room = row.text:GetWidth()
+        local width = text:GetStringWidth()
+        local room = text:GetWidth()
         if type(width) ~= "number" then
             width = 0
         end
         if type(room) == "number" and room > 0 then
             width = math.min(width, room)
         end
-        row.strike:SetWidth(math.max(1, width))
+        strike:SetWidth(math.max(1, width))
     end
 end
+
+-- How a step's text looks here and in the Edit action window's simulation: a step that would be
+-- skipped now is grey and struck through, one that depends on conditions not decided yet is
+-- lighter, the current one bright
+function ns.PaintStepText(text, strike, step, current)
+    if step.skipped then
+        text:SetTextColor(0.45, 0.45, 0.45)
+    elseif step.preview and not current then
+        text:SetTextColor(0.6, 0.6, 0.6)
+    else
+        text:SetTextColor(current and 1 or 0.8, current and 1 or 0.8, current and 1 or 0.8)
+    end
+    DrawStrike(text, strike, step.skipped == true)
+end
+
+-- The mark of a step that waits for you (the panel's "Ready")
+ns.STEP_WAITS_ICON = ICONS.ready
 
 -- Steps after the current one show what they would be now; a step that depends on conditions
 -- not decided yet is lighter, and one that would be skipped now is struck through
@@ -136,14 +153,11 @@ local function DrawRow(row, step, current)
         row.right:SetText(string.format("%.1f s", left))
         row.right:SetTextColor(0.8, 0.8, 0.8)
         row.text:SetTextColor(1, 1, 1)
-    elseif step.skipped then
-        row.text:SetTextColor(0.45, 0.45, 0.45)
-    elseif step.preview and not current then
-        row.text:SetTextColor(0.6, 0.6, 0.6)
     else
-        row.text:SetTextColor(current and 1 or 0.8, current and 1 or 0.8, current and 1 or 0.8)
+        ns.PaintStepText(row.text, row.strike, step, current)
+        return
     end
-    DrawStrike(row, step.skipped == true)
+    DrawStrike(row.text, row.strike, step.skipped == true)
 end
 
 -- A button hidden under the mouse never gets OnLeave, so its tooltip would stay on screen

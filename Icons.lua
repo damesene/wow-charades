@@ -1159,6 +1159,7 @@ function ns.OpenIconPicker(anchor, onPick)
         CreatePicker()
     end
     pickerState.onPick = onPick
+    pickerState.anchor = anchor
     pickerState.offset = 0
     picker.search:SetText("")
     picker.custom:SetText("")
@@ -1168,7 +1169,11 @@ function ns.OpenIconPicker(anchor, onPick)
     RefreshPicker()
 end
 
-function ns.CloseIconPicker()
+-- With an anchor: only a picker opened for it
+function ns.CloseIconPicker(anchor)
+    if anchor and pickerState.anchor ~= anchor then
+        return
+    end
     if picker then
         picker:Hide()
     end
