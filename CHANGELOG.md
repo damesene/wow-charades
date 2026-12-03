@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.0
+
+### New
+
+- **Edit action window**, opened by the button next to the Action field, by the "?" there, or with `/charades actions`. Write the action one step per line (as before) and see what it would do right now, without anything being sent or played: each step with its pause, whether it is an emote (with animation or not), chat and where it goes, or a command; which random variant is picked (*Roll again* picks anew; picks stay while you type) and which conditions hold now; what would wait for you and why. Hold Alt, Ctrl or Shift while clicking *Roll again* to see `[mod:]` variants: as in the game, the keys held when you use an action count (the window shows which), and typing does not change them. `[drawn]`, `[item:]` and macro conditions follow the game as it is now. It warns about commands the game does not know (typos), parentheses that do not close, brackets that stay text and actions over 750 characters. Steps look as in the sequence panel (lighter: depends on conditions; struck through: skipped now). Beside the simulation a model of your character: *Play* walks the steps in real time, emotes play their animation and, where the game has one, their voice for your character's race and sex, and the sounds in the animation itself such as the claps of `/applaud` (taken from the game's own emote tables and character models for WoW Forever and retail, `tools/emote_anims.py`), chat shows as a bubble in its chat colour, other commands as a note, and a step that would wait for you waits for *Continue*; *Stop* ends it. A click on a step in the simulation plays from that step. Drag the model to turn it, the mouse wheel zooms. `/charades anim <number>` plays any animation on it. On the right a guide in six topics (Basics, Sequences, Random, Conditions, Text & escapes, Tips & limits) with examples that *Insert* adds to the action, and an *Emotes* tab with every emote the game knows (animated or text only; *Animated only* hides the others, off by default): a click shows it on the model, *Insert* adds it as a step. One *Search* over all of it: each topic shows what matches, the tabs how much, and an empty topic says where to look. The window can be resized and remembers its size, and the line under the action field can be dragged to share the height between the field and the simulation (remembered too); *Done* puts the action back into the Action field, *Cancel* leaves it as it was.
+- **Favorites can be edited in the options**: click a favorite to change its name, icon, colour or action, and the change goes to every item with that action, in every category, so the favorite stays tied to them. *Revert* puts them all back. A favorite whose item is gone has only its action to change.
+
+### Changed
+
+- **The editor saves as you go**: a selected item saves a new name or action shortly after you stop typing (or on Enter, or when you leave the field), and an icon, a colour or *Done* in Edit action at once; the same goes for the selected category's name. *New item* (now above the Action field) empties the form, and it becomes an item as soon as it has an action; *New* (now above the category name) creates a category ready to be named. *Add*, *Save* and *Rename* are gone; *Revert* puts an item back as it was when you selected (or created) it. An empty action or name keeps the old one; an action already in the category is not saved, and the item stays selected with the reason until you fix or revert it.
+- *Choose emote* is gone: the Emotes tab of Edit action lists every emote and shows it on your character.
+- The editor's *Try* button is gone: it ran the action for real (chat text too). The Edit action window shows what an action does instead.
+- The Action field has no tooltip any more; the "?" next to it keeps a short one and opens the guide.
+
+### Fixed
+
+- Resizing the Charades window from its corner no longer makes it jump first when it was still in the middle of the screen; it stays centred afterwards.
+
 ## 1.4.0
 
 ### New
