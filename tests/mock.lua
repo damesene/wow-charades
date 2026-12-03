@@ -1,0 +1,149 @@
+-- A mocked WoW API for the tests: frames, fonts, popups, secure buttons, time. Loaded by
+-- tests/harness.lua. What the cases share (log, check, popup, ...) is global on purpose.
+log = {}
+all = {}
+local function Widget(name)
+  local w = { scripts = {}, shown = true, text = "" }
+  local mt = {}
+  mt.__index = function(t, k)
+    return function(self, ...)
+      local a = {...}
+      if k == "SetScript" then self.scripts[a[1]] = a[2]; return end
+      if k == "HookScript" then local old, fn = self.scripts[a[1]], a[2]; self.scripts[a[1]] = function(...) if old then old(...) end fn(...) end return end
+      if k == "SetAttribute" then rawset(self, "attrs", rawget(self, "attrs") or {}); self.attrs[a[1]] = a[2]; return end
+      if k == "GetAttribute" then return (rawget(self, "attrs") or {})[a[1]] end
+      if k == "IsMouseOver" then return rawget(self, "mouseOver") end
+      if k == "GetFrameLevel" then return 5 end
+      if k == "GetFrameStrata" then return "MEDIUM" end
+      if k == "GetScript" then return self.scripts[a[1]] end
+      if k == "Show" then self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end return end
+      if k == "Hide" then self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end return end
+      if k == "SetShown" then if a[1] then self:Show() else self:Hide() end return end
+      if k == "IsShown" then return self.shown end
+      if k == "SetMaxLetters" then rawset(self, "maxLetters", a[1]); return end
+      if k == "SetText" then local old=self.text; local m = rawget(self, "maxLetters"); if m and m > 0 and type(a[1]) == "string" and #a[1] > m then a[1] = a[1]:sub(1, m) end; self.text = a[1]; if self.scripts.OnTextChanged and old ~= a[1] then self.scripts.OnTextChanged(self) end return end
+      if k == "GetText" then return self.text end
+      if k == "HasFocus" then return false end
+      if k == "SetChecked" then self.checked = a[1]; return end
+      if k == "GetChecked" then return self.checked end
+      if k == "SetEnabled" then self.enabled = a[1]; return end
+      if k == "SetAlpha" then rawset(self, "alpha", a[1]); return end
+      if k == "GetParent" then return rawget(self, "parent") end
+      if k == "SetSize" then rawset(self, "w", a[1]); rawset(self, "h", a[2]); return end
+      if k == "SetWidth" then rawset(self, "w", a[1]); return end
+      if k == "SetHeight" then rawset(self, "h", a[1]); return end
+      if k == "GetHeight" then return rawget(self, "h") or 300 end
+      if k == "GetVerticalScroll" then return rawget(self, "vs") or 0 end
+      if k == "SetVerticalScroll" then rawset(self, "vs", a[1]); return end
+      if k == "SetPoint" and a[1] == "CENTER" and type(a[4]) == "number" then rawset(self, "cx", a[4]); rawset(self, "cy", a[5]) end
+      if k == "SetPoint" and a[1] == "TOPLEFT" and type(a[2]) == "number" then rawset(self, "px", a[2]); rawset(self, "py", a[3]); return end
+      if k == "GetLeft" then return 1000 + (rawget(self, "px") or 0) end
+      if k == "GetRight" then return 1000 + (rawget(self, "px") or 0) + (rawget(self, "w") or 0) end
+      if k == "GetTop" then return 1000 + (rawget(self, "py") or 0) end
+      if k == "GetBottom" then return 1000 + (rawget(self, "py") or 0) - (rawget(self, "h") or 0) end
+      if k == "GetWidth" then return rawget(self, "w") or 460 end
+      if k == "GetCenter" then return 500, 400 end
+      if k == "GetEffectiveScale" then return 1 end
+      if k == "CreateTexture" then local t = Widget(); rawset(t, "parent", self); return t end
+      if k == "SetTexture" then rawset(self, "tex", a[1]); return end
+      if k == "SetColorTexture" then rawset(self, "colorTex", { a[1], a[2], a[3], a[4] }); rawset(self, "tex", nil); return end
+      if k == "SetVertexColor" then rawset(self, "vertex", { a[1], a[2], a[3], a[4] }); return end
+      if k:match("^Create") or k:match("^Get") then return Widget() end
+      return nil
+    end
+  end
+  setmetatable(w, mt)
+  if name then _G[name] = w end
+  table.insert(all, w)
+  return w
+end
+function CreateFrame(_, name, parent) local w = Widget(name); rawset(w, "parent", parent); w.shown = true; return w end
+function CreateFont(name) return Widget(name) end
+UIParent = Widget(); Minimap = Widget("Minimap"); UISpecialFrames = {}
+GameTooltip = Widget(); GameTooltip_Hide = function() end
+DoEmote = function(t) table.insert(log, "EMOTE:" .. t) end
+C_ChatInfo = { SendChatMessage = function(m, t) table.insert(log, t .. ":" .. m) end }
+cursor = { 500, 400 }
+GetCursorPosition = function() return cursor[1], cursor[2] end
+strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) table.insert(log, "PRINT:" .. m) end }
+SlashCmdList = {}; SecureCmdList = { CAST = function() end }; SLASH_CAST1 = "/cast"
+StaticPopupDialogs = {}; YES = "Yes"; NO = "No"; CLOSE = "Close"
+popup = nil
+function IndexOfList(list, value) for i, v in ipairs(list) do if v == value then return i end end end
+-- One popup at a time, as in the game: a new one closes the one before (its OnHide runs)
+function closePopup()
+  local open = popup
+  popup = nil
+  if open and StaticPopupDialogs[open.name] and StaticPopupDialogs[open.name].OnHide then StaticPopupDialogs[open.name].OnHide() end
+end
+StaticPopup_Show = function(name, a, b, data) closePopup(); popup = { name = name, data = data } return popup end
+UnitName = function() return "Ondra" end
+ChatEdit_ChooseBoxForSend = function() return Widget() end
+ChatEdit_SendText = function(box) table.insert(log, "CHATBOX:" .. box.text) end
+inCombat = false
+InCombatLockdown = function() return inCombat end
+overrides = {}
+SetOverrideBindingClick = function(owner, priority, key, name, button) overrides[key] = { owner = owner, name = name, button = button } end
+ClearOverrideBindings = function(owner) for key, o in pairs(overrides) do if o.owner == owner then overrides[key] = nil end end end
+-- What SecureActionButtonTemplate does with a press and release: PreClick, the macro, PostClick
+local function runMacro(text)
+  for line in text:gmatch("[^\n]+") do
+    local cmd, rest = line:match("^(%S+)%s*(.-)$")
+    if cmd == "/charadessent" then SlashCmdList.CHARADESSENT(rest) else table.insert(log, "MACRO:" .. line) end
+  end
+end
+-- One half of a key press: down (press) or up (release)
+function secureHalf(b, button, down)
+  if b.scripts.PreClick then b.scripts.PreClick(b, button, down) end
+  local attrs = rawget(b, "attrs") or {}
+  if attrs.type == "macro" then runMacro(attrs.macrotext) end
+  if b.scripts.PostClick then b.scripts.PostClick(b, button, down) end
+end
+function secureClick(b, button, skipMacro)
+  for _, down in ipairs({ true, false }) do
+    if b.scripts.PreClick then b.scripts.PreClick(b, button, down) end
+    local attrs = rawget(b, "attrs") or {}
+    if attrs.type == "macro" and not skipMacro then runMacro(attrs.macrotext) end
+    if b.scripts.PostClick then b.scripts.PostClick(b, button, down) end
+  end
+end
+timers = {}
+local nextFrame = {}
+C_Timer = { NewTimer = function(d, fn) local t = { d = d, fn = fn, Cancel = function(self) self.cancelled = true end }; table.insert(timers, t); return t end,
+  After = function(d, fn) table.insert(nextFrame, fn) end }
+function runNextFrame() local list = nextFrame; nextFrame = {}; for _, fn in ipairs(list) do fn() end end
+EMOTE1_TOKEN = "DANCE"; EMOTE1_CMD1 = "/dance"; EMOTE2_TOKEN = "WAVE"; EMOTE2_CMD1 = "/wave"
+EMOTE3_TOKEN = "BOW"; EMOTE3_CMD1 = "/bow"; EMOTE4_TOKEN = "CHEER"; EMOTE4_CMD1 = "/cheer"; EMOTE5_TOKEN = "ROAR"; EMOTE5_CMD1 = "/roar"
+EMOTE7_TOKEN = "SILLY"; EMOTE7_CMD1 = "/silly"; EMOTE7_CMD2 = "/joke2"
+-- the same command under two tokens, as some clients define /incoming
+EMOTE8_TOKEN = "INCOMING"; EMOTE8_CMD1 = "/incoming"; EMOTE9_TOKEN = "INCOMING2"; EMOTE9_CMD1 = "/Incoming"
+bindings, saved = {}, 0
+-- as in the game, an action's keys come back in the order they were bound
+do
+local bindingOrder = {}
+SetBinding = function(key, action)
+  for i = #bindingOrder, 1, -1 do if bindingOrder[i] == key then table.remove(bindingOrder, i) end end
+  bindings[key] = action
+  if action then table.insert(bindingOrder, key) end
+end
+GetBindingKey = function(action) local keys = {} for _, k in ipairs(bindingOrder) do if bindings[k] == action then table.insert(keys, k) end end return keys[1], keys[2] end
+end
+GetBindingAction = function(key) return bindings[key] or "" end
+SaveBindings = function() saved = saved + 1 end
+GetCurrentBindingSet = function() return 1 end
+GetBindingText = function(k) return k end
+mods = {}
+IsAltKeyDown = function() return mods.alt end; IsControlKeyDown = function() return mods.ctrl end; IsShiftKeyDown = function() return mods.shift end
+subpage = nil
+registered = nil
+Settings = {
+  RegisterCanvasLayoutSubcategory = function(parent, frame, name) subpage = frame end,
+  RegisterCanvasLayoutCategory = function(frame) registered = frame; return { GetID = function() return 42 end } end,
+  RegisterAddOnCategory = function() end,
+  OpenToCategory = function() registered:Show() end,
+}
+clockShift = 0
+GetTime = function() return os.clock() * 1000 + clockShift end
+function check(name, cond) print((cond and "OK   " or "FAIL ") .. name) end
+function last() return log[#log] end
