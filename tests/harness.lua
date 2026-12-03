@@ -19,8 +19,17 @@ TOC_VERSION = io.open("Charades.toc"):read("*a"):match("## Version: (%S+)")
 GetAddOnMetadata = function(_, key) if key == "Version" then return TOC_VERSION end end
 local files = TocFiles("Charades.toc")
 check("both TOCs load the same files", table.concat(files, ",") == table.concat(TocFiles("Charades_Camelot.toc"), ","))
+-- The addon's files see the globals through this table: what they write and what they look up
+-- in vain is noted (a local used before its declaration becomes a global without a word)
+addonWrites, addonMisses = {}, {}
+local addonEnv = setmetatable({}, {
+  __index = function(_, key) local value = _G[key]; if value == nil then addonMisses[key] = true end; return value end,
+  __newindex = function(_, key, value) addonWrites[key] = true; _G[key] = value end,
+})
 for _, f in ipairs(files) do
-  assert(loadfile(f))("Charades", ns)
+  local chunk = assert(loadfile(f))
+  setfenv(chunk, addonEnv)
+  chunk("Charades", ns)
 end
 loader = nil
 for i = #all, 1, -1 do if all[i].scripts.OnEvent then loader = all[i]; break end end
@@ -29,3 +38,31 @@ loader.scripts.OnEvent(loader, "ADDON_LOADED", "Charades")
 for _, case in ipairs({ "core", "wheel", "options", "layout", "sequences", "ring", "general_favorites", "one_action", "wheel_size", "ring_switching", "wheel_middle", "whats_new", "editor_autosave", "editor_favorites", "action_editor" }) do
   dofile("tests/cases/" .. case .. ".lua")
 end
+
+
+-- The addon's own globals only (a forgotten "local" shows here), and no lookups of globals the game
+-- does not have (a misspelt name, a local used before its declaration). Game globals the mock
+-- leaves out are listed: a new one goes here, or into tests/mock.lua.
+local GAME_GLOBALS_NOT_MOCKED = {
+  "CANCEL", "C_AddOns", "C_Item", "ChatTypeInfo", "GetBuildInfo", "GetFileIDFromPath", "GetLooseMacroIcons",
+  "GetLooseMacroItemIcons", "GetMacroItemIcons", "GetSheathState", "HideUIPanel", "InterfaceOptionsFrame",
+  "IsEquippedItem", "IsLeftAltKeyDown", "IsLeftControlKeyDown", "IsLeftShiftKeyDown", "IsMetaKeyDown",
+  "IsModifiedClick", "IsRightAltKeyDown", "IsRightControlKeyDown", "IsRightShiftKeyDown", "PlaySound", "SOUNDKIT",
+  "SettingsPanel", "UnitRace",
+  -- (saved variables: nil until the game loads them)
+  "CharadesDB", "CharadesCharDB",
+}
+local function Unexpected(names, allowed)
+  local list = {}
+  for name in pairs(names) do
+    if not allowed(name) then list[#list + 1] = name end
+  end
+  table.sort(list)
+  return table.concat(list, ", ")
+end
+local wrote = Unexpected(addonWrites, function(name)
+  return name:find("^Charades") or name:find("^BINDING_") or name:find("^SLASH_CHARADES")
+end)
+check("globals: the addon writes only its own" .. (wrote ~= "" and " (not: " .. wrote .. ")" or ""), wrote == "")
+local missed = Unexpected(addonMisses, function(name) return IndexOfList(GAME_GLOBALS_NOT_MOCKED, name) end)
+check("globals: the addon looks up only the game's" .. (missed ~= "" and " (not: " .. missed .. ")" or ""), missed == "")
