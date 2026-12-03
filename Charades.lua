@@ -33,6 +33,21 @@ local function OnMinimapDragUpdate()
     UpdateMinimapButtonPosition()
 end
 
+-- The minimap button and a broker display do the same on a click, and say so in their tooltip
+local function OnLauncherClick(anchor, mouseButton)
+    if mouseButton == "RightButton" then
+        ns.CloseMinimapMenu()
+        Charades_Toggle()
+    else
+        ns.ToggleMinimapMenu(anchor)
+    end
+end
+
+local function AddClickHelp(tooltip)
+    tooltip:AddLine("|cff66b3ffLeft-click|r open the quick menu", 1, 1, 1)
+    tooltip:AddLine("|cff66b3ffRight-click|r open the Charades window", 1, 1, 1)
+end
+
 local function CreateMinimapButton()
     local button = CreateFrame("Button", "CharadesMinimapButton", Minimap)
     button:SetSize(31, 31)
@@ -58,14 +73,7 @@ local function CreateMinimapButton()
     border:SetSize(53, 53)
     border:SetPoint("TOPLEFT")
 
-    button:SetScript("OnClick", function(self, mouseButton)
-        if mouseButton == "RightButton" then
-            ns.CloseMinimapMenu()
-            Charades_Toggle()
-        else
-            ns.ToggleMinimapMenu(self)
-        end
-    end)
+    button:SetScript("OnClick", OnLauncherClick)
     button:SetScript("OnDragStart", function(self)
         self:SetScript("OnUpdate", OnMinimapDragUpdate)
     end)
@@ -76,13 +84,34 @@ local function CreateMinimapButton()
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetText("Charades", 1, 0.82, 0)
-        GameTooltip:AddLine("|cff66b3ffLeft-click|r open the quick menu", 1, 1, 1)
-        GameTooltip:AddLine("|cff66b3ffRight-click|r open the Charades window", 1, 1, 1)
+        AddClickHelp(GameTooltip)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", GameTooltip_Hide)
 
     return button
+end
+
+-- Broker displays (Titan Panel, ChocolateBar, Bazooka, ...) bring LibDataBroker with them: Charades
+-- shows in them through theirs, as a launcher like the minimap button. Without a display there is
+-- nothing to show it in, so Charades brings no library of its own.
+local brokerObject
+local function RegisterWithBroker()
+    local broker = not brokerObject and LibStub and LibStub("LibDataBroker-1.1", true)
+    if not broker then
+        return
+    end
+    brokerObject = broker:NewDataObject("Charades", {
+        type = "launcher",
+        label = "Charades",
+        icon = ns.ICON,
+        iconCoords = { 0.05, 0.95, 0.05, 0.95 },
+        OnClick = OnLauncherClick,
+        OnTooltipShow = function(tooltip)
+            tooltip:AddLine("Charades", 1, 0.82, 0)
+            AddClickHelp(tooltip)
+        end,
+    })
 end
 
 function ns.ApplyMinimapVisibility()
@@ -137,11 +166,14 @@ end
 
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
-loader:SetScript("OnEvent", function(self, _, loadedAddon)
+loader:SetScript("OnEvent", function(_, _, loadedAddon)
+    -- (it stays registered: a broker display may load after Charades)
     if loadedAddon ~= addonName then
+        if ns.db then
+            RegisterWithBroker()
+        end
         return
     end
-    self:UnregisterEvent("ADDON_LOADED")
 
     ns.InitDatabase()
     ns.CreateFonts()
@@ -156,6 +188,7 @@ loader:SetScript("OnEvent", function(self, _, loadedAddon)
     minimapButton = CreateMinimapButton()
     UpdateMinimapButtonPosition()
     ns.ApplyMinimapVisibility()
+    RegisterWithBroker()
 
     SLASH_CHARADES1 = "/charades"
     SlashCmdList.CHARADES = HandleSlashCommand

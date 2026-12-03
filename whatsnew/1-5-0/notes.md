@@ -35,5 +35,6 @@ The **Emotes** tab lists every emote the game knows: click one to see it on your
 
 - The options **save as you edit**: an item's name or action shortly after you stop typing, an icon, a colour or Done in Edit action at once, and a category's name too. **New item** (now above the Action field) starts a new item, created as soon as it has an action; **New** (above the category name) creates a category ready to be named. **Add**, **Save** and **Rename** are gone; **Revert** puts an item back as it was when you selected it.
 - **Favorites** can be edited in the options: click one, and a new name, icon, colour or action goes to every item with that action, in every category.
+- Charades shows in **broker displays** such as Titan Panel or ChocolateBar, with the same clicks as the minimap button.
 - **Choose emote** is gone: the Emotes tab in Edit action lists every emote and shows it on your character.
 - The **Try** button is gone: it ran the action for real, chat too. Edit action shows what an action does instead.
