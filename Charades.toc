@@ -28,6 +28,9 @@ EmoteAnims.lua
 ActionEditor.lua
 General.lua
 KeyBindings.lua
+EditorWidgets.lua
+EditorLogic.lua
+EditorDrag.lua
 Editor.lua
 MinimapMenu.lua
 WhatsNew.lua
