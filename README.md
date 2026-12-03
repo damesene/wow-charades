@@ -37,6 +37,7 @@ Emotes, commands and roleplay text at your fingertips: a searchable menu, a radi
 
 - Left-click the minimap button for a quick menu: open Charades, settings, your favorites (listed directly) and your categories as submenus. Click an item to use it.
 - Right-click the minimap button, use the Addon Compartment, or type `/charades` to open the Charades window.
+- With a broker display (Titan Panel, ChocolateBar, Bazooka and others built on LibDataBroker), Charades shows there too, with the same clicks as the minimap button.
 - `/charades help` lists all commands.
 
 ## Limitations

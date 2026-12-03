@@ -35,7 +35,7 @@ loader = nil
 for i = #all, 1, -1 do if all[i].scripts.OnEvent then loader = all[i]; break end end
 loader.scripts.OnEvent(loader, "ADDON_LOADED", "Charades")
 
-for _, case in ipairs({ "core", "wheel", "options", "layout", "sequences", "ring", "general_favorites", "one_action", "wheel_size", "ring_switching", "wheel_middle", "whats_new", "editor_autosave", "editor_favorites", "action_editor" }) do
+for _, case in ipairs({ "core", "wheel", "options", "layout", "sequences", "ring", "general_favorites", "one_action", "wheel_size", "ring_switching", "wheel_middle", "whats_new", "editor_autosave", "editor_favorites", "action_editor", "broker" }) do
   dofile("tests/cases/" .. case .. ".lua")
 end
 
@@ -49,6 +49,8 @@ local GAME_GLOBALS_NOT_MOCKED = {
   "IsEquippedItem", "IsLeftAltKeyDown", "IsLeftControlKeyDown", "IsLeftShiftKeyDown", "IsMetaKeyDown",
   "IsModifiedClick", "IsRightAltKeyDown", "IsRightControlKeyDown", "IsRightShiftKeyDown", "PlaySound", "SOUNDKIT",
   "SettingsPanel", "UnitRace",
+  -- (another addon's: a broker display brings it)
+  "LibStub",
   -- (saved variables: nil until the game loads them)
   "CharadesDB", "CharadesCharDB",
 }
