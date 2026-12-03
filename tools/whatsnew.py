@@ -8,8 +8,10 @@ built/notes.lua (which registers the version with ns.AddWhatsNew) and built/<pic
 
 Supported in notes.md: front matter (version, summary), "## " and "### " headings,
 paragraphs, "- " list items, **bold** and `code` (both shown in colour, SimpleHTML has no
-bold), and pictures: ![text|512x256](picture.png), shown at that size (powers of 2; the PNG
-is scaled to fit and centred).
+bold), and pictures: ![text|512x341](picture.png), shown at that size: up to 528 wide (the
+notes column of the What's new window) and 1024 high, in the picture's own proportions so no
+empty band is left (the clients of both TOCs, Interface 16001 and 120107, take textures that
+are not powers of 2). The PNG is scaled to fit and centred.
 
 Run from the repository:
   python3 tools/whatsnew.py build    notes.md and its PNGs -> built/ for every version
@@ -21,6 +23,8 @@ import re
 import struct
 import sys
 import zlib
+
+COLUMN_WIDTH = 528  # the notes column: TEXT_WIDTH in WhatsNew.lua
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 NOTES = os.path.join(ROOT, "whatsnew")
@@ -78,13 +82,16 @@ def parse(path):
     return meta, summary, lines[end + 1:]
 
 
-def power_of_two(value):
-    return value > 0 and value & (value - 1) == 0
-
-
 def to_html(body, folder, pictures):
     """The body as SimpleHTML; pictures gets (png, tga name, width, height) for each picture"""
     out, paragraph = [], []
+
+    def gap():
+        # Room above a heading (SimpleHTML has no margins): an empty line, unless the notes start
+        # there, a picture's line is just before, or it is a subheading right under its heading
+        last = out[-1] if out else ""
+        if out and last != "<br/>" and not last.startswith("<h2>") and not last.startswith("<h3>"):
+            out.append("<br/>")
 
     def flush():
         if paragraph:
@@ -98,9 +105,11 @@ def to_html(body, folder, pictures):
             flush()
         elif line.startswith("### "):
             flush()
+            gap()
             out.append("<h3>%s</h3>" % inline(line[4:]))
         elif line.startswith("## "):
             flush()
+            gap()
             out.append("<h2>%s</h2>" % inline(line[3:]))
         elif line.startswith("- "):
             flush()
@@ -118,8 +127,8 @@ def to_html(body, folder, pictures):
             width, height = int(image.group(2)), int(image.group(3))
             if not source.lower().endswith(".png") or not os.path.exists(os.path.join(NOTES, folder, source)):
                 raise SystemExit("%s: picture %s not found (a PNG next to notes.md)" % (folder, source))
-            if not (power_of_two(width) and power_of_two(height)):
-                raise SystemExit("%s: %s: sizes must be powers of 2 (128, 256, 512...)" % (folder, source))
+            if width <= 0 or height <= 0 or width > COLUMN_WIDTH or height > 1024:
+                raise SystemExit("%s: %s: up to %d wide (the notes column) and 1024 high" % (folder, source, COLUMN_WIDTH))
             pictures.append((source, name, width, height))
             # %ADDON% becomes the addon's folder name in the game
             src = "Interface\\AddOns\\%ADDON%\\whatsnew\\" + folder + "\\built\\" + name
@@ -241,7 +250,7 @@ def read_png(path):
 
 
 def tga(source, width, height):
-    """The PNG scaled to fit width x height (powers of 2), centred on transparency, as TGA bytes"""
+    """The PNG scaled to fit width x height, centred on transparency, as TGA bytes"""
     sw, sh, rows = read_png(source)
     scale = min(width / sw, height / sh)
     dw, dh = max(1, int(sw * scale)), max(1, int(sh * scale))

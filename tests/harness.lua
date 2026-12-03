@@ -153,7 +153,7 @@ local ns = {}
 TOC_VERSION = io.open("Charades.toc"):read("*a"):match("## Version: (%S+)")
 GetAddOnMetadata = function(_, key) if key == "Version" then return TOC_VERSION end end
 for _, f in ipairs({ "Defaults.lua", "Core.lua", "Themes.lua", "GameIcons.lua", "Icons.lua", "Actions.lua", "Secure.lua", "Panel.lua", "WheelRing.lua", "Wheel.lua", "SequencePanel.lua", "Transfer.lua", "ActionGuide.lua", "EmoteAnims.lua", "ActionEditor.lua", "General.lua", "KeyBindings.lua", "Editor.lua", "MinimapMenu.lua", "WhatsNew.lua",
-    "whatsnew/1-0-0/built/notes.lua", "whatsnew/1-1-0/built/notes.lua", "whatsnew/1-1-1/built/notes.lua", "whatsnew/1-2-0/built/notes.lua", "whatsnew/1-3-0/built/notes.lua", "whatsnew/1-4-0/built/notes.lua", "Charades.lua" }) do
+    "whatsnew/1-0-0/built/notes.lua", "whatsnew/1-1-0/built/notes.lua", "whatsnew/1-1-1/built/notes.lua", "whatsnew/1-2-0/built/notes.lua", "whatsnew/1-3-0/built/notes.lua", "whatsnew/1-4-0/built/notes.lua", "whatsnew/1-5-0/built/notes.lua", "Charades.lua" }) do
   assert(loadfile(f))("Charades", ns)
 end
 local loader

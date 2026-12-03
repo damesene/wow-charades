@@ -27,7 +27,8 @@ Emotes, commands and roleplay text at your fingertips: a searchable menu, a radi
 - **Sequence panel**: shows a running action step by step; steps ahead show what they would do right now, a step that depends on conditions is lighter (point at it for its variants), and one that would be skipped is struck through. A step that waits for you (chat text after a pause, or `/queue`) is sent with *Continue*, its key, or by using the action again; *Cancel* stops the sequence. Shown when needed, while running or always (General page); move it while arranging the wheel.
 - **55 animated emotes built in**, sorted into Social, Moods, Rest, Reactions and Signals.
 - **Icons** for everything: 276 bundled icons made for emotes and roleplay, plus the classic game icons, all searchable. Give any item or category its own icon colour, or no background at all.
-- **In-game editor** (Options > AddOns > Charades): add, edit and drag items and categories, favorites, restore defaults. *Try* runs the typed action without saving it.
+- **In-game editor** (Options > AddOns > Charades): add, edit and drag items and categories, favorites, restore defaults.
+- **Edit action window** (the button next to the Action field, the "?" there, or `/charades actions`): write an action one step per line, see what it would do right now (each step, its pause, where chat goes, which variant is picked and why, what waits for you, typos and unclosed parentheses), without anything being sent; *Play* shows it on a model of your character (emote animations, chat as bubbles); a guide with examples to insert covers everything an action can be.
 - **Profiles**: shared across the account or separate per character. Export and import as readable JSON.
 - **Key bindings** for the menu, the wheel and favorites 1 to 10, set right in the addon's options.
 - **What's new**: after an update a small popup sums up the news in a few lines; *Show more*, *What's new* next to Close at the bottom of the options, or `/charades whatsnew` opens every version's notes. A new install gets a short welcome instead. The popup can be turned off on the General page.
@@ -74,7 +75,7 @@ whatsnew/1-5-0/
    ![A picture|512x256](picture.png)
    ```
 
-   Summary lines go in quotes, so editors read the front matter as valid YAML even when a line starts with `` ` `` or holds `: `. Supported in the text: `##` and `###` headings, paragraphs, `- ` list items, `**bold**`, `` `code` `` and pictures with the size they show at (powers of 2: 128, 256, 512; the picture is scaled to fit and centred).
+   Summary lines go in quotes, so editors read the front matter as valid YAML even when a line starts with `` ` `` or holds `: `. Supported in the text: `##` and `###` headings, paragraphs, `- ` list items, `**bold**`, `` `code` `` and pictures with the size they show at (up to 528 wide, the notes column, and 1024 high; give the picture's own proportions, such as 512x341 for a 3:2 screenshot, so no empty band is left; the picture is scaled to fit and centred).
 2. Generate `built/` for every version:
 
    ```
