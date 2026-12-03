@@ -23,6 +23,9 @@ WheelRing.lua
 Wheel.lua
 SequencePanel.lua
 Transfer.lua
+ActionGuide.lua
+EmoteAnims.lua
+ActionEditor.lua
 General.lua
 KeyBindings.lua
 Editor.lua

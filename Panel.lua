@@ -582,9 +582,29 @@ local function CreateResizeGrip()
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    grip:SetScript("OnMouseDown", function() panel:StartSizing("BOTTOMRIGHT") end)
+    grip:SetScript("OnMouseDown", function()
+        -- A window still in the middle of the screen hangs on its centre: sizing from there would
+        -- first make it jump. Pin its top left corner where it is, then size from the corner
+        -- (and hang it on its centre again afterwards, so it stays centred on any screen).
+        panel.wasCentred = panel:GetPoint(1) == "CENTER"
+        local left, top = panel:GetLeft(), panel:GetTop()
+        if type(left) == "number" and type(top) == "number" then
+            panel:ClearAllPoints()
+            panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+        end
+        panel:StartSizing("BOTTOMRIGHT")
+    end)
     grip:SetScript("OnMouseUp", function()
         panel:StopMovingOrSizing()
+        if panel.wasCentred == true then
+            local x, y = panel:GetCenter()
+            local screenX, screenY = UIParent:GetCenter()
+            if type(x) == "number" and type(screenX) == "number" then
+                panel:ClearAllPoints()
+                panel:SetPoint("CENTER", UIParent, "CENTER", x - screenX, y - screenY)
+            end
+        end
+        panel.wasCentred = nil
         SaveSize()
         SavePosition()
         ns.RefreshPanel()

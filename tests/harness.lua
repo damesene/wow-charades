@@ -18,7 +18,8 @@ local function Widget(name)
       if k == "Hide" then self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end return end
       if k == "SetShown" then if a[1] then self:Show() else self:Hide() end return end
       if k == "IsShown" then return self.shown end
-      if k == "SetText" then local old=self.text; self.text = a[1]; if self.scripts.OnTextChanged and old ~= a[1] then self.scripts.OnTextChanged(self) end return end
+      if k == "SetMaxLetters" then rawset(self, "maxLetters", a[1]); return end
+      if k == "SetText" then local old=self.text; local m = rawget(self, "maxLetters"); if m and m > 0 and type(a[1]) == "string" and #a[1] > m then a[1] = a[1]:sub(1, m) end; self.text = a[1]; if self.scripts.OnTextChanged and old ~= a[1] then self.scripts.OnTextChanged(self) end return end
       if k == "GetText" then return self.text end
       if k == "HasFocus" then return false end
       if k == "SetChecked" then self.checked = a[1]; return end
@@ -67,7 +68,14 @@ DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) table.insert(log, "PRINT:" ..
 SlashCmdList = {}; SecureCmdList = { CAST = function() end }; SLASH_CAST1 = "/cast"
 StaticPopupDialogs = {}; YES = "Yes"; NO = "No"; CLOSE = "Close"
 local popup
-StaticPopup_Show = function(name, a, b, data) popup = { name = name, data = data } end
+function IndexOfList(list, value) for i, v in ipairs(list) do if v == value then return i end end end
+-- One popup at a time, as in the game: a new one closes the one before (its OnHide runs)
+function closePopup()
+  local open = popup
+  popup = nil
+  if open and StaticPopupDialogs[open.name] and StaticPopupDialogs[open.name].OnHide then StaticPopupDialogs[open.name].OnHide() end
+end
+StaticPopup_Show = function(name, a, b, data) closePopup(); popup = { name = name, data = data } return popup end
 UnitName = function() return "Ondra" end
 ChatEdit_ChooseBoxForSend = function() return Widget() end
 ChatEdit_SendText = function(box) table.insert(log, "CHATBOX:" .. box.text) end
@@ -144,7 +152,7 @@ local ns = {}
 -- The version as the TOC says it
 TOC_VERSION = io.open("Charades.toc"):read("*a"):match("## Version: (%S+)")
 GetAddOnMetadata = function(_, key) if key == "Version" then return TOC_VERSION end end
-for _, f in ipairs({ "Defaults.lua", "Core.lua", "Themes.lua", "GameIcons.lua", "Icons.lua", "Actions.lua", "Secure.lua", "Panel.lua", "WheelRing.lua", "Wheel.lua", "SequencePanel.lua", "Transfer.lua", "General.lua", "KeyBindings.lua", "Editor.lua", "MinimapMenu.lua", "WhatsNew.lua",
+for _, f in ipairs({ "Defaults.lua", "Core.lua", "Themes.lua", "GameIcons.lua", "Icons.lua", "Actions.lua", "Secure.lua", "Panel.lua", "WheelRing.lua", "Wheel.lua", "SequencePanel.lua", "Transfer.lua", "ActionGuide.lua", "EmoteAnims.lua", "ActionEditor.lua", "General.lua", "KeyBindings.lua", "Editor.lua", "MinimapMenu.lua", "WhatsNew.lua",
     "whatsnew/1-0-0/built/notes.lua", "whatsnew/1-1-0/built/notes.lua", "whatsnew/1-1-1/built/notes.lua", "whatsnew/1-2-0/built/notes.lua", "whatsnew/1-3-0/built/notes.lua", "whatsnew/1-4-0/built/notes.lua", "Charades.lua" }) do
   assert(loadfile(f))("Charades", ns)
 end
@@ -818,7 +826,7 @@ local function hasSingleBackslash(path) return (path:gsub("\\\\", "")):find("\\"
 -- the files are read as source text, where a correct path shows doubled backslashes
 check("single backslash check works", hasSingleBackslash([[Interface\\AddOns\\x]]) == false and hasSingleBackslash([[Interface\AddOns\x]]) == true)
 local badPath
-for _, f in ipairs({ "Actions.lua", "Charades.lua", "Core.lua", "Editor.lua", "General.lua", "Icons.lua", "KeyBindings.lua", "MinimapMenu.lua", "Panel.lua", "Secure.lua", "SequencePanel.lua", "Transfer.lua", "Wheel.lua", "WheelRing.lua" }) do
+for _, f in ipairs({ "Actions.lua", "Charades.lua", "Core.lua", "Editor.lua", "General.lua", "Icons.lua", "KeyBindings.lua", "MinimapMenu.lua", "Panel.lua", "Secure.lua", "SequencePanel.lua", "Transfer.lua", "ActionEditor.lua", "Wheel.lua", "WheelRing.lua" }) do
   local text = io.open(f):read("*a")
   for path in text:gmatch('"(Interface[^"]*)"') do if hasSingleBackslash(path) then badPath = f .. ": " .. path end end
 end
@@ -860,50 +868,50 @@ check("options come back after Done", registered.shown)
 SettingsPanel = nil
 CharadesWheel:Hide()
 
--- Try button in the editor runs the typed action, through the secure overlay for chat
+-- no Try button: the Edit action window shows what an action does without running it
 ns.OpenEditor()
 ns.editor.categoryRows[3].scripts.OnClick(ns.editor.categoryRows[3])
-local tryButton = ns.editor.tryButton
-ns.editor.actionInput:SetText("/roar")
-tryButton.scripts.OnClick(tryButton, "LeftButton"); check("try runs an emote", last() == "EMOTE:ROAR")
-check("try is not remembered in recent", #ns.RecentActions() == 0)
-ns.CancelSequence()
-ns.editor.actionInput:SetText("Zkouška | Test")
-tryButton.scripts.OnEnter(tryButton)
-check("try is covered for chat", CharadesSecureOverlay.shown and CharadesSecureOverlay.owner == tryButton)
-secureClick(CharadesSecureOverlay, "LeftButton")
-check("try sends chat", last() == "MACRO:/s Zkouška" or last() == "MACRO:/s Test")
-CharadesSecureOverlay.scripts.OnLeave(CharadesSecureOverlay)
-ns.editor.actionInput:SetText("")
-tryButton.scripts.OnClick(tryButton, "LeftButton"); check("try with nothing typed", ns.editor.status.text:find("to try") ~= nil)
+check("no Try button in the editor", rawget(ns.editor, "tryButton") == nil)
+do
+  local before = #log
+  ns.editor.actionInput:SetText("/roar; Hello")
+  ns.editor.expandButton.scripts.OnClick(ns.editor.expandButton)
+  check("Edit action runs nothing", #log == before and ns.GetSequence() == nil or (ns.GetSequence() and ns.GetSequence().done))
+  CharadesActionEditor:Hide()
+  ns.editor.actionInput:SetText("")
+end
 
--- editor, picker, add free text item
+-- editor: New item, then the item is created as soon as it has an action (no Add)
 ns.OpenEditor()
 local ed = ns.editor
 ed.categoryRows[3].scripts.OnClick(ed.categoryRows[3]) -- "Moje"
-ed.pickerButton.scripts.OnClick()
-CharadesEmotePicker.search:SetText("sil")
-CharadesEmotePicker.search.scripts.OnEnterPressed(CharadesEmotePicker.search)
-check("picker fills", ed.actionInput.text == "/silly" and ed.labelInput.text == "silly")
-ed.addButton.scripts.OnClick()
-ed.labelInput:SetText(""); ed.actionInput:SetText("Zdravím, poutníku! Jak se máš dnes večer?")
-ed.addButton.scripts.OnClick()
+check("no Choose emote and no Add any more", rawget(ed, "pickerButton") == nil and rawget(ed, "addButton") == nil and ed.clearButton.text == "New item")
+local function newItem(label, action)
+  ed.clearButton.scripts.OnClick(ed.clearButton)
+  ed.labelInput:SetText(label); ed.actionInput:SetText(action)
+  ed.actionInput.scripts.OnEnterPressed(ed.actionInput)
+end
+newItem("silly", "/silly")
 local items = ns.data.categories[2].items
+check("Enter creates the item and selects it", items[2].action == "/silly" and ed.revertButton.text == "Revert" and ed.status.text:find("Created", 1, true) == 1)
+newItem("", "Zdravím, poutníku! Jak se máš dnes večer?")
 check("free text item", items[3].action:find("Zdravím") and items[3].label == "Zdravím, poutníku! Ja...")
 
 -- icons in editor: pick recommended for new item, remove icon from category
+ed.clearButton.scripts.OnClick(ed.clearButton)
 ed.itemIconButton.scripts.OnClick(ed.itemIconButton, "LeftButton")
 CharadesIconPicker.search:SetText("sleep")
 local cell
 for _, w in ipairs(all) do if rawget(w, "icon") == "@sleep" and rawget(w, "texture") and w.shown then cell = w end end
 cell.scripts.OnClick(cell)
 ed.labelInput:SetText("Chrupkat"); ed.actionInput:SetText("/sleep")
-ed.addButton.scripts.OnClick()
+ed.actionInput.scripts.OnEnterPressed(ed.actionInput)
 check("item icon saved", ns.data.categories[2].items[4].icon == "@sleep")
+ed.clearButton.scripts.OnClick(ed.clearButton)
 ed.itemIconButton.scripts.OnClick(ed.itemIconButton, "LeftButton")
 CharadesIconPicker.custom:SetText("12345"); CharadesIconPicker.custom.scripts.OnEnterPressed(CharadesIconPicker.custom)
 check("custom file id", ns.editor and true)
-ed.labelInput:SetText("Vlastní"); ed.actionInput:SetText("/wave"); ed.addButton.scripts.OnClick()
+ed.labelInput:SetText("Vlastní"); ed.actionInput:SetText("/wave"); ed.actionInput.scripts.OnEnterPressed(ed.actionInput)
 check("numeric icon saved", ns.data.categories[2].items[5].icon == 12345)
 ed.categoryIconButton.scripts.OnClick(ed.categoryIconButton, "LeftButton")
 for _, w in ipairs(all) do if w.text == "No icon" then w.scripts.OnClick(w) end end
@@ -1246,7 +1254,7 @@ rowsE[3].up.scripts.OnClick(rowsE[3].up)
 check("up moves it back", ns.data.categories[1].title == firstTitle)
 popup = nil
 rowsE[2].delete.scripts.OnClick(rowsE[2].delete)
-check("delete asks first", popup and popup.name == "CHARADES_DELETE_CATEGORY" and popup.data == 1)
+check("delete asks first", popup and popup.name == "CHARADES_DELETE_CATEGORY" and popup.data == ns.data.categories[1])
 
 -- Restore sits in the item list header, only for built-in categories
 local restoreButton = ns.editor.resetCategoryButton
@@ -1283,14 +1291,44 @@ categoryRow(someTitle).scripts.OnClick(categoryRow(someTitle))
 for _, w in ipairs(all) do if rawget(w, "parent") == edU and w.text == "New" and w.scripts.OnClick then w.scripts.OnClick(w) end end
 check("New with the selected name in the field makes \"New category\"", #ns.data.categories == countBefore + 1 and ns.data.categories[#ns.data.categories].title == "New category")
 table.remove(ns.data.categories); ns.RefreshAll()
+-- the name saves itself: shortly after typing, when the field is left, before another category
+do
+  local realGetTime = GetTime
+  local now = 13000
+  GetTime = function() return now end
+  local function typeName(text) edU.categoryInput:SetText(text); edU.categoryInput.scripts.OnTextChanged(edU.categoryInput, true) end
+  local function wait(seconds) now = now + seconds; edU.autosaver.scripts.OnUpdate(edU.autosaver, seconds) end
+  check("no Rename button", (function() for _, w in ipairs(all) do if rawget(w, "parent") == edU and w.text == "Rename" and w.shown ~= false then return false end end return true end)()
+      and edU.newCategoryButton.text == "New")
+  categoryRow(someTitle).scripts.OnClick(categoryRow(someTitle))
+  typeName(someTitle .. " Y")
+  wait(0.5)
+  check("category name: not before the pause", ns.data.categories[2].title == someTitle)
+  wait(0.5)
+  check("category name: saved after the pause", ns.data.categories[2].title == someTitle .. " Y")
+  typeName("")
+  edU.categoryInput.scripts.OnEditFocusLost(edU.categoryInput)
+  check("category name: an empty one keeps the old", ns.data.categories[2].title == someTitle .. " Y")
+  typeName(someTitle)
+  local other = ns.data.categories[3]
+  for _, row in ipairs(edU.categoryRows) do if row.categoryIndex == 3 then row.scripts.OnClick(row) end end
+  check("category name: saved before another category is selected", ns.data.categories[2].title == someTitle and edU.categoryInput.text == other.title)
+  local count = #ns.data.categories
+  edU.newCategoryButton.scripts.OnClick(edU.newCategoryButton)
+  check("New: creates and selects \"New category\", ready to be named", #ns.data.categories == count + 1 and edU.categoryInput.text == "New category")
+  typeName("Mine too"); wait(1)
+  check("New: its name saves as typed", ns.data.categories[#ns.data.categories].title == "Mine too")
+  table.remove(ns.data.categories); ns.RefreshAll()
+  GetTime = realGetTime
+end
 
--- editor: one Add / Save button and New item
+-- editor: Revert and New item
 categoryRow(someTitle).scripts.OnClick(categoryRow(someTitle))
-check("the button says Add with nothing selected", edU.addButton.text == "Add")
+check("Revert is off with nothing selected", edU.revertButton.text == "Revert" and edU.revertButton.enabled == false)
 edU.itemRows[1].scripts.OnClick(edU.itemRows[1], "LeftButton")
-check("the button says Save for a selected item", edU.addButton.text == "Save")
+check("Revert is off for an unchanged item", edU.revertButton.enabled == false)
 edU.clearButton.scripts.OnClick(edU.clearButton)
-check("New item empties the form", edU.addButton.text == "Add" and edU.actionInput.text == "" and edU.clearButton.text == "New item")
+check("New item empties the form", edU.revertButton.enabled == false and edU.actionInput.text == "" and edU.clearButton.text == "New item")
 
 -- editor: placeholders
 check("empty fields show an example", edU.actionInput.placeholder.shown and edU.labelInput.placeholder.shown)
@@ -1368,12 +1406,17 @@ ns.OpenEditor()
 ns.editor.categoryRows[2].scripts.OnClick(ns.editor.categoryRows[2])
 ns.editor.actionInput:SetText("/bow; Hi")
 ns.editor.expandButton.scripts.OnClick(ns.editor.expandButton)
-check("Edit... opens the large field with one step per line", CharadesTransfer.shown and CharadesTransfer.title.text == "Edit action" and CharadesTransfer.input.text == "/bow\nHi" and CharadesTransfer.doneButton.shown and not CharadesTransfer.importButton.shown)
-CharadesTransfer.input:SetText("/bow\n/wait 2\nHi\n/wave")
-CharadesTransfer.doneButton.scripts.OnClick(CharadesTransfer.doneButton)
-check("Done puts the steps back into the Action field", ns.editor.actionInput.text == "/bow; /wait 2; Hi; /wave" and not CharadesTransfer.shown)
+check("Edit... opens the Edit action window with one step per line", CharadesActionEditor.shown and CharadesActionEditor.title.text == "Edit action"
+    and CharadesActionEditor.input.text == "/bow\nHi" and CharadesActionEditor.doneButton.shown and CharadesActionEditor.cancelButton.shown and not CharadesActionEditor.closeButton.shown)
+CharadesActionEditor.input:SetText("/bow\n/wait 2\nHi\n/wave")
+CharadesActionEditor.doneButton.scripts.OnClick(CharadesActionEditor.doneButton)
+check("Done puts the steps back into the Action field", ns.editor.actionInput.text == "/bow; /wait 2; Hi; /wave" and not CharadesActionEditor.shown)
+ns.editor.expandButton.scripts.OnClick(ns.editor.expandButton)
+CharadesActionEditor.input:SetText("/dance")
+CharadesActionEditor.cancelButton.scripts.OnClick(CharadesActionEditor.cancelButton)
+check("Cancel keeps the Action field as it was", ns.editor.actionInput.text == "/bow; /wait 2; Hi; /wave" and not CharadesActionEditor.shown)
 ns.ShowExport()
-check("export has no Done button", not CharadesTransfer.doneButton.shown and CharadesTransfer.title.text == "Export")
+check("export is its own window again", CharadesTransfer.shown and CharadesTransfer.title.text == "Export" and rawget(CharadesTransfer, "doneButton") == nil)
 CharadesTransfer:Hide()
 ns.editor.actionInput:SetText("")
 
@@ -1481,10 +1524,10 @@ local swatchI = edC.itemIconButton.swatch
 swatchI.scripts.OnClick(swatchI, "LeftButton")
 CharadesColorPalette.swatches[2].scripts.OnClick(CharadesColorPalette.swatches[2])
 edC.labelInput:SetText("Coloured"); edC.actionInput:SetText("/colourtest")
-edC.addButton.scripts.OnClick(edC.addButton)
+edC.actionInput.scripts.OnEnterPressed(edC.actionInput)
 local added
 for _, item in ipairs(ns.data.categories[catIndex].items) do if item.action == "/colourtest" then added = item end end
-check("Add saves the item's colour", added and added.iconColor == "0f3a41")
+check("a new item keeps the colour chosen before its action", added and added.iconColor == "0f3a41")
 local exportedC = ns.ExportData(ns.data)
 check("export has the colour", exportedC:find('"iconColor": "0f3a41"', 1, true) ~= nil)
 local importedC = ns.ImportData(exportedC)
@@ -1663,11 +1706,11 @@ local anyItem = false
 for _, w in ipairs(all) do if rawget(w, "labelText") and w.shown and rawget(w, "parent") == CharadesWheel and not rawget(w, "index") then anyItem = true end end
 check("Reset layout closes the open actions", not anyItem)
 CharadesWheel:Hide()
--- Save changes the item that was selected, not the one now at its old place
+-- Enter saves the item that was selected, not the one now at its old place
 ns.RefreshEditor()
 ns.editor.labelInput:SetText("F3 renamed")
-ns.editor.addButton.scripts.OnClick(ns.editor.addButton)
-check("Save changes the selected item after the reorder", cat.items[2].label == "F3 renamed" and cat.items[3].label == "F1")
+ns.editor.labelInput.scripts.OnEnterPressed(ns.editor.labelInput)
+check("Enter saves the selected item after the reorder", cat.items[2].label == "F3 renamed" and cat.items[3].label == "F1")
 -- an empty category keeps its note while arranging
 local empty = { title = "Hollow", items = {} }
 table.insert(ns.data.categories, empty)
@@ -3716,6 +3759,1161 @@ login()
 runNextFrame()
 check("whats new: so the popup shows again", CharadesWhatsNewPopup.shown)
 CharadesWhatsNewPopup:Hide()
+end)()
+
+-- The editor saves a selected item as you go; Revert puts it back
+;(function()
+closePopup()
+local realGetTime = GetTime
+local now = 12000
+GetTime = function() return now end
+local saved = ns.data.categories[1]
+local cat = { title = "Saving", items = { { label = "One", action = "/wave" }, { label = "Two", action = "/bow" } } }
+ns.data.categories[1] = cat
+ns.OpenEditor()
+ns.RefreshAll()
+local ed = ns.editor
+local catRow
+for _, r in ipairs(ed.categoryRows) do if r.categoryIndex == 1 then catRow = r end end
+catRow.scripts.OnClick(catRow)
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+local function typeInto(input, text) input:SetText(text); input.scripts.OnTextChanged(input, true) end
+local function wait(seconds) now = now + seconds; ed.autosaver.scripts.OnUpdate(ed.autosaver, seconds) end
+typeInto(ed.labelInput, "Hello")
+check("autosave: not at once while typing", cat.items[1].label == "One" and ed.revertButton.enabled == true)
+wait(0.5)
+check("autosave: not before the pause is over", cat.items[1].label == "One")
+wait(0.5)
+check("autosave: shortly after typing stops", cat.items[1].label == "Hello" and ed.status.text == "Saved.")
+typeInto(ed.actionInput, "/cheer")
+ed.actionInput.scripts.OnEditFocusLost(ed.actionInput)
+check("autosave: leaving the field saves at once", cat.items[1].action == "/cheer")
+typeInto(ed.actionInput, "")
+ed.actionInput.scripts.OnEnterPressed(ed.actionInput)
+check("autosave: an empty action is not saved", cat.items[1].action == "/cheer" and ed.status.text:find("needs an action", 1, true) ~= nil)
+typeInto(ed.actionInput, "/bow")
+ed.actionInput.scripts.OnEnterPressed(ed.actionInput)
+check("autosave: an action already in the category is not saved", cat.items[1].action == "/cheer" and ed.status.text:find("already", 1, true) ~= nil)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("Revert: the item as it was when selected", cat.items[1].label == "One" and cat.items[1].action == "/wave" and ed.labelInput.text == "One"
+    and ed.actionInput.text == "/wave" and ed.status.text == "Reverted." and ed.revertButton.enabled == false)
+-- a change still waiting is saved before another item is selected
+typeInto(ed.labelInput, "Uno")
+ed.itemRows[2].scripts.OnClick(ed.itemRows[2], "LeftButton")
+check("autosave: selecting another item keeps the change", cat.items[1].label == "Uno" and ed.labelInput.text == "Two")
+-- Done in the Edit action window saves a selected item at once
+ed.expandButton.scripts.OnClick(ed.expandButton)
+CharadesActionEditor.input:SetText("/bow\n/wave")
+CharadesActionEditor.doneButton.scripts.OnClick(CharadesActionEditor.doneButton)
+check("autosave: Done saves the selected item", cat.items[2].action == "/bow; /wave")
+-- New item: created by itself as soon as it has an action, then selected
+ed.clearButton.scripts.OnClick(ed.clearButton)
+check("New item: Revert off", ed.revertButton.enabled == false)
+typeInto(ed.labelInput, "Only a name"); wait(3)
+check("New item: a name alone creates nothing", #cat.items == 2 and ed.status.text:find("Type an action", 1, true) == 1)
+typeInto(ed.actionInput, "/dance"); wait(2)
+check("New item: a half-typed action waits longer", #cat.items == 2)
+wait(1)
+check("New item: created after the pause, and selected", #cat.items == 3 and cat.items[3].action == "/dance" and cat.items[3].label == "Only a name"
+    and ed.status.text:find("Created", 1, true) == 1)
+typeInto(ed.labelInput, "Dancing"); wait(1)
+check("New item: further changes save into it", #cat.items == 3 and cat.items[3].label == "Dancing")
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("New item: Revert goes back to how it was created", cat.items[3].label == "Only a name")
+ed.clearButton.scripts.OnClick(ed.clearButton)
+typeInto(ed.actionInput, "/dance")
+ed.actionInput.scripts.OnEnterPressed(ed.actionInput)
+check("New item: an action already in the category is not created", #cat.items == 3 and ed.status.text:find("Not created", 1, true) ~= nil)
+ed.actionInput:SetText("")
+ed.actionInput:SetText("")
+-- a refused change keeps the item selected, with its error, and Revert on
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+typeInto(ed.actionInput, "/bow; /wave")
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+check("refused: another item is not selected over it", ed.labelInput.text == "Uno" and ed.status.text:find("already", 1, true) ~= nil and ed.revertButton.enabled == true)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("refused: Revert brings the item back", ed.actionInput.text == "/wave")
+-- selected again: Revert still goes back to the first time
+typeInto(ed.labelInput, "Eins"); wait(1)
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("reselected: Revert goes back to how it was first", cat.items[1].label == "Uno")
+-- favorites are actions: a changed action takes its favorite along, in its place, unless another
+-- item still has the old action
+do
+  ed.clearButton.scripts.OnClick(ed.clearButton)
+  local a1, a2 = cat.items[1].action, cat.items[2].action
+  cat.items[1].action, cat.items[2].action = "/fa", "/fb"
+  ns.data.favorites = { "/fa", "/fb" }
+  ns.RefreshAll()
+  ed.itemRows[2].scripts.OnClick(ed.itemRows[2], "LeftButton")
+  ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+  typeInto(ed.actionInput, "/fc"); wait(1)
+  check("favorites: a changed action takes its favorite along, in its place", ns.data.favorites[1] == "/fc" and ns.data.favorites[2] == "/fb" and #ns.data.favorites == 2)
+  ed.revertButton.scripts.OnClick(ed.revertButton)
+  check("favorites: Revert takes it back", ns.data.favorites[1] == "/fa" and ns.data.favorites[2] == "/fb")
+  ns.data.favorites = { "/fa", "/fz" }
+  typeInto(ed.actionInput, "/fz"); wait(1)
+  check("favorites: onto an action that is a favorite already, no double", #ns.data.favorites == 1 and ns.data.favorites[1] == "/fz")
+  ed.revertButton.scripts.OnClick(ed.revertButton)
+  local elsewhere = { title = "Elsewhere", items = { { label = "Same", action = "/fa" } } }
+  table.insert(ns.data.categories, elsewhere)
+  ns.data.favorites = { "/fa" }
+  typeInto(ed.actionInput, "/fc"); wait(1)
+  check("favorites: another item still has the old action, the favorite stays", #ns.data.favorites == 1 and ns.data.favorites[1] == "/fa")
+  ed.revertButton.scripts.OnClick(ed.revertButton)
+  table.remove(ns.data.categories)
+  ed.clearButton.scripts.OnClick(ed.clearButton)
+  cat.items[1].action, cat.items[2].action = a1, a2
+  ns.data.favorites = { "/wave", "/roar" }
+  ns.RefreshAll()
+  ed.itemRows[2].scripts.OnClick(ed.itemRows[2], "LeftButton")
+  ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+end
+-- a waiting change goes with a deleted item
+typeInto(ed.actionInput, "/wav")
+ed.itemRows[1].deleteButton.scripts.OnClick(ed.itemRows[1].deleteButton)
+check("delete: a waiting change goes with it", ns.data.favorites[1] == "/wave" and #cat.items == 2 and ed.revertButton.enabled == false)
+-- a category click saves into the item's own category first
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+typeInto(ed.labelInput, "Kept")
+local favRow
+for _, r in ipairs(ed.categoryRows) do if r.categoryIndex == 0 then favRow = r end end
+favRow.scripts.OnClick(favRow)
+check("category click: the waiting change is saved first", cat.items[1].label == "Kept")
+catRow.scripts.OnClick(catRow)
+-- the category replaced (Restore and the like): the selection goes, typing changes nothing
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+local realReset = ns.ResetCategory
+ns.ResetCategory = function(index) ns.data.categories[index] = { title = "Restored", items = { { label = "R", action = "/roar" } } } return true end
+StaticPopupDialogs.CHARADES_RESET_CATEGORY.OnAccept(nil, ns.data.categories[1])
+ns.ResetCategory = realReset
+check("restored category: the form is emptied", ed.revertButton.enabled == false and ed.labelInput.text == "")
+-- Edit action: too long is not taken
+ns.data.categories[1] = cat
+ns.RefreshAll()
+catRow.scripts.OnClick(catRow)
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+local before = cat.items[1].action
+ed.expandButton.scripts.OnClick(ed.expandButton)
+CharadesActionEditor.input:SetText(string.rep("/wave\n", 140))
+CharadesActionEditor.doneButton.scripts.OnClick(CharadesActionEditor.doneButton)
+check("Edit action: too long stays in the window", CharadesActionEditor.shown and cat.items[1].action == before
+    and CharadesActionEditor.hint.text:find("shorten", 1, true) ~= nil)
+CharadesActionEditor.cancelButton.scripts.OnClick(CharadesActionEditor.cancelButton)
+-- refused by the saver itself (after the pause): still blocks another selection
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+typeInto(ed.actionInput, cat.items[2].action); wait(1)
+ed.itemRows[2].scripts.OnClick(ed.itemRows[2], "LeftButton")
+check("refused after the pause: still the same item", ed.labelInput.text == cat.items[1].label and ed.status.text:find("already", 1, true) ~= nil)
+-- Done refused keeps the Edit action window
+ed.revertButton.scripts.OnClick(ed.revertButton)
+local fieldBefore = ed.actionInput.text
+ed.expandButton.scripts.OnClick(ed.expandButton)
+CharadesActionEditor.input:SetText(cat.items[2].action)
+CharadesActionEditor.doneButton.scripts.OnClick(CharadesActionEditor.doneButton)
+check("Done refused: the window keeps the action, the field stays", CharadesActionEditor.shown
+    and CharadesActionEditor.hint.text:find("already in the category", 1, true) ~= nil and ed.actionInput.text == fieldBefore)
+CharadesActionEditor.cancelButton.scripts.OnClick(CharadesActionEditor.cancelButton)
+-- starring the selected item: its favorite follows its action
+ns.data.favorites = {}
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ed.itemRows[1].favorite.scripts.OnClick(ed.itemRows[1].favorite)
+typeInto(ed.actionInput, "/flex"); wait(1)
+check("starred while selected: the favorite follows", ns.data.favorites[1] == "/flex")
+-- deleting another item keeps the selection
+local selectedLabel = ed.labelInput.text
+ed.itemRows[2].deleteButton.scripts.OnClick(ed.itemRows[2].deleteButton)
+check("deleting another item keeps the selection", ed.labelInput.text == selectedLabel and ed.revertButton.enabled ~= nil and ed.labelInput.text ~= "")
+-- restoring the built-in categories: built-in ones are replaced, own ones stay
+local realRestore = ns.RestoreBuiltInCategories
+ns.RestoreBuiltInCategories = function()
+  for index, category in ipairs(ns.data.categories) do
+    if category.defaultId then ns.data.categories[index] = { title = category.title, defaultId = category.defaultId, items = {} } end
+  end
+end
+typeInto(ed.labelInput, "Typed before restore")
+StaticPopupDialogs.CHARADES_RESTORE_BUILTIN.OnAccept()
+check("restore built-in: a selection in an own category stays, saved", ed.labelInput.text == "Typed before restore" and cat.items[1].label == "Typed before restore")
+cat.defaultId = "test-builtin"
+typeInto(ed.labelInput, "Typed in a built-in")
+StaticPopupDialogs.CHARADES_RESTORE_BUILTIN.OnAccept()
+check("restore built-in: a selection in a replaced one goes, unsaved", ed.revertButton.enabled == false and ed.labelInput.text == "" and cat.items[1].label == "Typed before restore")
+ns.RestoreBuiltInCategories = realRestore
+cat.defaultId = nil
+ns.data.categories[1] = cat
+ns.RefreshAll()
+catRow.scripts.OnClick(catRow)
+-- a long label (imports allow 60) is not cut by selecting and leaving the item
+cat.items[1].label = string.rep("L", 50)
+ns.RefreshAll()
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ed.itemRows[2].scripts.OnClick(ed.itemRows[2], "LeftButton")
+check("a 50-letter label stays whole", cat.items[1].label == string.rep("L", 50))
+-- a favorite made by dragging the selected item onto Favorites follows its action
+ns.data.favorites = {}
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+table.insert(ns.data.favorites, cat.items[1].action)
+ns.RefreshAll()
+typeInto(ed.actionInput, "/salute"); wait(1)
+check("a favorite added elsewhere follows the selected item's action", ns.data.favorites[1] == "/salute")
+-- an emptied action: the name is still saved, the action kept
+typeInto(ed.labelInput, "Named anyway"); typeInto(ed.actionInput, ""); wait(1)
+check("emptied action: the name is saved, the action kept", cat.items[1].label == "Named anyway" and cat.items[1].action == "/salute")
+ed.actionInput:SetText("/salute")
+-- a new item does not take over the favorite of another item with the same action elsewhere
+ns.data.favorites = { "/wave" }
+ed.clearButton.scripts.OnClick(ed.clearButton)
+typeInto(ed.actionInput, "/wave"); wait(3)
+local created = cat.items[#cat.items]
+check("new item: created", created.action == "/wave")
+typeInto(ed.actionInput, "/kneel"); wait(1)
+-- the icon picker stays open while a new item is created from the form
+ed.clearButton.scripts.OnClick(ed.clearButton)
+typeInto(ed.actionInput, "/picked")
+ed.itemIconButton.scripts.OnClick(ed.itemIconButton, "LeftButton")
+wait(3)
+check("new item: the icon picker stays open when it is created", cat.items[#cat.items].action == "/picked" and CharadesIconPicker.shown)
+ns.CloseIconPicker()
+table.remove(cat.items); ns.RefreshAll()
+-- the category's icon picker stays open when an item is selected
+ed.categoryIconButton.scripts.OnClick(ed.categoryIconButton, "LeftButton")
+ed.itemRows[2].scripts.OnClick(ed.itemRows[2], "LeftButton")
+check("the category icon picker stays open when an item is selected", CharadesIconPicker.shown)
+ns.CloseIconPicker()
+ed.clearButton.scripts.OnClick(ed.clearButton)
+-- a new form refused (action taken) blocks a row click
+ed.clearButton.scripts.OnClick(ed.clearButton)
+typeInto(ed.actionInput, "/kneel")
+local itemCount = #cat.items
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+check("new form refused: no other item selected over it", ed.actionInput.text == "/kneel" and ed.labelInput.text == "" and #cat.items == itemCount
+    and ed.status.text:find("Not created", 1, true) ~= nil)
+-- Edit action on a new form: the typed name goes with the item Done creates
+typeInto(ed.actionInput, "")
+typeInto(ed.labelInput, "From the window")
+ed.expandButton.scripts.OnClick(ed.expandButton)
+CharadesActionEditor.input:SetText("/cheer\n/clap")
+CharadesActionEditor.doneButton.scripts.OnClick(CharadesActionEditor.doneButton)
+check("new form, Edit action Done: created with the typed name", #cat.items == itemCount + 1 and cat.items[#cat.items].label == "From the window"
+    and cat.items[#cat.items].action == "/cheer; /clap")
+-- a dialog about the item's category holds the waiting change until it is answered
+typeInto(ed.labelInput, "Held")
+local catRowNow
+for _, r in ipairs(ed.categoryRows) do if r.categoryIndex == 1 then catRowNow = r end end
+popup = nil
+local realFindDefault = ns.FindDefaultCategory
+ns.FindDefaultCategory = function() return {} end
+cat.defaultId = "test-builtin"
+ed.resetCategoryButton.scripts.OnClick(ed.resetCategoryButton)
+wait(2)
+check("Restore dialog open: the change waits", popup and popup.name == "CHARADES_RESET_CATEGORY" and cat.items[#cat.items].label == "From the window")
+StaticPopupDialogs.CHARADES_RESET_CATEGORY.OnHide()
+wait(1)
+check("Restore answered No: the held change saves after the pause", cat.items[#cat.items].label == "Held")
+-- a new item typed in a category being restored goes with the restore
+ed.clearButton.scripts.OnClick(ed.clearButton)
+typeInto(ed.actionInput, "/pray")
+popup = nil
+ed.resetCategoryButton.scripts.OnClick(ed.resetCategoryButton)
+wait(3)
+check("new form, Restore open: not created meanwhile", popup and popup.name == "CHARADES_RESET_CATEGORY" and cat.items[#cat.items].action ~= "/pray")
+local restoredTo
+local realReset2 = ns.ResetCategory
+ns.ResetCategory = function(index) restoredTo = { title = "Restored", defaultId = "test-builtin", items = { { label = "R", action = "/roar" } } }; ns.data.categories[index] = restoredTo; return true end
+StaticPopupDialogs.CHARADES_RESET_CATEGORY.OnAccept(nil, popup.data)
+StaticPopupDialogs.CHARADES_RESET_CATEGORY.OnHide()
+wait(3)
+check("new form, Restore Yes: the restored category gets no new item", #restoredTo.items == 1 and ed.actionInput.text == "")
+ns.ResetCategory = realReset2
+ns.data.categories[1] = cat
+ns.RefreshAll()
+catRow.scripts.OnClick(catRow)
+ns.FindDefaultCategory = realFindDefault
+cat.defaultId = nil
+-- the "?" on a new form with a half-typed action: nothing is created while the window is open
+ed.clearButton.scripts.OnClick(ed.clearButton)
+local countNow = #cat.items
+typeInto(ed.actionInput, "/s")
+ed.helpButton.scripts.OnClick(ed.helpButton)
+wait(3)
+check("\"?\" on a new form: nothing created while open", #cat.items == countNow and CharadesActionEditor.shown)
+CharadesActionEditor:Hide()
+wait(3)
+check("\"?\" closed: the new form waits for the timer again", #cat.items == countNow + 1 and cat.items[#cat.items].action == "/s")
+table.remove(cat.items); ns.RefreshAll()
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+-- both fields emptied to be typed again: the name stays
+local nameKept = cat.items[1].label
+typeInto(ed.labelInput, ""); typeInto(ed.actionInput, ""); wait(1)
+check("both emptied: the name and the action stay", cat.items[1].label == nameKept and cat.items[1].action ~= "")
+ed.revertButton.scripts.OnClick(ed.revertButton)
+-- a dialog that held nothing does not retry a refused change when it closes
+typeInto(ed.actionInput, cat.items[2].action); ed.actionInput.scripts.OnEnterPressed(ed.actionInput)
+ed.status:SetText("probe")
+StaticPopupDialogs.CHARADES_RESET.OnHide(); wait(3)
+check("a dialog that held nothing: no retry when it closes", ed.status.text == "probe")
+ed.revertButton.scripts.OnClick(ed.revertButton)
+-- the selected category's row clicked while its new name waits: the field keeps the new name
+local catTitle = cat.title
+ed.categoryInput:SetText(catTitle .. " B"); ed.categoryInput.scripts.OnTextChanged(ed.categoryInput, true)
+catRow.scripts.OnClick(catRow)
+check("own row clicked: the name is saved and stays in the field", cat.title == catTitle .. " B" and ed.categoryInput.text == catTitle .. " B")
+cat.title = catTitle; ns.RefreshAll(); catRow.scripts.OnClick(catRow)
+-- Restore that restores nothing keeps a new item being typed
+ed.clearButton.scripts.OnClick(ed.clearButton)
+typeInto(ed.actionInput, "/ponder")
+local realReset3 = ns.ResetCategory
+ns.ResetCategory = function() return false end
+StaticPopupDialogs.CHARADES_RESET_CATEGORY.OnAccept(nil, cat)
+ns.ResetCategory = realReset3
+check("Restore that restores nothing: the new form stays", ed.actionInput.text == "/ponder")
+-- the Edit action window opened for a selected item does not hold a new item typed later
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+table.remove(cat.items); ns.RefreshAll() -- (the "/ponder" left above, created by that click)
+ed.expandButton.scripts.OnClick(ed.expandButton)
+ed.clearButton.scripts.OnClick(ed.clearButton)
+local countOther = #cat.items
+typeInto(ed.actionInput, "/ponder2"); wait(3)
+check("window for another item: a new item is created as usual", #cat.items == countOther + 1)
+CharadesActionEditor:Hide()
+table.remove(cat.items); ns.RefreshAll(); catRow.scripts.OnClick(catRow)
+-- the "?" only raising a window already open (with a draft of its own) holds nothing
+SlashCmdList.CHARADES("actions")
+CharadesActionEditor.input:SetText("/bow")
+ed.clearButton.scripts.OnClick(ed.clearButton)
+typeInto(ed.actionInput, "/ponder3")
+ed.helpButton.scripts.OnClick(ed.helpButton)
+CharadesActionEditor:Hide(); wait(3)
+check("\"?\" that only raised the window: a new item is still created", #cat.items == countOther + 1 and cat.items[#cat.items].action == "/ponder3")
+table.remove(cat.items); ns.RefreshAll(); catRow.scripts.OnClick(catRow)
+ed.clearButton.scripts.OnClick(ed.clearButton)
+typeInto(ed.actionInput, "/ponder")
+-- closing the options while the Edit action window waits for a new item: created once it closes
+ed.helpButton.scripts.OnClick(ed.helpButton)
+local beforeHide = #cat.items
+ed:Hide()
+check("options closed while the window waits: not created yet", #cat.items == beforeHide)
+CharadesActionEditor:Hide(); wait(3)
+check("options closed, window closed: the new item is created", #cat.items == beforeHide + 1 and cat.items[#cat.items].action == "/ponder")
+table.remove(cat.items)
+ns.OpenEditor(); ns.RefreshAll(); catRow.scripts.OnClick(catRow)
+-- Delete on another category's row: that one shows selected while asked; a new item waits
+local other = { title = "Other", items = {} }
+table.insert(ns.data.categories, 2, other)
+ns.RefreshAll()
+catRow.scripts.OnClick(catRow)
+popup = nil
+for _, r in ipairs(ed.categoryRows) do if r.categoryIndex == 2 then r.delete.scripts.OnClick(r.delete) end end
+check("Delete on another row: it shows selected", ed.categoryInput.text == "Other" and popup and popup.name == "CHARADES_DELETE_CATEGORY")
+local catCount = #cat.items
+typeInto(ed.actionInput, "/cower"); wait(3)
+check("Delete asked: a new item typed meanwhile waits for the answer", #other.items == 0 and #cat.items == catCount)
+StaticPopupDialogs.CHARADES_DELETE_CATEGORY.OnAccept(nil, popup.data)
+closePopup(); wait(3)
+check("Delete answered: it goes with the category", ns.data.categories[2] ~= other and #cat.items == catCount and ed.actionInput.text == "")
+ns.RefreshAll(); catRow.scripts.OnClick(catRow)
+-- the Edit action window and a dialog: the new item waits for both
+ed.clearButton.scripts.OnClick(ed.clearButton)
+typeInto(ed.actionInput, "/s")
+local countHeld = #cat.items
+ed.helpButton.scripts.OnClick(ed.helpButton)
+cat.defaultId = "test-builtin"
+ed.restoreBuiltInButton.scripts.OnClick(ed.restoreBuiltInButton)
+closePopup(); wait(3)
+cat.defaultId = nil
+check("two holders: the window still holds after the dialog closes", #cat.items == countHeld)
+CharadesActionEditor:Hide(); wait(3)
+check("two holders: released when both are gone", #cat.items == countHeld + 1)
+table.remove(cat.items); ns.RefreshAll(); catRow.scripts.OnClick(catRow)
+-- a dialog that cannot be shown holds nothing
+local realShow = StaticPopup_Show
+StaticPopup_Show = function() return nil end
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+local labelBefore = cat.items[1].label
+typeInto(ed.labelInput, "Not held")
+ed.restoreBuiltInButton.scripts.OnClick(ed.restoreBuiltInButton)
+wait(1)
+check("dialog not shown: the change saves as usual", cat.items[1].label == "Not held")
+StaticPopup_Show = realShow
+cat.items[1].label = labelBefore; ns.RefreshAll()
+-- a dialog about other categories (the built-in ones; this one is own) does not stop saving here
+ed.restoreBuiltInButton.scripts.OnClick(ed.restoreBuiltInButton)
+typeInto(ed.labelInput, "Saved meanwhile"); wait(1)
+check("a dialog about other categories: saving goes on", popup and popup.name == "CHARADES_RESTORE_BUILTIN" and cat.items[1].label == "Saved meanwhile")
+cat.defaultId = "test-builtin"
+typeInto(ed.labelInput, "Waits"); wait(1)
+check("the same dialog, now about this category: it waits", cat.items[1].label == "Saved meanwhile")
+cat.defaultId = nil
+closePopup()
+cat.items[1].label = labelBefore; ns.RefreshAll()
+ns.RefreshAll(); catRow.scripts.OnClick(catRow)
+-- the row's Delete saves the change first; the name field empties with the category
+local nameBefore = cat.title
+popup = nil
+catRowNow.delete.scripts.OnClick(catRowNow.delete)
+check("row Delete: the waiting change is saved before the dialog", popup and popup.name == "CHARADES_DELETE_CATEGORY" and cat.items[#cat.items].label == "Held")
+StaticPopupDialogs.CHARADES_DELETE_CATEGORY.OnAccept(nil, popup.data)
+check("deleted category: the name field empties", ed.categoryInput.text == "" and ed.revertButton.enabled == false)
+table.insert(ns.data.categories, 1, cat)
+ns.RefreshAll()
+catRow.scripts.OnClick(catRow)
+check("category name: shown again", ed.categoryInput.text == nameBefore)
+local second = { title = "Second", items = {} }
+table.insert(ns.data.categories, 2, second)
+ns.RefreshAll()
+ed.categoryInput:SetText(nameBefore .. " 2"); ed.categoryInput.scripts.OnTextChanged(ed.categoryInput, true)
+for _, r in ipairs(ed.categoryRows) do if r.categoryIndex == 2 then r.up.scripts.OnClick(r.up) end end
+check("category name: a name typed is saved before another row's arrow selects that one", cat.title == nameBefore .. " 2" and ed.categoryInput.text == "Second"
+    and ns.data.categories[1] == second)
+table.remove(ns.data.categories, 1)
+ns.RefreshAll()
+cat.title = nameBefore
+ns.data.favorites = {}
+GetTime = realGetTime
+ns.data.categories[1] = saved
+ns.RefreshAll()
+end)()
+
+-- Favorites in the editor: a selected favorite edits all items with its action, and itself
+;(function()
+local realGetTime = GetTime
+local now = 15000
+GetTime = function() return now end
+local savedCategories, savedFavorites = ns.data.categories, ns.data.favorites
+local wa = { label = "Wave A", action = "/wave", icon = 136243 }
+local da = { label = "Dance A", action = "/dance" }
+local ra = { label = "Roar A", action = "/roar" }
+local wb = { label = "Hi B", action = "/wave" }
+local jc = { label = "Jump C", action = "/jump" }
+local sc = { label = "Sit C", action = "/sit" }
+local A = { title = "A", items = { wa, da, ra } }
+local B = { title = "B", items = { wb } }
+local C = { title = "C", items = { jc, sc } }
+ns.data.categories = { A, B, C }
+ns.data.favorites = { "/wave", "/ghost", "/dance", "/sit" }
+ns.OpenEditor()
+ns.RefreshAll()
+local ed = ns.editor
+local function typeInto(input, text) input:SetText(text); input.scripts.OnTextChanged(input, true) end
+local function wait(seconds) now = now + seconds; ed.autosaver.scripts.OnUpdate(ed.autosaver, seconds) end
+local function row(categoryIndex) for _, r in ipairs(ed.categoryRows) do if r.categoryIndex == categoryIndex then return r end end end
+row(0).scripts.OnClick(row(0))
+check("favorites: no form until a favorite is selected, no New item", not ed.actionInput.shown and not ed.clearButton.shown)
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+check("favorites: a click shows the favorite in the form", ed.actionInput.shown and ed.labelInput.text == "Wave A" and ed.actionInput.text == "/wave"
+  and ed.itemRows[1].selected.shown and ed.status.text:find("2 items", 1, true) ~= nil and not ed.clearButton.shown)
+typeInto(ed.labelInput, "Waving"); wait(1)
+check("favorites: a name goes to all its items", wa.label == "Waving" and wb.label == "Waving" and ed.status.text:find("2 items", 1, true) ~= nil)
+typeInto(ed.actionInput, "/wave2"); wait(1)
+check("favorites: an action goes to all its items and the favorite, in its place", wa.action == "/wave2" and wb.action == "/wave2" and ns.data.favorites[1] == "/wave2"
+  and #ns.data.favorites == 4)
+check("favorites: what was not changed stays each item's own", wa.icon == 136243 and (wb.icon or false) == false)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("favorites: Revert puts every item and the favorite back", wa.label == "Wave A" and wb.label == "Hi B" and wa.action == "/wave" and wb.action == "/wave"
+  and ns.data.favorites[1] == "/wave" and ed.revertButton.enabled == false)
+-- refused: an item of another action has it in one of the categories
+typeInto(ed.actionInput, "/roar"); ed.actionInput.scripts.OnEnterPressed(ed.actionInput)
+check("favorites: refused when a category of its items has the action", wa.action == "/wave" and ed.status.text:find("already in \"A\"", 1, true) ~= nil
+  and ed.revertButton.enabled == true)
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+check("favorites: a refused change keeps the favorite selected", ed.actionInput.text == "/roar" and ed.itemRows[1].selected.shown)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+-- another favorite's action: refused (two favorites do not become one)
+typeInto(ed.actionInput, "/sit"); wait(1)
+check("favorites: another favorite's action is refused", wa.action == "/wave" and #ns.data.favorites == 4 and ed.status.text:find("already a favorite", 1, true) ~= nil)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+-- no icon (right-click) goes to every item, even when the first one had none to lose
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+wa.icon = false; wb.icon = 136243
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ed.itemIconButton.scripts.OnClick(ed.itemIconButton, "RightButton")
+check("favorites: no icon goes to every item", (wb.icon or false) == false)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("favorites: Revert brings each item's icon back", wb.icon == 136243 and (wa.icon or false) == false)
+wa.icon = 136243; wb.icon = nil
+-- a change waits while Restore built-in asks about a category of its items, and goes if they are replaced
+A.defaultId = "test-a"
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ed.restoreBuiltInButton.scripts.OnClick(ed.restoreBuiltInButton)
+typeInto(ed.labelInput, "Held wave")
+wait(1)
+check("favorites: waits while Restore built-in asks", wa.label == "Wave A")
+local realRestore = ns.RestoreBuiltInCategories
+ns.RestoreBuiltInCategories = function() A = { title = "A", defaultId = "test-a", items = { { label = "Wave A", action = "/wave" } } }; ns.data.categories[1] = A end
+StaticPopupDialogs.CHARADES_RESTORE_BUILTIN.OnAccept()
+closePopup(); wait(1)
+ns.RestoreBuiltInCategories = realRestore
+check("favorites: its items replaced, the selection goes unsaved", not ed.actionInput.shown and wb.label == "Hi B")
+ns.data.categories[1] = { title = "A", items = { wa, da, ra } }; A = ns.data.categories[1]
+ns.RefreshAll()
+-- a favorite without an item: only its action
+ed.itemRows[2].scripts.OnClick(ed.itemRows[2], "LeftButton")
+check("favorites: without an item only the action shows", ed.actionInput.shown and not ed.labelInput.shown and not ed.itemIconButton.shown
+  and ed.status.text:find("no item", 1, true) ~= nil)
+typeInto(ed.actionInput, "/ghost2"); wait(1)
+check("favorites: without an item, its action changes", ns.data.favorites[2] == "/ghost2")
+typeInto(ed.actionInput, "/jump"); wait(1)
+check("favorites: another item's action is refused, also without items of its own", ns.data.favorites[2] == "/ghost2" and ed.status.text:find("already in \"C\"", 1, true) ~= nil)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("favorites: Revert takes it back to its old action", ns.data.favorites[2] == "/ghost" and jc.action == "/jump")
+-- a pause on a half-typed action that another item has ties nothing: refused, then typed on
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+typeInto(ed.actionInput, "/jump"); wait(1)
+typeInto(ed.actionInput, "/jumping"); wait(1)
+check("favorites: a pause on another item's action ties nothing", jc.action == "/jump" and wa.action == "/jumping" and wb.action == "/jumping")
+ed.revertButton.scripts.OnClick(ed.revertButton)
+-- a change typed while a dialog asks about a category of its items goes when another favorite is chosen
+A.defaultId = "test-a"
+ed.restoreBuiltInButton.scripts.OnClick(ed.restoreBuiltInButton)
+typeInto(ed.labelInput, "Asked")
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+check("favorites: a change held by a dialog waits, and keeps the favorite selected", wa.label == "Wave A" and wb.label == "Hi B"
+  and ed.labelInput.text == "Asked" and ed.status.text:find("Waits", 1, true) == 1)
+ed.labelInput.scripts.OnEnterPressed(ed.labelInput)
+check("favorites: Enter does not save it while the dialog asks", wa.label == "Wave A")
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("favorites: Revert waits for the dialog too", ed.labelInput.text == "Asked" and ed.status.text:find("Waits", 1, true) == 1)
+closePopup(); wait(1)
+check("favorites: answered, it is saved", wa.label == "Asked" and wb.label == "Asked")
+ed.revertButton.scripts.OnClick(ed.revertButton)
+A.defaultId = nil
+-- an item with the favorite's action comes (a restore, an import): the selection goes, the item untouched
+ed.itemRows[2].scripts.OnClick(ed.itemRows[2], "LeftButton")
+local arrived = { label = "Ghost C", action = "/ghost", icon = 136243 }
+table.insert(C.items, arrived); ns.RefreshAll()
+check("favorites: an item with its action arrives, the selection goes", not ed.actionInput.shown and arrived.label == "Ghost C" and arrived.icon == 136243)
+table.remove(C.items)
+-- a letter typed and deleted again changes no item's name
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+typeInto(ed.labelInput, "Wave Ax"); typeInto(ed.labelInput, "Wave A"); wait(1)
+check("favorites: the name typed back as it was changes nothing", wa.label == "Wave A" and wb.label == "Hi B")
+-- renamed, then the old action becomes a favorite again elsewhere: Revert does what it can, then is off
+typeInto(ed.actionInput, "/wave3"); wait(1)
+table.insert(ns.data.favorites, "/wave"); ns.RefreshAll()
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("favorites: a partial Revert keeps the action, says why, and is off", wa.action == "/wave3" and wb.action == "/wave3" and ed.revertButton.enabled == false
+  and ed.status.text:find("another favorite", 1, true) ~= nil)
+wa.action, wb.action = "/wave", "/wave"
+table.remove(ns.data.favorites)
+for i, v in ipairs(ns.data.favorites) do if v == "/wave3" then ns.data.favorites[i] = "/wave" end end
+ns.RefreshAll()
+-- another item becomes the first (categories reordered): nothing is saved, Revert stays off
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ns.data.categories[1], ns.data.categories[2] = ns.data.categories[2], ns.data.categories[1]
+ns.RefreshAll()
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+check("favorites: a reorder saves nothing into its items", wa.label == "Wave A" and wb.label == "Hi B" and wb.icon == nil)
+ns.data.categories[1], ns.data.categories[2] = ns.data.categories[2], ns.data.categories[1]
+ns.RefreshAll()
+-- Done after selecting another favorite and coming back
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+ed.expandButton.scripts.OnClick(ed.expandButton)
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+CharadesActionEditor.input:SetText("/dance")
+CharadesActionEditor.doneButton.scripts.OnClick(CharadesActionEditor.doneButton)
+check("favorites: Done works for the same favorite selected again", not CharadesActionEditor.shown)
+-- another profile with the same favorite (no items): the selection goes
+ed.itemRows[2].scripts.OnClick(ed.itemRows[2], "LeftButton")
+local profileData = ns.data
+ns.data = { version = profileData.version, categories = {}, favorites = { "/wave", "/ghost", "/dance", "/sit" }, recent = {} }
+ns.RefreshAll()
+check("favorites: another profile, the selection goes", not ed.actionInput.shown)
+ns.data = profileData
+ns.RefreshAll()
+-- a category deleted while a favorite is selected: one with no items there stays, with Revert
+local D = { title = "D", items = { { label = "Other D", action = "/other" } } }
+table.insert(ns.data.categories, D); ns.RefreshAll()
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+typeInto(ed.labelInput, "Dance kept"); wait(1)
+StaticPopupDialogs.CHARADES_DELETE_CATEGORY.OnAccept(nil, D); closePopup()
+check("favorites: another category deleted, the selection stays", ed.actionInput.shown and ed.labelInput.text == "Dance kept" and ed.revertButton.enabled == true)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("favorites: and Revert still works", da.label == "Dance A")
+-- one with items in the deleted category goes, unsaved
+local E = { title = "E", items = { { label = "Dance E", action = "/dance" } } }
+table.insert(ns.data.categories, E); ns.RefreshAll()
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+typeInto(ed.labelInput, "Not saved")
+StaticPopupDialogs.CHARADES_DELETE_CATEGORY.OnAccept(nil, E); closePopup(); wait(1)
+check("favorites: its category deleted, the selection goes unsaved", not ed.actionInput.shown and da.label == "Dance A")
+-- Revert when another item has the old action now: the action stays
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+typeInto(ed.actionInput, "/dance9"); wait(1)
+table.insert(C.items, { label = "Dance C", action = "/dance" }); ns.RefreshAll()
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("favorites: Revert does not tie another item with the old action", da.action == "/dance9" and ed.status.text:find("action stays", 1, true) ~= nil)
+table.remove(C.items); da.action = "/dance"
+for i, v in ipairs(ns.data.favorites) do if v == "/dance9" then ns.data.favorites[i] = "/dance" end end
+ns.RefreshAll()
+-- Done for a favorite removed meanwhile says so
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+ed.expandButton.scripts.OnClick(ed.expandButton)
+ns.ToggleFavorite("/dance"); ns.RefreshAll()
+CharadesActionEditor.input:SetText("/dance")
+CharadesActionEditor.doneButton.scripts.OnClick(CharadesActionEditor.doneButton)
+check("favorites: Done for a removed favorite says it is gone", CharadesActionEditor.shown and CharadesActionEditor.hint.text:find("not selected any more", 1, true) ~= nil)
+CharadesActionEditor.cancelButton.scripts.OnClick(CharadesActionEditor.cancelButton)
+table.insert(ns.data.favorites, 3, "/dance"); ns.RefreshAll()
+-- Done while a dialog asks about a category of its items: refused, the field stays, Cancel leaves nothing waiting
+A.defaultId = "test-a"
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ed.expandButton.scripts.OnClick(ed.expandButton)
+ed.restoreBuiltInButton.scripts.OnClick(ed.restoreBuiltInButton)
+CharadesActionEditor.input:SetText("/cheer")
+CharadesActionEditor.doneButton.scripts.OnClick(CharadesActionEditor.doneButton)
+check("favorites: Done while a dialog asks is refused, the field stays", CharadesActionEditor.shown and ed.actionInput.text == "/wave"
+  and CharadesActionEditor.hint.text:find("answer it", 1, true) ~= nil)
+CharadesActionEditor.cancelButton.scripts.OnClick(CharadesActionEditor.cancelButton)
+closePopup(); wait(1)
+check("favorites: cancelled, nothing is saved after the answer", wa.action == "/wave")
+A.defaultId = nil
+-- deleting the only category with an action: a favorite's waiting change to it is saved after
+local F = { title = "F", items = { { label = "Free F", action = "/free" } } }
+table.insert(ns.data.categories, F); ns.RefreshAll()
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+typeInto(ed.actionInput, "/free")
+StaticPopupDialogs.CHARADES_DELETE_CATEGORY.OnAccept(nil, F); closePopup()
+check("favorites: an action only the deleted category had is taken", wa.action == "/free" and wb.action == "/free")
+ed.revertButton.scripts.OnClick(ed.revertButton)
+-- the icon picker closes when another favorite is selected
+ed.itemIconButton.scripts.OnClick(ed.itemIconButton, "LeftButton")
+local pickerOpen = CharadesIconPicker and CharadesIconPicker.shown
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+check("favorites: the icon picker closes on another selection", pickerOpen and not CharadesIconPicker.shown)
+-- an emptied name: each item keeps its own, the field shows it again, the status says why
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+typeInto(ed.labelInput, ""); wait(1)
+check("favorites: an emptied name keeps each item's own and says so, the field stays empty while typing", wa.label == "Wave A" and wb.label == "Hi B"
+  and ed.labelInput.text == "" and ed.status.text:find("cannot be empty", 1, true) ~= nil)
+ed.labelInput.scripts.OnEditFocusLost(ed.labelInput)
+check("favorites: left empty, the field shows the name again", ed.labelInput.text == "Wave A")
+-- an emptied name with another change: saved, and it says the names stay
+typeInto(ed.labelInput, ""); ed.itemIconButton.scripts.OnClick(ed.itemIconButton, "RightButton")
+check("favorites: an emptied name with another change says the names stay", (wa.icon or false) == false and wa.label == "Wave A" and ed.status.text:find("keeps its own", 1, true) ~= nil)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+-- deleting the row of a favorite whose change is refused: it stays, with the reason
+typeInto(ed.actionInput, "/roar"); ed.actionInput.scripts.OnEnterPressed(ed.actionInput)
+local rowCount = #ns.data.favorites
+ed.itemRows[1].deleteButton.scripts.OnClick(ed.itemRows[1].deleteButton)
+check("favorites: a refused change keeps its favorite from being removed", #ns.data.favorites == rowCount and ed.status.text:find("already in", 1, true) ~= nil)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+-- a favorite's change typed before Restore built-in is saved before the question
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+typeInto(ed.labelInput, "Before restore")
+ed.restoreBuiltInButton.scripts.OnClick(ed.restoreBuiltInButton)
+check("favorites: Restore built-in saves a favorite's change first", wb.label == "Before restore" and popup and popup.name == "CHARADES_RESTORE_BUILTIN")
+closePopup()
+ed.revertButton.scripts.OnClick(ed.revertButton)
+-- a favorite listed twice (an import): every entry follows
+table.insert(ns.data.favorites, "/wave"); ns.RefreshAll()
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+typeInto(ed.actionInput, "/wave4"); wait(1)
+check("favorites: listed twice, both entries follow", ns.data.favorites[1] == "/wave4" and ns.data.favorites[#ns.data.favorites] == "/wave4")
+ed.revertButton.scripts.OnClick(ed.revertButton)
+table.remove(ns.data.favorites); ns.RefreshAll()
+-- Edit action Done edits the favorite
+ed.itemRows[3].scripts.OnClick(ed.itemRows[3], "LeftButton")
+ed.expandButton.scripts.OnClick(ed.expandButton)
+CharadesActionEditor.input:SetText("/dance\n/cheer")
+CharadesActionEditor.doneButton.scripts.OnClick(CharadesActionEditor.doneButton)
+check("favorites: Done in Edit action saves into the favorite and its item", da.action == "/dance; /cheer" and ns.data.favorites[3] == "/dance; /cheer")
+-- a change still waiting is saved when another category is selected
+typeInto(ed.labelInput, "Dancing")
+row(1).scripts.OnClick(row(1))
+check("favorites: a waiting change is saved before leaving Favorites", da.label == "Dancing")
+-- a category's icon picker closes when Favorites is chosen
+ed.categoryIconButton.scripts.OnClick(ed.categoryIconButton, "LeftButton")
+local categoryPicker = CharadesIconPicker and CharadesIconPicker.shown
+row(0).scripts.OnClick(row(0))
+check("favorites: a category's icon picker closes in Favorites", categoryPicker and not CharadesIconPicker.shown)
+-- deleting one entry of a favorite listed twice keeps the selection
+table.insert(ns.data.favorites, "/wave"); ns.RefreshAll()
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+local duplicate = ed.itemRows[#ns.data.favorites]
+duplicate.deleteButton.scripts.OnClick(duplicate.deleteButton)
+check("favorites: one of two entries removed, the selection stays", #ns.data.favorites == 4 and ed.actionInput.shown and ed.actionInput.text == "/wave"
+  and ed.itemRows[1].selected.shown)
+-- Revert when its items changed meanwhile: nothing is reverted, the selection goes
+typeInto(ed.labelInput, "Unsaved")
+local newcomer = { label = "New C", action = "/wave" }
+table.insert(C.items, newcomer)
+ed.revertButton.scripts.OnClick(ed.revertButton)
+check("favorites: Revert after its items changed reverts nothing", not ed.actionInput.shown and wa.label == "Wave A" and newcomer.label == "New C"
+  and ed.status.text:find("nothing was reverted", 1, true) ~= nil)
+table.remove(C.items); ns.RefreshAll()
+-- removed elsewhere while selected: the form empties
+row(0).scripts.OnClick(row(0))
+ed.itemRows[1].scripts.OnClick(ed.itemRows[1], "LeftButton")
+ns.ToggleFavorite("/wave"); ns.RefreshAll()
+check("favorites: removed elsewhere, the form empties", not ed.actionInput.shown and ed.revertButton.enabled == false)
+-- removing the selected favorite here: its items stay, what was typed for them is saved
+local sitRow = ed.itemRows[IndexOfList(ns.data.favorites, "/sit")]
+sitRow.scripts.OnClick(sitRow, "LeftButton")
+local selectedAction = ed.actionInput.text
+typeInto(ed.labelInput, "Kept too")
+sitRow.deleteButton.scripts.OnClick(sitRow.deleteButton)
+wait(1)
+local labelled = false
+for _, c in ipairs(ns.data.categories) do for _, it in ipairs(c.items) do if it.action == selectedAction and it.label == "Kept too" then labelled = true end end end
+check("favorites: the selected one removed, its items keep what was typed", IndexOfList(ns.data.favorites, selectedAction) == nil and not ed.actionInput.shown and labelled)
+ns.data.categories, ns.data.favorites = savedCategories, savedFavorites
+GetTime = realGetTime
+ns.RefreshAll()
+end)()
+
+-- The Edit action window: a simulation of what an action does, the guide, nothing runs
+;(function()
+local oldParse = SecureCmdOptionParse
+local inCombatNow = false
+SecureCmdOptionParse = function(text)
+  local inside, value = text:match("^%[(.-)%]%s*(.*)$")
+  for part in (inside .. ","):gmatch("([^,]*),") do
+    part = strtrim(part)
+    if part == "combat" then if not inCombatNow then return nil end
+    elseif part == "nocombat" then if inCombatNow then return nil end
+    elseif part ~= "" then return nil end
+  end
+  return value
+end
+ns.CancelSequence()
+local logBefore = #log
+local function sim(action, picks, held) return ns.SimulateAction(action, picks or {}, held) end
+
+local r = sim("/dance; Hi")
+check("sim: an emote, then text said aloud", #r.steps == 2 and r.steps[1].kind == "emote" and r.steps[1].description == "Emote with animation"
+    and r.steps[2].kind == "say" and r.steps[2].delay == 2)
+check("sim: text after a pause waits for you", r.steps[2].waits == "chat after a pause" and r.steps[1].waits == nil)
+r = sim("Hi; /dance")
+check("sim: text at the start goes with the click", r.steps[1].waits == nil and r.steps[2].kind == "emote")
+r = sim("/wave; /queue /e Nice to meet you")
+check("sim: /queue waits, a text emote", r.steps[2].waits == "/queue" and r.steps[2].kind == "chat" and r.steps[2].description == "Text emote")
+r = sim("/bow; /wait 3; /wave")
+check("sim: /wait sets the pause", #r.steps == 2 and r.steps[2].delay == 3)
+r = sim("/w Thrall Meet me; /p Ready; /2 Hi; /p")
+check("sim: where chat goes", r.steps[1].description == "Whispers Thrall" and r.steps[2].description == "Party chat"
+    and r.steps[3].description == "Channel 2" and r.steps[4].kind == "nothing")
+r = sim("/cast Fireball")
+check("sim: a protected command", r.steps[1].kind == "secure")
+r = sim("/dnace")
+check("sim: an unknown command is reported", r.steps[1].kind == "unknown" and #r.warnings == 1 and r.warnings[1]:find("/dnace", 1, true) ~= nil)
+check("sim: a group that does not close", sim("(/bow; Hi").warnings[1]:find("not closed") ~= nil and #sim("/s a) b").warnings == 0
+    and #sim("/s a \\) b").warnings == 0)
+check("sim: smileys and text in parentheses are fine", #sim("/s Hello :)").warnings == 0 and #sim("Sad :(").warnings == 0 and #sim("(waves)").warnings == 0
+    and sim("Hi | (/bow; Hey").warnings[1]:find("not closed") ~= nil and sim("[combat] (/bow; (/wave; Hi)").warnings[1]:find("not closed") ~= nil)
+check("sim: empty chat after a pause still waits, as in the game", sim("/bow; /p").steps[2].waits == "chat after a pause")
+do
+  local always = true
+  for _ = 1, 15 do
+    local found = false
+    for _, warning in ipairs(sim("/dance | /wvae").warnings) do if warning:find("/wvae", 1, true) then found = true end end
+    if not found then always = false end
+  end
+  check("sim: a typo in a variant not picked is reported too", always)
+end
+check("sim: text after ) is named", sim("(/bow; Hi) extra | /wave").warnings[1]:find("text after its )", 1, true) ~= nil
+    and sim("(/bow; Hi").warnings[1]:find("not closed", 1, true) ~= nil)
+do
+  local realModified = IsModifiedClick
+  IsModifiedClick = function(name) return name == "SELFCAST" end
+  check("sim: game-named modifiers from the keys taken, not held now", sim("[mod:SELFCAST] /roar | /wave").steps[1].text == "/wave"
+      and sim("[mod:SELFCAST] /roar | /wave", {}, { modifiedClick = { SELFCAST = true } }).steps[1].text == "/roar")
+  IsModifiedClick = realModified
+end
+check("sim: /wait is a pause, no warning", #sim("/dance; /wait 4; /bow").warnings == 0 and #sim("/wave; /wait 0.5; /bow").warnings == 0)
+check("sim: animated as the model plays it", sim("/dance").steps[1].description == "Emote with animation"
+    and sim("/silly").steps[1].description == (ns.EmoteAnimations and ns.EmoteAnimations().SILLY and "Emote with animation" or "Emote"))
+check("sim: an unclosed [ while typing", sim("[combat").warnings[1]:find("not closed") ~= nil)
+check("sim: a warning once", #sim("/dnace; /dnace; /dnace").warnings == 1)
+check("sim: too long", sim(string.rep("a", 760)).warnings[1]:find("750", 1, true) ~= nil)
+check("sim: brackets that stay text", sim("[OOC] brb").warnings[1]:find("is text", 1, true) ~= nil and #sim("\\[OOC] brb").warnings == 0)
+check("sim: nothing typed", #sim("").steps == 0 and #sim("   ").warnings == 0)
+
+-- conditions: as the game says now; Alt can be pretended
+r = sim("[combat] /roar | /wave")
+check("sim: conditions now", r.steps[1].text == "/wave" and r.steps[1].variants[1].holds == false and r.steps[1].variants[2].holds == nil
+    and r.steps[1].variants[2].chosen and not r.steps[1].random)
+inCombatNow = true
+check("sim: conditions follow the game", sim("[combat] /roar | /wave").steps[1].text == "/roar")
+inCombatNow = false
+check("sim: keys held when used", sim("[mod:alt] /roar | /wave", {}, { alt = true }).steps[1].text == "/roar" and sim("[mod:alt] /roar | /wave").steps[1].text == "/wave"
+    and sim("[mod:lalt] /roar | /wave", {}, { alt = true, lalt = true }).steps[1].text == "/roar")
+r = sim("[mod:alt] /roar")
+check("sim: nothing to pick is skipped", r.steps[1].skipped and r.steps[1].kind == "skipped")
+do
+  local kept = {}
+  local holdsNow = sim("[mod:alt] /roar | [mod:alt] /bow", kept, { alt = true })
+  local later = sim("[mod:alt] /roar | [mod:alt] /bow", kept)
+  local marked = false
+  for _, v in ipairs(later.steps[1].variants) do if v.chosen then marked = true end end
+  check("sim: a skipped step marks no variant as picked", holdsNow.steps[1].skipped == false and later.steps[1].skipped and not marked)
+end
+
+-- random picks stay while the rest of the action changes
+local picks = {}
+local first = sim("/bow; a | b | c | d | e | f", picks).steps[2].text
+local same = true
+for _ = 1, 20 do
+  if sim("/dance; /wait 1; a | b | c | d | e | f", picks).steps[2].text ~= first then same = false end
+end
+check("sim: a random pick stays while typing", same and sim("/bow; a | b | c | d | e | f", picks).steps[2].variants ~= nil and sim("/bow; a | b | c | d | e | f", picks).steps[2].random)
+check("sim: nothing ran", #log == logBefore and (ns.GetSequence() == nil or ns.GetSequence().done))
+
+-- every guide example is well formed
+local badExample
+for _, topic in ipairs(ns.ACTION_GUIDE) do
+  for _, entry in ipairs(topic.entries) do
+    for _, example in ipairs(entry.examples or {}) do
+      for _, warning in ipairs(sim(example).warnings) do
+        if not warning:find("not a command this game knows", 1, true) and not warning:find("is text", 1, true) then badExample = example end
+      end
+    end
+  end
+end
+check("guide: six topics, examples well formed", #ns.ACTION_GUIDE == 6 and badExample == nil)
+
+-- the window on its own (/charades actions): Close only
+SlashCmdList.CHARADES("actions")
+local w = CharadesActionEditor
+check("window: /charades actions opens it on its own", w.shown and w.closeButton.shown and not w.doneButton.shown and not w.cancelButton.shown)
+-- typing: the simulation follows after a short pause
+local realGetTime = GetTime
+local now = 7000
+GetTime = function() return now end
+w.input:SetText("/dance\nHi %t")
+now = now + 1; w.scripts.OnUpdate(w, 1)
+local row1, row2 = w.simRows[1], w.simRows[2]
+check("window: the simulation follows typing", row1.shown and row1.text.text == "/dance" and row1.delay.text == "start" and row2.delay.text == "+2 s")
+check("window: %t is shown as your target", row2.text.text:find("your target", 1, true) ~= nil)
+check("window: a step that waits for you is marked", row2.icon.shown and row2.detail.text:find("Waits for you", 1, true) ~= nil and not row1.icon.shown)
+check("window: the counter", w.counter.text == "13 / " .. ns.MAX_ACTION)
+w.input:SetText("[nocombat] |")
+ns.RefreshActionEditor()
+check("window: an action that does nothing now", w.simEmpty.shown and w.simEmpty.text == "Does nothing right now.")
+w.input:SetText("/kept")
+SlashCmdList.CHARADES("actions")
+check("window: /charades actions keeps what is open", w.input.text == "/kept")
+-- pretend Alt
+w.input:SetText("[mod:alt] /roar | /wave")
+ns.RefreshActionEditor()
+check("window: without Alt", w.simRows[1].text.text == "/wave" and w.keysLabel.text:find("Keys held: none", 1, true) == 1)
+mods.alt = true
+ns.RefreshActionEditor()
+check("window: holding Alt while typing changes nothing", w.simRows[1].text.text == "/wave")
+w.rollButton.scripts.OnClick(w.rollButton)
+mods.alt = false
+ns.RefreshActionEditor()
+check("window: Alt held at Roll again counts, as when using it", w.simRows[1].text.text == "/roar" and w.keysLabel.text:find("Keys held: Alt", 1, true) == 1)
+w.rollButton.scripts.OnClick(w.rollButton)
+check("window: Roll again without keys", w.simRows[1].text.text == "/wave")
+-- Roll again picks anew
+local oldPicks = w.picks
+w.rollButton.scripts.OnClick(w.rollButton)
+check("window: Roll again", w.picks ~= oldPicks)
+-- the divider shares the height between the field and the simulation
+do
+  local d = w.divider
+  local simBox = w.simScroll:GetParent()
+  cursor = { 500, 300 }
+  d.scripts.OnMouseDown(d)
+  cursor = { 500, 360 }
+  d.scripts.OnUpdate(d)
+  d.scripts.OnMouseUp(d)
+  check("divider: dragging it up gives the simulation more", ns.db.actionEditorSimHeight == 240)
+  d.scripts.OnMouseDown(d)
+  cursor = { 500, -2000 }
+  d.scripts.OnUpdate(d)
+  d.scripts.OnMouseUp(d)
+  check("divider: the simulation keeps a least height", ns.db.actionEditorSimHeight == 100)
+  d.scripts.OnMouseDown(d)
+  cursor = { 500, 5000 }
+  d.scripts.OnUpdate(d)
+  d.scripts.OnMouseUp(d)
+  check("divider: and leaves the field its least height", ns.db.actionEditorSimHeight < 640 - 72 - 44 - 70 - 79)
+  cursor = { 500, 300 }; d.scripts.OnMouseDown(d); cursor = { 500, 300 - (ns.db.actionEditorSimHeight - 180) }; d.scripts.OnUpdate(d); d.scripts.OnMouseUp(d)
+  check("divider: back to the usual height", ns.db.actionEditorSimHeight == 180)
+  -- a smaller window takes what it cannot hold, a bigger one gives it back
+  cursor = { 500, 300 }; d.scripts.OnMouseDown(d, "LeftButton"); cursor = { 500, 400 }; d.scripts.OnUpdate(d); d.scripts.OnMouseUp(d)
+  local wanted = ns.db.actionEditorSimHeight
+  w:SetSize(900, 540); w.scripts.OnSizeChanged(w)
+  local small = simBox.h
+  w:SetSize(900, 640); w.scripts.OnSizeChanged(w)
+  check("divider: the dragged height comes back with room", wanted == 280 and small < wanted and simBox.h == wanted)
+  cursor = { 500, 300 }; d.scripts.OnMouseDown(d, "RightButton"); cursor = { 500, 500 }; d.scripts.OnUpdate(d); d.scripts.OnMouseUp(d)
+  check("divider: only the left button drags", simBox.h == wanted)
+  cursor = { 500, 300 }; d.scripts.OnMouseDown(d, "LeftButton"); cursor = { 500, 200 }; d.scripts.OnUpdate(d); d.scripts.OnMouseUp(d)
+end
+-- scroll bars: shown only when the content does not fit
+w.input:SetText("/dance")
+ns.RefreshActionEditor(); w.simBar.Update()
+check("window: no scroll bar when all fits", not w.simBar.shown)
+w.input:SetText(string.rep("/dance\n", 30))
+ns.RefreshActionEditor(); w.simBar.Update()
+check("window: a scroll bar for a long simulation", w.simBar.shown and w.simBar.thumb.h ~= nil and w.simBar.thumb.h >= 20)
+w.simBar.thumb.scripts.OnMouseDown(w.simBar.thumb)
+check("window: the thumb can be dragged", type(w.simBar.thumb.scripts.OnUpdate) == "function")
+w.simBar.thumb.scripts.OnMouseUp(w.simBar.thumb)
+-- a long action turns the counter red and warns
+w.input:SetText(string.rep("b", 800))
+ns.RefreshActionEditor()
+check("window: too long", w.counter.text == "800 / " .. ns.MAX_ACTION and w.simWarnings.shown)
+-- Insert: the example on a new line after the cursor's line, one step per line
+w.input:SetText("/bow")
+ns.ShowActionGuideTopic(3)
+local insert
+for _, b in ipairs(w.guidePool.button) do if b.shown and b.example == "(/bow; Well met) | (/wave; Hi)" then insert = b end end
+check("window: the Random topic has its examples", insert ~= nil)
+insert.scripts.OnClick(insert)
+check("window: Insert adds the example on lines of its own", w.input.text == "/bow\n" .. ns.ActionToLines("(/bow; Well met) | (/wave; Hi)"))
+w.input:SetText("")
+ns.ShowActionGuideTopic(1)
+for _, b in ipairs(w.guidePool.button) do if b.shown and b.example == "/dance" then insert = b end end
+insert.scripts.OnClick(insert)
+check("window: Insert into an empty field", w.input.text == "/dance")
+GetTime = realGetTime
+w.closeButton.scripts.OnClick(w.closeButton)
+check("window: Close", not w.shown)
+-- the "?" next to the Action field opens it for the editor's action
+ns.OpenEditor()
+ns.editor.actionInput:SetText("/bow; Hi")
+ns.editor.actionHelp.scripts.OnClick(ns.editor.actionHelp)
+check("window: the ? opens it with the action", w.shown and w.input.text == "/bow\nHi" and w.doneButton.shown)
+-- opened again from the editor while open: what is written stays
+w.input:SetText("/bow\nHi\n/wave")
+ns.editor.expandButton.scripts.OnClick(ns.editor.expandButton)
+check("window: opening it again keeps what is written", w.input.text == "/bow\nHi\n/wave")
+-- Done when another item is selected in the options: refused, the window stays
+local savedFirst = ns.data.categories[1]
+ns.data.categories[1] = { title = "Two", items = { { label = "A", action = "/wave" }, { label = "B", action = "/bow" } } }
+ns.RefreshAll()
+local catRow = ns.editor.categoryRows[2]
+catRow.scripts.OnClick(catRow)
+local rowA, rowB = ns.editor.itemRows[1], ns.editor.itemRows[2]
+if rowA.index and rowB.index then
+  w.cancelButton.scripts.OnClick(w.cancelButton)
+  rowA.scripts.OnClick(rowA)
+  local actionA = ns.editor.actionInput.text
+  ns.editor.expandButton.scripts.OnClick(ns.editor.expandButton)
+  w.input:SetText("/changed")
+  rowB.scripts.OnClick(rowB)
+  local actionB = ns.editor.actionInput.text
+  w.doneButton.scripts.OnClick(w.doneButton)
+  check("window: Done refuses when another item is selected", w.shown and w.hint.text:find("Another item", 1, true) ~= nil and ns.editor.actionInput.text == actionB)
+  rowA.scripts.OnClick(rowA)
+  w.doneButton.scripts.OnClick(w.doneButton)
+  check("window: and puts it back once it is selected again", not w.shown and ns.editor.actionInput.text == "/changed" and actionA ~= "/changed")
+  ns.editor.clearButton.scripts.OnClick(ns.editor.clearButton)
+else
+  check("window: the category has two items to test with", false)
+end
+ns.data.categories[1] = savedFirst
+ns.RefreshAll()
+w.cancelButton.scripts.OnClick(w.cancelButton)
+check("window: the Action field has no tooltip of its own", ns.editor.actionInput.scripts.OnEnter == nil)
+ns.editor.actionInput:SetText("")
+-- the model plays the simulation: animations from the game's tables, chat as a bubble
+check("anims: the table from the game", ns.EMOTE_ANIMS.forever.DANCE[1] == 69 and ns.EMOTE_ANIMS.forever.DANCE[2] == "loop"
+    and ns.EMOTE_ANIMS.forever.WAVE[1] == 67 and ns.EMOTE_ANIMS.forever.WAVE[2] == "once" and ns.EMOTE_ANIMS.forever.SIT[2] == "state"
+    and ns.EMOTE_ANIMS.mainline.DANCE ~= nil and ns.EMOTE_ANIMS.forever.STAND[1] == 0 and ns.EMOTE_ANIMS.forever.STAND[2] == "state")
+do
+  local realGetTime = GetTime
+  local now = 9000
+  GetTime = function() return now end
+  local played = {}
+  rawset(w.model, "SetAnimation", function(_, id) table.insert(played, id) end)
+  local function tick(seconds) now = now + seconds; w.scripts.OnUpdate(w, seconds) end
+  SlashCmdList.CHARADES("actions")
+  w.input:SetText("/dance\n/wait 1\n/wave\nHi")
+  ns.RefreshActionEditor()
+  played = {}
+  w.playButton.scripts.OnClick(w.playButton)
+  tick(0.01)
+  check("play: the first emote plays its animation", played[#played] == 69 and w.simRows[1].highlight.shown)
+  tick(1)
+  check("play: the next one after its pause", played[#played] == 67 and w.simRows[2].highlight.shown and not w.simRows[1].highlight.shown)
+  tick(3.1)
+  check("play: after a one-off animation the model stands", played[#played] == 0)
+  tick(2)
+  check("play: a step that would wait for you waits for Continue", w.playButton.text == "Continue" and not w.bubble.shown and w.simRows[3].highlight.shown)
+  w.playButton.scripts.OnClick(w.playButton)
+  check("play: Continue shows the chat as a bubble", w.bubble.shown and w.bubble.text.text:find("says: Hi", 1, true) ~= nil)
+  tick(2.1)
+  check("play: the end", w.playButton.text == "Play" and not w.simRows[3].highlight.shown)
+  -- a skipped step takes no time: the next one comes its own pause after the last that ran
+  w.input:SetText("/dance\n[mod:alt] /roar\n/wave")
+  ns.RefreshActionEditor()
+  w.playButton.scripts.OnClick(w.playButton)
+  tick(0.01)
+  tick(1.9)
+  local beforeTwo = played[#played]
+  tick(0.15)
+  tick(0.01)
+  check("play: a skipped step takes no time, as in the game", beforeTwo == 69 and played[#played] == 67)
+  w.stopButton.scripts.OnClick(w.stopButton)
+  -- a click right after typing only updates (the steps may have moved)
+  w.input:SetText("/bow\n/dance\n/wave")
+  local beforeClick = #played
+  w.simRows[1].scripts.OnMouseUp(w.simRows[1], "LeftButton")
+  check("play from a step: a click right after typing only updates", #played == beforeClick and w.playButton.text == "Play")
+  w.input:SetText("/dance\n/wait 1\n/wave\nHi")
+  ns.RefreshActionEditor()
+  -- a click on a step plays from there: at once, the steps after it with their pauses
+  w.simRows[2].scripts.OnMouseUp(w.simRows[2], "LeftButton")
+  tick(0.01)
+  check("play from a step: it runs at once", played[#played] == 67 and w.simRows[2].highlight.shown and not w.simRows[1].highlight.shown)
+  tick(2)
+  check("play from a step: the next one waits for you as before", w.playButton.text == "Continue" and w.simRows[3].highlight.shown)
+  w.stopButton.scripts.OnClick(w.stopButton)
+  local countBefore = #played
+  w.simRows[3].scripts.OnMouseUp(w.simRows[3], "RightButton")
+  tick(0.01)
+  check("play from a step: only the left button", w.playButton.text == "Play" and #played == countBefore and not w.simRows[3].highlight.shown)
+  w.simRows[3].scripts.OnMouseUp(w.simRows[3], "LeftButton")
+  check("play from a step: a click on a step that waits is the go", w.bubble.shown and w.bubble.text.text:find("says: Hi", 1, true) ~= nil
+      and w.playButton.text ~= "Continue" and w.simRows[3].highlight.shown and not w.simRows[2].highlight.shown)
+  w.stopButton.scripts.OnClick(w.stopButton)
+  w.simRows[1].scripts.OnMouseUp(w.simRows[1], "LeftButton")
+  check("play from a step: the first one at once too", played[#played] == 69)
+  w.stopButton.scripts.OnClick(w.stopButton)
+  w.playButton.scripts.OnClick(w.playButton)
+  tick(0.01)
+  w.input:SetText("/bow")
+  check("play: typing stops it", played[#played] == 0 and w.playButton.text == "Play")
+  w.input:SetText("/dance")
+  ns.RefreshActionEditor()
+  w.playButton.scripts.OnClick(w.playButton)
+  tick(0.01)
+  tick(1)
+  check("play: a lasting animation (dance, sitting) keeps going", played[#played] == 69)
+  tick(5)
+  check("play: after the end the model stands up", played[#played] == 0 and w.playButton.text == "Play")
+  w.input:SetText("/wave")
+  ns.RefreshActionEditor()
+  w.playButton.scripts.OnClick(w.playButton)
+  tick(0.01)
+  tick(2.1)
+  check("play: a one-off animation at the end is not cut short", played[#played] == 67 and w.playButton.text == "Play")
+  tick(1)
+  check("play: and stands when it is done", played[#played] == 0)
+  w.stopButton.scripts.OnClick(w.stopButton)
+  check("play: Stop stands up", played[#played] == 0)
+  w.input:SetText("")
+  ns.RefreshActionEditor()
+  check("play: nothing to play, Play is off", w.playButton.enabled == false)
+  local before = #played
+  SlashCmdList.CHARADES("anim 69x")
+  check("play: /charades anim wants a plain number", #played == before and last():find("anim", 1, true) ~= nil)
+  logBefore = #log -- (the usage line went to chat)
+  -- the guide's search: each topic shows what matches, the tabs how much, Emotes lists the game's
+  ns.ShowActionGuideTopic(1)
+  w.guideSearch:SetText("wait")
+  local tabs = w.guideTabs
+  check("search: the tabs count what matches", tabs[2].text:find("Sequences (", 1, true) == 1 and tabs[2].alpha == 1
+      and tabs[1].text == "Basics (0)" and tabs[1].alpha == 0.5 and #tabs == 7)
+  local note
+  for _, label in ipairs(w.guidePool.text) do if label.shown and label.text:find("Nothing here", 1, true) then note = label end end
+  check("search: an empty topic says where to look", note ~= nil and note.text:find("Sequences", 1, true) ~= nil)
+  ns.ShowActionGuideTopic(2)
+  local syntaxShown = 0
+  for _, label in ipairs(w.guidePool.syntax) do if label.shown then syntaxShown = syntaxShown + 1 end end
+  check("search: a topic shows only what matches", syntaxShown > 0 and syntaxShown < #ns.ACTION_GUIDE[2].entries)
+  w.guideSearch:SetText("dan")
+  ns.ShowActionGuideTopic(7)
+  local names = {}
+  for _, b in ipairs(w.guidePool.emote) do if b.shown then table.insert(names, b.command) end end
+  check("emotes: the tab lists the game's emotes that match", #names == 1 and names[1] == "/dance" and tabs[7].text == "Emotes (1)")
+  local nameButton
+  for _, b in ipairs(w.guidePool.emote) do if b.shown then nameButton = b end end
+  nameButton.scripts.OnClick(nameButton)
+  check("emotes: a click shows it on the model", played[#played] == 69)
+  w.input:SetText("")
+  for _, b in ipairs(w.guidePool.button) do if b.shown and b.example == "/dance" then b.scripts.OnClick(b) end end
+  check("emotes: Insert adds it as a step", w.input.text == "/dance")
+  w.guideClear.scripts.OnClick(w.guideClear)
+  local all = 0
+  for _, b in ipairs(w.guidePool.emote) do if b.shown then all = all + 1 end end
+  check("search: x clears it", w.guideSearch.text == "" and all == #ns.GetEmoteList() and tabs[7].text == "Emotes (" .. #ns.GetEmoteList() .. ")")
+  -- Animated only (off by default) and the emote's voice for your race and sex
+  w.guideSearch:SetText("")
+  ns.ShowActionGuideTopic(7)
+  local function shownEmotes() local n = 0 for _, b in ipairs(w.guidePool.emote) do if b.shown then n = n + 1 end end return n end
+  local animatedCount = 0
+  for _, emote in ipairs(ns.GetEmoteList()) do if ns.EmoteAnimations()[emote.token] then animatedCount = animatedCount + 1 end end
+  check("emotes: Animated only is off by default", ns.db.guideAnimatedOnly == false and w.animatedOnly.shown and shownEmotes() == #ns.GetEmoteList())
+  w.animatedOnly:SetChecked(true); w.animatedOnly.scripts.OnClick(w.animatedOnly)
+  check("emotes: Animated only", ns.db.guideAnimatedOnly == true and shownEmotes() == animatedCount and animatedCount < #ns.GetEmoteList()
+      and tabs[7].text == "Emotes (" .. animatedCount .. ")")
+  w.animatedOnly:SetChecked(false); w.animatedOnly.scripts.OnClick(w.animatedOnly)
+  ns.ShowActionGuideTopic(1)
+  check("emotes: the filter only in the Emotes tab", not w.animatedOnly.shown)
+  local realRace, realSex, realSound = UnitRace, UnitSex, PlaySound
+  local sounds = {}
+  UnitRace = function() return "Orc", "Orc", 2 end
+  UnitSex = function() return 3 end
+  local stopped = {}
+  local realStop = StopSound
+  PlaySound = function(kit) table.insert(sounds, kit); return true, 100 + #sounds end
+  StopSound = function(handle) table.insert(stopped, handle) end
+  w.input:SetText("/cheer")
+  ns.RefreshActionEditor()
+  w.playButton.scripts.OnClick(w.playButton)
+  tick(0.01)
+  check("play: the emote's voice for your race and sex", sounds[#sounds] == ns.EMOTE_SOUNDS.forever.CHEER[2][2] and sounds[#sounds] > 0)
+  w.stopButton.scripts.OnClick(w.stopButton)
+  check("play: Stop ends the voice too", stopped[#stopped] == 100 + #sounds)
+  -- sounds in the animation itself (claps), at their times, from your race's model
+  do
+    local saved = ns.EMOTE_ANIM_SOUNDS
+    ns.EMOTE_ANIM_SOUNDS = { forever = { models = { [777] = { [69] = { { 4321, 0, 500 } } } }, races = { [2] = { 888, 777 } } } }
+    sounds = {}
+    w.input:SetText("/dance")
+    ns.RefreshActionEditor()
+    w.playButton.scripts.OnClick(w.playButton)
+    tick(0.01)
+    tick(0.01)
+    local first = #sounds
+    tick(0.6)
+    check("play: the animation's own sounds at their times", sounds[first] == 4321 and sounds[#sounds] == 4321 and #sounds == first + 1)
+    w.playButton.scripts.OnClick(w.playButton)
+    tick(0.01)
+    w.stopButton.scripts.OnClick(w.stopButton)
+    local afterStop = #sounds
+    tick(1)
+    check("play: Stop drops the ones still to come", #sounds == afterStop)
+    ns.EMOTE_ANIM_SOUNDS = saved
+  end
+  UnitRace, UnitSex, PlaySound, StopSound = realRace, realSex, realSound, realStop
+  -- a search the filter hides says so
+  ns.db.guideAnimatedOnly = true
+  ns.ShowActionGuideTopic(7)
+  w.guideSearch:SetText("joke2")
+  local hiddenNote
+  for _, label in ipairs(w.guidePool.text) do if label.shown and label.text:find("Animated only is on", 1, true) then hiddenNote = label end end
+  check("emotes: a match hidden by Animated only is mentioned", ns.EmoteAnimations().SILLY ~= nil or hiddenNote ~= nil)
+  ns.db.guideAnimatedOnly = false
+  w.guideSearch:SetText("")
+  w.guideSearch:SetText("joke2")
+  ns.ShowActionGuideTopic(7)
+  local aliasFound
+  for _, b in ipairs(w.guidePool.emote) do if b.shown and b.command == "/silly" then aliasFound = true end end
+  check("search: an emote's other names count too", aliasFound == true)
+  check("search: a bad topic number is ignored", pcall(ns.ShowActionGuideTopic, nil) and pcall(ns.ShowActionGuideTopic, 2.5))
+  w.closeButton.scripts.OnClick(w.closeButton)
+  SlashCmdList.CHARADES("actions")
+  check("search: a fresh open starts without it", w.guideSearch.text == "")
+  ns.ShowActionGuideTopic(1)
+  SlashCmdList.CHARADES("anim 115")
+  check("play: /charades anim plays a number on the model", played[#played] == 115 and w.bubble.text.text:find("115", 1, true) ~= nil)
+  w.closeButton.scripts.OnClick(w.closeButton)
+  GetTime = realGetTime
+end
+check("window: nothing ran while it was open", #log == logBefore)
+SecureCmdOptionParse = oldParse
 end)()
 
 -- no FAIL lines expected

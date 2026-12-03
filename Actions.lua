@@ -220,7 +220,9 @@ local function ModifierHolds(arg, mods)
             end
             if not matched then
                 -- A modifier the game names, such as SELFCAST: asked now, the way macros ask it
-                holds = IsModifiedClick and IsModifiedClick(string.upper(strtrim(option))) and true or false
+                -- (the Edit action window's simulation answers from the keys it took instead)
+                local ask = mods.modifiedClick or IsModifiedClick
+                holds = ask and ask(string.upper(strtrim(option))) and true or false
                 break
             end
             holds = holds and mods[matched]
@@ -871,6 +873,9 @@ local function EmoteTokenFor(command)
     return emoteByCommand[command]
 end
 
+-- The emote token of a command ("/dance" -> "DANCE"), or nil: for the model in the Edit action window
+ns.EmoteTokenFor = EmoteTokenFor
+
 local function ListHasCommand(list, command)
     if type(list) ~= "table" then
         return false
@@ -1333,6 +1338,269 @@ function ns.DescribeOptions(variants)
         table.insert(lines, prefix .. text)
     end
     return conditional and "Depends on conditions" or "Picked at random", lines
+end
+
+-- Simulation (the Edit action window) --------------------------------------------------------
+-- What an action would do now, without running anything: its steps as the sequence would hold
+-- them (the same Expand), with what each one is (an emote, chat text and where it goes, a
+-- command), whether it would wait for you and why, and its variants with whether their
+-- conditions hold now. Nothing here touches the running sequence or the sequence panel.
+
+local CHANNEL_NAMES = {
+    SAY = "Says", YELL = "Yells", EMOTE = "Text emote", PARTY = "Party chat", GUILD = "Guild chat",
+    OFFICER = "Officer chat", RAID = "Raid chat", RAID_WARNING = "Raid warning",
+    INSTANCE_CHAT = "Instance chat", BATTLEGROUND = "Battleground chat", WHISPER = "Whispers",
+    REPLY = "Replies to the last whisper",
+}
+
+-- A choice as text, so its random pick can be kept while the rest of the action changes
+local function ChoiceKey(variants)
+    local parts = {}
+    for _, variant in ipairs(variants) do
+        local body = variant.text
+        if not body then
+            local inner = {}
+            for _, step in ipairs(variant.group) do
+                table.insert(inner, ChoiceKey(step))
+            end
+            body = "(" .. table.concat(inner, ";") .. ")"
+        end
+        table.insert(parts, table.concat(variant.conditions or {}, "") .. body)
+    end
+    return (variants.queued and "q:" or "") .. table.concat(parts, "|")
+end
+
+-- Every choice of the action (also inside groups) with its key; the same choice written twice
+-- gets a number, so each keeps its own pick
+local function ChoiceKeys(steps, keys, seen)
+    keys, seen = keys or {}, seen or {}
+    for _, variants in ipairs(steps) do
+        if IsChoice(variants) then
+            local key = ChoiceKey(variants)
+            seen[key] = (seen[key] or 0) + 1
+            keys[variants] = key .. "#" .. seen[key]
+        end
+        for _, variant in ipairs(variants) do
+            if variant.group then
+                ChoiceKeys(variant.group, keys, seen)
+            end
+        end
+    end
+    return keys
+end
+
+-- What a step is: kind ("emote", "chat", "say", "secure", "command", "unknown", "nothing"),
+-- and a description for people
+local describedSteps = {} -- what DescribeStep found, by text, until ns.ForgetSimulation
+
+local DescribeStepUncached
+
+local function DescribeStep(text)
+    local known = describedSteps[text]
+    if not known then
+        known = { DescribeStepUncached(text) }
+        describedSteps[text] = known
+    end
+    return known[1], known[2]
+end
+
+-- The Edit action window opens: commands may have changed (addons loaded) since last time
+function ns.ForgetSimulation()
+    describedSteps = {}
+end
+
+function DescribeStepUncached(text)
+    local plain = WithPipes(text)
+    if not string.find(plain, "^/") then
+        return "say", "Says aloud (/s)"
+    end
+    local command, rest = string.match(plain, "^(%S+)%s*(.-)$")
+    command = string.lower(command)
+    if EmoteTokenFor(command) then
+        -- The same table the Edit action window's model plays from; the old list without it
+        local anims = ns.EmoteAnimations and ns.EmoteAnimations()
+        local animated
+        if anims then
+            animated = anims[EmoteTokenFor(command)] ~= nil
+        else
+            animated = ns.AnimatedEmoteCommands and ns.AnimatedEmoteCommands[command]
+        end
+        return "emote", animated and "Emote with animation" or "Emote"
+    end
+    if IsChatCommand(command) then
+        if rest == "" then
+            return "nothing", "Nothing to say"
+        end
+        local chatType = CHAT_TYPES[command]
+        if chatType == "WHISPER" then
+            local name = string.match(rest, "^(%S+)")
+            return "chat", "Whispers " .. (name or "")
+        end
+        return "chat", chatType and CHANNEL_NAMES[chatType] or ("Channel " .. string.sub(command, 2))
+    end
+    if ListHasCommand(SecureCmdList, command) then
+        return "secure", "Protected command"
+    end
+    if ListHasCommand(SlashCmdList, command) then
+        return "command", "Command"
+    end
+    return "unknown", "Unknown command (a typo?)"
+end
+
+-- A group that does not close: a variant starting with "(" (after its conditions or /queue)
+-- without its ")". Parentheses inside text ("Hi :)", "(waves)") are text and fine.
+local function ParenthesesProblem(text)
+    for _, step in ipairs(SplitTop(text, ";")) do
+        for _, variant in ipairs(SplitTop(step, "|")) do
+            local rest = TakeConditions(strtrim(variant))
+            rest = string.match(rest, "^/[Qq][Uu][Ee][Uu][Ee]%s*(.*)$") or rest
+            rest = TakeConditions(rest)
+            if string.sub(rest, 1, 1) == "(" then
+                local close = MatchingParen(rest, 1)
+                if not close then
+                    return "A ( is not closed (write \\( for one in the text)."
+                end
+                local problem = ParenthesesProblem(string.sub(rest, 2, close - 1))
+                if problem then
+                    return problem
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- The variants of a choice for showing: text, conditions, whether they hold now, the picked one
+local function VariantsFor(variants, chosen, mods)
+    local list = {}
+    for index, variant in ipairs(variants) do
+        local text
+        if variant.text then
+            text = ns.DisplayStep(QueuedStep(variant.text) or variant.text)
+        else
+            local steps = Resolve(variant.group, function() return 1 end)
+            for position, step in ipairs(steps) do
+                steps[position] = QueuedStep(step) or step
+            end
+            text = #steps > 0 and ns.DisplayStep(table.concat(steps, "; ")) or "(nothing)"
+        end
+        local holds -- nil: no conditions of its own
+        if variant.conditions then
+            holds = VariantHolds(variant, mods)
+        end
+        table.insert(list, {
+            text = text,
+            conditions = variant.conditions and table.concat(variant.conditions, " ") or nil,
+            holds = holds,
+            chosen = index == chosen,
+        })
+    end
+    return list
+end
+
+-- The action as it would come out now. picks: a table the caller keeps between calls (the
+-- random picks by choice, so changing other parts of the action does not pick again; an empty
+-- table picks anew). held: the modifier keys held when the action was "used" (as
+-- ns.SnapshotModifiers gives them; missing keys count as not held).
+-- Returns { steps = { ... }, warnings = { ... } }; a step has text, delay, kind, description,
+-- skipped, preview, waits (why it waits for you, or nil) and variants (or nil).
+function ns.SimulateAction(action, picks, held)
+    action = action or ""
+    picks = picks or {}
+    held = held or {}
+    local result = { steps = {}, warnings = {} }
+    if strtrim(action) == "" then
+        return result
+    end
+    local warned = {}
+    local function Warn(message)
+        if not warned[message] then
+            warned[message] = true
+            table.insert(result.warnings, message)
+        end
+    end
+    local run = ns.NewRun(action)
+    run.mods = {}
+    for _, key in ipairs(MODIFIER_KEYS) do
+        run.mods[key] = held[key] and true or false
+    end
+    -- Game-named modifiers (SELFCAST...) from the keys taken too, not the keys held while typing
+    local taken = held.modifiedClick
+    run.mods.modifiedClick = function(name) return taken ~= nil and taken[name] == true end
+    local keys = ChoiceKeys(run.tree)
+    for variants, key in pairs(keys) do
+        run.shown[variants] = picks[key]
+    end
+    local steps = Expand(run)
+    for variants, key in pairs(keys) do
+        if run.shown[variants] then
+            picks[key] = run.shown[variants]
+        end
+    end
+
+    -- At the start, chat text and protected commands go with the click that starts the action
+    -- (ns.StartMacro); after the first pause or /queue they wait for you
+    local immediate = true
+    for _, step in ipairs(steps) do
+        if step.delay > 0 or step.queued then
+            immediate = false
+        end
+        local kind, description = DescribeStep(step.text)
+        local waits
+        if not step.skipped then
+            if step.queued then
+                waits = "/queue"
+            elseif step.protected and not immediate then
+                waits = kind == "secure" and "a protected command after a pause" or "chat after a pause"
+            end
+        end
+        local shownText = ns.DisplayStep(step.text)
+        -- The picked variant (none for a skipped step: a pick kept from before may not apply)
+        local chosen
+        if step.options and not step.skipped then
+            chosen = Choose(run, step.options)
+        end
+        table.insert(result.steps, {
+            text = shownText,
+            delay = step.delay,
+            kind = step.skipped and "skipped" or kind,
+            description = step.skipped and "Not now: none of its variants may be picked" or description,
+            skipped = step.skipped or false,
+            preview = step.preview or false,
+            waits = waits,
+            variants = step.options and VariantsFor(step.options, chosen, run.mods) or nil,
+            random = step.options and not OwnConditions(step.options) or false,
+        })
+    end
+
+    local problem = ParenthesesProblem(action)
+    if problem then
+        -- Every ( has its ): then a group has text after its ")" and is read as plain text
+        local plain = string.gsub(action, "\\.", "")
+        local _, opened = string.gsub(plain, "%(", "")
+        local _, closed = string.gsub(plain, "%)", "")
+        if opened > 0 and closed >= opened then
+            problem = "A group has text after its ): \"( ... ) text\" is read as plain text, not as a group."
+        end
+        Warn(problem)
+    end
+    if ns.CharacterCount(action) > ns.MAX_ACTION then
+        Warn("Longer than " .. ns.MAX_ACTION .. " characters: the end is cut off when saved.")
+    end
+    -- Every variant, also the ones not picked now: a typo shows whatever Roll again picks
+    EachText(run.tree, function(text)
+        text = QueuedStep(text) or text
+        -- (/wait N is a pause, not a command)
+        if not string.find(text, "^/wait%s+[%d%.]+$") and DescribeStep(text) == "unknown" then
+            Warn(string.match(WithPipes(text), "^(%S+)") .. " is not a command this game knows.")
+        end
+        if string.find(text, "^%[") then
+            local brackets = string.match(text, "^(%b[])")
+            Warn(brackets and (brackets .. " is text, not conditions: not all of it are conditions the game knows.")
+                or "A [ is not closed: the step is text.")
+        end
+    end)
+    return result
 end
 
 local function PlayReadySound()
