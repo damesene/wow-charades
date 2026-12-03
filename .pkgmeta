@@ -11,6 +11,7 @@ ignore:
   - whatsnew/*/notes.md
   - whatsnew/*/*.png
   - CONTRIBUTING.md
+  - CLAUDE.md
   - .github
   - .gitignore
   - .pkgmeta
