@@ -3,6 +3,11 @@
 -- stopwatch (tests/mock.lua).
 
 local S = ns.Shortcuts
+-- The mock's windows are retail's: this case runs as retail (without GetBuildInfo the addon
+-- takes WoW Forever, as the Edit action cases do)
+local RETAIL = function() return "12.0.7", "1", "Dec 1 2026", 120107 end
+local FOREVER = function() return "1.16.1", "1", "Dec 1 2026", 16001 end
+GetBuildInfo = RETAIL
 local function opened() local entry = last() return entry and entry:match("^OPEN:(.*)$") end
 
 -- opening, by command and from an action
@@ -44,6 +49,64 @@ inCombat = false
 SlashCmdList.CHARADES("open spellbook")
 check("shortcuts: out of combat a protected window opens", opened() == "spellbook")
 
+-- a click or key press opens a window through the game's own button (a /click in the secure
+-- macro), so our code does not taint the game's panel; without the button, the direct call
+check("shortcuts: no click line without the game's button", S.ClickLine("/charades open character") == nil)
+CreateFrame("Button", "CharacterMicroButton")
+check("shortcuts: the click line names the game's button", S.ClickLine("/charades open character") == "/click CharacterMicroButton"
+    and S.ClickLine("/queue /charades open character") == nil and S.ClickLine("/charades open bags") == nil)
+check("shortcuts: an action that opens a window wants the secure click, but sends no chat",
+    ns.WantsSecureClick("/charades open character") and not ns.HasProtectedSteps("/charades open character")
+    and not ns.WantsSecureClick("/charades open bags"))
+local owner = CreateFrame("Button")
+owner.action = "/charades open character"
+ns.CoverWithSecureButton(owner, function(item, _, secureVariant) ns.RunAction(item.action, secureVariant, true) end)
+check("shortcuts: a menu item that opens a window gets the secure button", CharadesSecureOverlay.owner == owner)
+local before = #log
+secureClick(CharadesSecureOverlay, "LeftButton")
+local clicked, direct = false, false
+for index = before + 1, #log do
+  clicked = clicked or log[index] == "MACRO:/click CharacterMicroButton"
+  direct = direct or log[index]:find("^OPEN:character") ~= nil
+end
+check("shortcuts: the click opens it through the game's button, not our call", clicked and not direct)
+ns.CancelSequence()
+local run = ns.NewRun("/charades open character")
+ns.StartMacro(run)
+ns.RunAction("/charades open character", { run = run, sent = false }, true)
+check("shortcuts: when the game did not run the macro, the window waits for a click (our call would taint it)",
+    opened() == nil and ns.GetSequence().steps[1].status == "ready")
+before = #log
+secureClick(CharadesSecureKeys, "Continue")
+check("shortcuts: the Continue click opens it through the game's button", log[before + 1] == "MACRO:/click CharacterMicroButton"
+    and ns.GetSequence().done ~= false and (ns.GetSequence().steps[1].status == "done"))
+ns.CancelSequence()
+ns.RunAction("/wave; /charades open character", nil, true)
+local sim = ns.SimulateAction("/wave; /charades open character", {}, {})
+check("shortcuts: after a pause the window waits for a click, and the simulation says so",
+    sim.steps[2] and sim.steps[2].waits == "a window after a pause")
+ns.CancelSequence()
+inCombat = true
+ns.RunAction("/charades open character", nil, true)
+check("shortcuts: in combat (no secure click) our call opens it", opened() == "character:PaperDollFrame")
+inCombat = false
+ns.CancelSequence()
+CharadesSecureOverlay.scripts.OnLeave(CharadesSecureOverlay)
+CharacterMicroButton = nil
+
+-- a window the game does not allow (achievements where its servers have none): its call does
+-- nothing there, so it is not in this client's list
+CanShowAchievementUI = function() return false end
+check("shortcuts: a window the game does not allow is not offered", not S.IsAvailable("achievements")
+    and S.ListText():find("achievements", 1, true) == nil)
+CanShowAchievementUI = function() return true end
+check("shortcuts: when it allows it, it is", S.IsAvailable("achievements"))
+CanShowAchievementUI = nil
+-- WoW Forever has all the game needs for achievements, but they do not open there
+GetBuildInfo = FOREVER
+check("shortcuts: no Achievements in WoW Forever", not S.IsAvailable("achievements") and S.IsAvailable("character"))
+GetBuildInfo = RETAIL
+
 -- a load on demand window (the stopwatch): the client's answer about the addon decides, an
 -- error in it is a no
 C_AddOns = { DoesAddOnExist = function() error("no such addon list") end }
@@ -81,10 +144,12 @@ CharadesDB = nil; CharadesCharDB = nil; ns.InitDatabase()
 local category = shortcutsCategory()
 local actions = {}
 for _, item in ipairs(category and category.items or {}) do actions[#actions + 1] = item.action end
-check("shortcuts: a new profile has the Shortcuts category at the bottom of the wheel", category ~= nil
-    and category.title == "Shortcuts" and category.wheelAngle == 180)
+check("shortcuts: a new profile has the Shortcuts category at the bottom of the wheel, with the key icon", category ~= nil
+    and category.title == "Shortcuts" and category.wheelAngle == 180 and category.icon == "@key")
 check("shortcuts: its windows, without the ones the client lacks", #actions == 9 and actions[1] == "/charades open character"
     and table.concat(actions, ","):find("stopwatch", 1, true) == nil)
+check("shortcuts: Professions in, no Map (the quest log brings it)", actions[4] == "/charades open professions"
+    and table.concat(actions, ","):find("open map", 1, true) == nil)
 -- a profile from before (any older version, and the current one) does not get it
 for _, version in ipairs({ 6, 10, ns.DATA_VERSION }) do
   ns.ReplaceActiveData({ version = version, categories = { { title = "Mine", items = { { label = "Roar", action = "/roar" } } } }, favorites = {} })
@@ -93,4 +158,11 @@ end
 ns.RestoreBuiltInCategories()
 category = shortcutsCategory()
 check("shortcuts: Restore built-in brings it", category ~= nil and #category.items == 9 and category.wheelAngle == 180)
+local gameIcons = {}
+for _, name in ipairs(ns.GameIconNames) do gameIcons[name] = true end
+local iconsOk = true
+for _, window in ipairs(S.WINDOWS) do iconsOk = iconsOk and gameIcons[window.icon] == true end
+for _, item in ipairs(category.items) do iconsOk = iconsOk and item.icon == S.Find(S.FromStep(item.action)).icon end
+check("shortcuts: every window has one of the game's icons, and the defaults use it", iconsOk)
 CharadesDB, CharadesCharDB = savedDB, savedCharDB; ns.InitDatabase()
+GetBuildInfo = nil

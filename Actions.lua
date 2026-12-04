@@ -946,6 +946,25 @@ local function SendViaChatBox(text)
     return true
 end
 
+-- The line a secure click sends for a step: its chat text or secure command, or the click on
+-- the game's button for a window it opens (Shortcuts.ClickLine). nil for the rest.
+local function SecureLine(step)
+    if NeedsSecure(step) then
+        return MacroLine(step)
+    end
+    return ns.Shortcuts.ClickLine(QueuedStep(step) or step)
+end
+
+-- Steps a sequence keeps for a click: chat text and secure commands, and out of combat a window
+-- the game's button can open. Our code opening that window would taint the game's panel, so it
+-- waits for a click like chat does; in combat no secure click can come, so it opens directly.
+local function WaitsForClick(step)
+    if NeedsSecure(step) then
+        return true
+    end
+    return not InCombatLockdown() and ns.Shortcuts.ClickLine(QueuedStep(step) or step) ~= nil
+end
+
 local function ExecuteStep(step)
     step = WithPipes(step)
     -- A shortcut opens its window directly: no detour through the chat box
@@ -981,11 +1000,9 @@ end
 function ns.SecureMacroFor(variant)
     local lines = {}
     for _, step in ipairs(ns.SplitSteps(variant)) do
-        if NeedsSecure(step) then
-            local line = MacroLine(step)
-            if line then
-                table.insert(lines, line)
-            end
+        local line = SecureLine(step)
+        if line then
+            table.insert(lines, line)
         end
     end
     if #lines == 0 then
@@ -998,6 +1015,14 @@ end
 function ns.HasProtectedSteps(action)
     return EachText(Parse(action), function(text)
         return NeedsSecure(text) and MacroLine(text) ~= nil
+    end)
+end
+
+-- True when a click on a secure button does more for the action than a plain call: it sends
+-- its chat text, or opens its windows the way the game does (no taint)
+function ns.WantsSecureClick(action)
+    return EachText(Parse(action), function(text)
+        return SecureLine(text) ~= nil
     end)
 end
 
@@ -1168,7 +1193,7 @@ local function Expand(run)
                     Add({
                         text = inner or chosen.text,
                         delay = NextDelay(),
-                        protected = NeedsSecure(chosen.text),
+                        protected = WaitsForClick(chosen.text),
                         queued = queued,
                     }, here, own)
                 end
@@ -1217,7 +1242,7 @@ local function Refresh()
             new.note = InCombatLockdown() and "after combat" or old.note
         end
     end
-    -- The chat text the starting click sent
+    -- The chat text and window clicks the starting click sent
     for index = sequence.index, math.min(sequence.sent or 0, #fresh) do
         if fresh[index].protected and not fresh[index].skipped then
             fresh[index].status = "done"
@@ -1277,8 +1302,8 @@ function ns.IsWaitingFor(action)
         and (step.status == "ready" or (step.status == "waiting" and NeedsYou(step)))
 end
 
--- The macro for a click that continues the sequence: the current step, when it is chat text or
--- a secure command. Its variant is decided now, so the click sends what the panel shows.
+-- The macro for a click that continues the sequence: the current step, when it is chat text, a
+-- secure command or a window to open. Its variant is decided now, so the click sends what the panel shows.
 function ns.ContinueMacro()
     Refresh()
     local step = CurrentStep()
@@ -1287,13 +1312,13 @@ function ns.ContinueMacro()
     end
     Commit(sequence.run, step)
     if step.protected then
-        return MacroLine(step.text)
+        return SecureLine(step.text)
     end
     return nil
 end
 
--- The macro for the click that starts this run: the chat text and secure commands of the steps
--- at the very start (no pause before them, not queued), whose variants are decided now. nil
+-- The macro for the click that starts this run: the chat text, secure commands and windows of
+-- the steps at the very start (no pause before them, not queued), whose variants are decided now. nil
 -- when there are none.
 function ns.StartMacro(run)
     local lines = {}
@@ -1304,8 +1329,8 @@ function ns.StartMacro(run)
         end
         run.immediate = index
         Commit(run, step)
-        if step.protected and not step.skipped then
-            local line = MacroLine(step.text)
+        if not step.skipped then
+            local line = step.protected and SecureLine(step.text)
             if line then
                 table.insert(lines, line)
             end
@@ -1565,7 +1590,13 @@ function ns.SimulateAction(action, picks, held)
             if step.queued then
                 waits = "/queue"
             elseif step.protected and not immediate then
-                waits = kind == "secure" and "a protected command after a pause" or "chat after a pause"
+                if kind == "secure" then
+                    waits = "a protected command after a pause"
+                elseif ns.Shortcuts.FromStep(step.text) then
+                    waits = "a window after a pause"
+                else
+                    waits = "chat after a pause"
+                end
             end
         end
         local shownText = ns.DisplayStep(step.text)

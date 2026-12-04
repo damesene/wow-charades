@@ -733,6 +733,13 @@ function ns.CreateFonts()
     }
 end
 
+-- Which client this is: "mainline" (retail, 12.x) or "forever" (WoW Forever). Asked when needed:
+-- cheap, and the tests switch it.
+function ns.Flavor()
+    local build = GetBuildInfo and select(4, GetBuildInfo())
+    return (type(build) == "number" and build >= 120000) and "mainline" or "forever"
+end
+
 -- The wheel's text size from the General page (1 = 100 %)
 ns.WHEEL_TEXT_MIN, ns.WHEEL_TEXT_MAX = 0.8, 1.5
 function ns.WheelTextScale()
