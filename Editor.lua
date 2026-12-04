@@ -198,6 +198,7 @@ function ns.CreateEditor()
     ns.settingsCategory = category
     ns.CreateGeneralPage(category)
     ns.CreateKeyBindingsPage(category)
+    ns.CreateGamepadPage(category)
 
     editor:SetScript("OnShow", function()
         Logic.SetStatus("")

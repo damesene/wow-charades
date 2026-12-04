@@ -15,11 +15,12 @@ All files share the addon table `ns` (`local _, ns = ...`). The TOC order is the
 | `Actions.lua` | The action language: steps, variants, conditions, running sequences, the simulation for Edit action |
 | `Secure.lua` | Chat text and protected commands through secure buttons (a click or key press is required) |
 | `Panel.lua`, `MinimapMenu.lua` | The menu window; the minimap button's quick menu |
+| `Gamepad.lua` | The gamepad in the wheel: stick and buttons, keeping the sticks from the character and camera, the pure rules of what they pick and do |
 | `WheelRing.lua`, `Wheel.lua` | The ring style; the wheel itself, its layout and Arrange in wheel |
 | `SequencePanel.lua` | The running action step by step |
 | `Transfer.lua` | Export and import of a profile (JSON) |
 | `ActionGuide.lua`, `EmoteAnims.lua`, `ActionEditor.lua` | The Edit action window: guide, emote animation tables (generated), window with simulation and model |
-| `General.lua`, `KeyBindings.lua` | Options pages |
+| `General.lua`, `KeyBindings.lua`, `GamepadOptions.lua` | Options pages (the others build with General's widgets, `ns.BuildOptionsPage`) |
 | `EditorWidgets.lua`, `EditorLogic.lua`, `EditorDrag.lua`, `Editor.lua` | The main options page: widgets; what clicks and typing do (saving as you go, favorites, dialogs); dragging rows; building and drawing it |
 | `WhatsNew.lua`, `whatsnew/<version>/` | What's new popup and window; notes per version |
 | `Charades.lua` | Slash commands, bindings, start-up |

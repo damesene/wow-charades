@@ -444,6 +444,36 @@ local function CreateWhatsNewSection(x)
     })
 end
 
+-- The same widgets for another options page (GamepadOptions.lua): build(widgets) runs with
+-- frame as the page the widgets go on. Showing that page should call widgets.Refresh, hiding
+-- it widgets.CloseDropdown.
+local function RefreshWidgets()
+    for _, check in ipairs(checks) do
+        check:SetChecked(check.get())
+    end
+    for _, refresh in ipairs(refreshers) do
+        refresh()
+    end
+end
+
+function ns.BuildOptionsPage(frame, build)
+    local generalPage = page
+    page = frame
+    build({
+        Header = CreateHeader,
+        Check = CreateCheck,
+        FieldLabel = CreateFieldLabel,
+        Button = CreateButton,
+        DropdownRow = CreateDropdownRow,
+        AddRefresher = function(refresh) table.insert(refreshers, refresh) end,
+        Refresh = RefreshWidgets,
+        CloseDropdown = CloseDropdown,
+        LABEL_WIDTH = LABEL_WIDTH,
+        COLUMN_WIDTH = COLUMN_WIDTH,
+    })
+    page = generalPage
+end
+
 function ns.CreateGeneralPage(parentCategory)
     page = CreateFrame("Frame", "CharadesGeneral")
     page:Hide()
@@ -462,14 +492,7 @@ function ns.CreateGeneralPage(parentCategory)
     CreateWhatsNewSection(COLUMN_RIGHT)
 
     page:SetScript("OnHide", CloseDropdown)
-    page:SetScript("OnShow", function()
-        for _, check in ipairs(checks) do
-            check:SetChecked(check.get())
-        end
-        for _, refresh in ipairs(refreshers) do
-            refresh()
-        end
-    end)
+    page:SetScript("OnShow", RefreshWidgets)
 
     if Settings.RegisterCanvasLayoutSubcategory then
         Settings.RegisterCanvasLayoutSubcategory(parentCategory, page, "General")

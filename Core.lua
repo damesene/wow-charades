@@ -60,6 +60,10 @@ local SETTING_DEFAULTS = {
     sequenceSound = true, -- a soft click when a step starts waiting for you
     recentCount = 8,
     showWhatsNew = true, -- the small What's new popup once after an update (WhatsNew.lua)
+    gamepadStick = "RIGHT", -- the stick that points in the wheel: LEFT or RIGHT (Gamepad.lua)
+    gamepadDeadZone = 0.25, -- of the stick's reach: pushed less, it points nowhere
+    gamepadEnter = "AUTO", -- enters a category and uses an item; AUTO: the trigger the wheel is not on
+    gamepadBack = "PAD2", -- from a category's items back to the categories
 }
 
 function ns.DeepCopy(value)

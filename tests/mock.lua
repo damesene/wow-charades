@@ -81,6 +81,8 @@ StaticPopup_Show = function(name, a, b, data) closePopup(); popup = { name = nam
 UnitName = function() return "Ondra" end
 ChatEdit_ChooseBoxForSend = function() return Widget() end
 ChatEdit_SendText = function(box) table.insert(log, "CHATBOX:" .. box.text) end
+cvars = {}
+GetCVar = function(name) return cvars[name] end
 inCombat = false
 InCombatLockdown = function() return inCombat end
 overrides = {}
@@ -136,9 +138,10 @@ GetBindingText = function(k) return k end
 mods = {}
 IsAltKeyDown = function() return mods.alt end; IsControlKeyDown = function() return mods.ctrl end; IsShiftKeyDown = function() return mods.shift end
 subpage = nil
+subpages = {}
 registered = nil
 Settings = {
-  RegisterCanvasLayoutSubcategory = function(parent, frame, name) subpage = frame end,
+  RegisterCanvasLayoutSubcategory = function(parent, frame, name) subpages[name] = frame; if name == "Key Bindings" then subpage = frame end end,
   RegisterCanvasLayoutCategory = function(frame) registered = frame; return { GetID = function() return 42 end } end,
   RegisterAddOnCategory = function() end,
   OpenToCategory = function() registered:Show() end,
