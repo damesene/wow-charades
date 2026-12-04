@@ -8,6 +8,8 @@
 - **Gamepad** page under Options > AddOns > Charades: the stick (right by default, or left), the dead zone, and the enter and back buttons (click and press a gamepad button; right-click for the default). Without a gamepad in use the page says its settings wait for one; it warns when enter and back, or one of them and the wheel, are the same button.
 - Gamepad buttons the game uses as Shift, Ctrl or Alt (its gamepad options) are modifiers when binding: the Key Bindings page waits for the button they modify, and the Gamepad page does not take them as enter or back (the automatic enter button skips them too).
 - `/charades gamepad` lists what the game reports: gamepad support, whether one is in use, its sticks, and what the wheel is bound to.
+- **Shortcuts**: `/charades open <window>` opens one of the game's windows (Character, Reputation, Currency, Spellbook, Talents, Professions, Map, Quest log, Bags, Group finder, PvP, Achievements, Collections and its tabs, Adventure guide, Friends, Guild, Communities, Raid, Calendar, Macros, Stopwatch, Help, and Skills and Honor where the client has them), also as a step of an action. It works in combat; a window the game does not let addons open in combat (Spellbook, Talents, Collections) only says so in chat and does not open later. `/charades open` alone lists the windows this client has. The Edit action window has a *Shortcuts* tab beside *Emotes* with all of them to insert.
+- A new built-in category **Shortcuts** at the bottom of the wheel: Character, Spellbook, Talents, Map, Quest log, Bags, Group finder, Achievements, Collections and Stopwatch (the ones the client has). New profiles get it, and *Restore* brings it to existing ones; existing profiles do not get it otherwise.
 
 ## 1.5.0
 

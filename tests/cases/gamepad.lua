@@ -249,7 +249,7 @@ ns.SetWheelStyle("RING")
 
 -- in combat: a gamepad button clicks an ordinary button; the buttons are taken by a frame
 local secureEvents
-for _, w in ipairs(all) do if w.scripts.OnEvent and w ~= loader and w.scripts.OnEvent ~= loader.scripts.OnEvent then secureEvents = secureEvents or w end end
+for _, w in ipairs(all) do if rawget(w, "events") and w.events.PLAYER_REGEN_DISABLED then secureEvents = secureEvents or w end end
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
 inCombat = true
 check("gamepad combat: the wheel's gamepad button clicks the wheel's own button", overrides["PADRTRIGGER"] and overrides["PADRTRIGGER"].name == "CharadesWheelPad")

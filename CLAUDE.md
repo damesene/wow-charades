@@ -12,6 +12,7 @@ All files share the addon table `ns` (`local _, ns = ...`). The TOC order is the
 | `Core.lua` | Saved data, profiles, migration of old data, fonts, small shared helpers |
 | `Themes.lua` | The look of the wheel and the sequence panel |
 | `GameIcons.lua`, `Icons.lua` | Game icon names; icon values, colours, the icon picker |
+| `Shortcuts.lua` | `/charades open <window>`: the game's windows per client, the combat check |
 | `Actions.lua` | The action language: steps, variants, conditions, running sequences, the simulation for Edit action |
 | `Secure.lua` | Chat text and protected commands through secure buttons (a click or key press is required) |
 | `Panel.lua`, `MinimapMenu.lua` | The menu window; the minimap button's quick menu |

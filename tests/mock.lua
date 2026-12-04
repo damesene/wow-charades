@@ -16,6 +16,7 @@ local function Widget(name)
       if k == "GetFrameLevel" then return 5 end
       if k == "GetFrameStrata" then return "MEDIUM" end
       if k == "GetScript" then return self.scripts[a[1]] end
+      if k == "RegisterEvent" then rawset(self, "events", rawget(self, "events") or {}); self.events[a[1]] = true; return end
       if k == "Show" then self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end return end
       if k == "Hide" then self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end return end
       if k == "SetShown" then if a[1] then self:Show() else self:Hide() end return end
@@ -62,6 +63,14 @@ function CreateFont(name) return Widget(name) end
 UIParent = Widget(); Minimap = Widget("Minimap"); UISpecialFrames = {}
 GameTooltip = Widget(); GameTooltip_Hide = function() end
 DoEmote = function(t) table.insert(log, "EMOTE:" .. t) end
+-- The game's windows the Shortcuts open, as retail has them (no stopwatch: a window the client
+-- lacks). Opening one is logged as OPEN:<what>.
+local function Opens(what) return function(...) table.insert(log, "OPEN:" .. what .. (select("#", ...) > 0 and ":" .. tostring((...)) or "")) end end
+PaperDollFrame = Widget("PaperDollFrame"); CharacterFrame = Widget("CharacterFrame")
+ToggleCharacter = Opens("character"); ToggleWorldMap = Opens("map"); ToggleQuestLog = Opens("quests")
+ToggleAllBags = Opens("bags"); PVEFrame_ToggleFrame = Opens("groupfinder"); ToggleAchievementFrame = Opens("achievements")
+ToggleCollectionsJournal = Opens("collections")
+PlayerSpellsUtil = { ToggleSpellBookFrame = Opens("spellbook"), ToggleClassTalentOrSpecFrame = Opens("talents") }
 C_ChatInfo = { SendChatMessage = function(m, t) table.insert(log, t .. ":" .. m) end }
 cursor = { 500, 400 }
 GetCursorPosition = function() return cursor[1], cursor[2] end

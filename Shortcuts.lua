@@ -1,0 +1,277 @@
+local addonName, ns = ...
+
+-- Shortcuts: "/charades open <window>" opens one of the game's windows (map, bags, talents, ...).
+-- Opening a window is not a protected action, so it works in combat too, except for the windows
+-- the game protects (spellbook, talents, ...): those say so in chat and do nothing. They do not
+-- wait for the end of combat: a window opening long after the press would be a surprise.
+--
+-- The two clients open their windows with different functions, so every window lists ways to
+-- open it, tried in order; the first one this client has is used. A window none of them works
+-- for is not in this client.
+
+local S = {}
+ns.Shortcuts = S
+
+-- call: the function, a global or "Table.Function". args: what it gets. needs: a frame the call
+-- opens, which must exist (some functions are shared, the panels are not). addon: the game's
+-- load on demand addon that brings the function. frames: what the window is, for the combat
+-- check. protected: the game protects it in combat, for when none of its frames is loaded yet
+-- (loading it in combat would not work either).
+S.WINDOWS = {
+    { id = "character", name = "Character", icon = "@shield", frames = { "CharacterFrame" },
+        ways = { { call = "ToggleCharacter", args = { "PaperDollFrame" }, needs = "PaperDollFrame" } } },
+    { id = "reputation", name = "Reputation", icon = "@handshake", frames = { "CharacterFrame" },
+        ways = { { call = "ToggleCharacter", args = { "ReputationFrame" }, needs = "ReputationFrame" } } },
+    { id = "currency", name = "Currency", icon = "@coins", frames = { "CharacterFrame" },
+        ways = { { call = "ToggleCharacter", args = { "TokenFrame" }, needs = "TokenFrame" } } },
+    { id = "skills", name = "Skills", icon = "@pickaxe", frames = { "CharacterFrame" },
+        ways = { { call = "ToggleCharacter", args = { "SkillFrame" }, needs = "SkillFrame" } } },
+    { id = "honor", name = "Honor", icon = "@medal", frames = { "CharacterFrame" },
+        ways = { { call = "ToggleCharacter", args = { "HonorFrame" }, needs = "HonorFrame" } } },
+    { id = "spellbook", name = "Spellbook", icon = "@book", protected = true,
+        frames = { "PlayerSpellsFrame", "SpellBookFrame" },
+        ways = {
+            { call = "PlayerSpellsUtil.ToggleSpellBookFrame" },
+            { call = "ToggleSpellBook", args = { "spell" }, needs = "SpellBookFrame" },
+        } },
+    { id = "talents", name = "Talents", icon = "@star", protected = true,
+        frames = { "PlayerSpellsFrame", "ClassTalentFrame", "PlayerTalentFrame", "TalentFrame" },
+        ways = {
+            { call = "PlayerSpellsUtil.ToggleClassTalentOrSpecFrame" },
+            { call = "ToggleTalentFrame" },
+        } },
+    { id = "professions", name = "Professions", icon = "@hammer", frames = { "ProfessionsBookFrame" },
+        ways = { { call = "ToggleProfessionsBook" } } },
+    { id = "map", name = "Map", icon = "@map", frames = { "WorldMapFrame" },
+        ways = { { call = "ToggleWorldMap" } } },
+    { id = "quests", name = "Quest log", icon = "@scroll", frames = { "QuestLogFrame", "WorldMapFrame" },
+        ways = { { call = "ToggleQuestLog" } } },
+    { id = "bags", name = "Bags", icon = "@backpack", frames = { "ContainerFrameCombinedBags", "ContainerFrame1" },
+        ways = { { call = "ToggleAllBags" } } },
+    { id = "groupfinder", name = "Group finder", icon = "@crowd",
+        frames = { "PVEFrame", "LFGParentFrame", "LFDParentFrame" },
+        ways = {
+            { call = "PVEFrame_ToggleFrame" },
+            { call = "ToggleLFGParentFrame" },
+            { call = "ToggleLFDParentFrame" },
+        } },
+    { id = "pvp", name = "PvP", icon = "@duel", frames = { "PVPUIFrame", "PVPFrame", "PVPParentFrame" },
+        ways = { { call = "TogglePVPUI" }, { call = "TogglePVPFrame" } } },
+    { id = "achievements", name = "Achievements", icon = "@award", frames = { "AchievementFrame" },
+        ways = { { call = "ToggleAchievementFrame" } } },
+    { id = "collections", name = "Collections", icon = "@paw", protected = true, frames = { "CollectionsJournal" },
+        ways = { { call = "ToggleCollectionsJournal" } } },
+    { id = "mounts", name = "Mounts", icon = "@footprints", protected = true, frames = { "CollectionsJournal" },
+        ways = { { call = "ToggleCollectionsJournal", args = { 1 } } } },
+    { id = "pets", name = "Pets", icon = "@rabbit", protected = true, frames = { "CollectionsJournal" },
+        ways = { { call = "ToggleCollectionsJournal", args = { 2 } } } },
+    { id = "toys", name = "Toys", icon = "@game", protected = true, frames = { "CollectionsJournal" },
+        ways = { { call = "ToggleCollectionsJournal", args = { 3 } } } },
+    { id = "heirlooms", name = "Heirlooms", icon = "@crown", protected = true, frames = { "CollectionsJournal" },
+        ways = { { call = "ToggleCollectionsJournal", args = { 4 } } } },
+    { id = "appearances", name = "Appearances", icon = "@glasses", protected = true, frames = { "CollectionsJournal" },
+        ways = { { call = "ToggleCollectionsJournal", args = { 5 } } } },
+    { id = "journal", name = "Adventure guide", icon = "@journal", frames = { "EncounterJournal" },
+        ways = { { call = "ToggleEncounterJournal" } } },
+    { id = "friends", name = "Friends", icon = "@friends", frames = { "FriendsFrame" },
+        ways = { { call = "ToggleFriendsFrame" } } },
+    { id = "guild", name = "Guild", icon = "@castle", frames = { "CommunitiesFrame", "GuildFrame" },
+        ways = { { call = "ToggleGuildFrame" } } },
+    { id = "communities", name = "Communities", icon = "@chat", frames = { "CommunitiesFrame" },
+        ways = { { call = "ToggleCommunitiesFrame" } } },
+    { id = "raid", name = "Raid", icon = "@group", frames = { "RaidFrame", "FriendsFrame" },
+        ways = { { call = "ToggleRaidFrame" } } },
+    { id = "calendar", name = "Calendar", icon = "@pin", frames = { "CalendarFrame" },
+        ways = { { call = "ToggleCalendar" } } },
+    { id = "macros", name = "Macros", icon = "@write", frames = { "MacroFrame" },
+        ways = { { call = "ShowMacroFrame" } } },
+    { id = "stopwatch", name = "Stopwatch", icon = "@hourglass", frames = { "StopwatchFrame" },
+        ways = { { call = "Stopwatch_Toggle", addon = "Blizzard_TimeManager" } } },
+    { id = "help", name = "Help", icon = "@question", frames = { "HelpFrame" },
+        ways = { { call = "ToggleHelpFrame" } } },
+}
+
+local byId = {}
+for _, window in ipairs(S.WINDOWS) do
+    byId[window.id] = window
+end
+
+function S.Find(id)
+    return id and byId[string.lower(id)] or nil
+end
+
+-- The names are data and may be missing in this client: rawget looks without asking for a
+-- global the game does not have
+local function Lookup(path)
+    local value = _G
+    for part in string.gmatch(path, "[^%.]+") do
+        if type(value) ~= "table" then
+            return nil
+        end
+        value = rawget(value, part)
+    end
+    return value
+end
+
+-- Asked at login too (the defaults): an answer the client gives in another form, or an error,
+-- counts as "no" rather than stopping the start-up
+local function AddonExists(name)
+    if C_AddOns and C_AddOns.DoesAddOnExist then
+        local ok, exists = pcall(C_AddOns.DoesAddOnExist, name)
+        return ok and exists == true
+    end
+    local info = C_AddOns and C_AddOns.GetAddOnInfo or rawget(_G, "GetAddOnInfo")
+    if not info then
+        return false
+    end
+    local ok, _, _, _, _, reason = pcall(info, name)
+    return ok and reason ~= "MISSING"
+end
+
+local function LoadAddon(name)
+    local load = C_AddOns and C_AddOns.LoadAddOn or rawget(_G, "LoadAddOn")
+    if load then
+        load(name)
+    end
+end
+
+-- The first way to open the window that this client has, or nil
+local function WayFor(window)
+    for _, way in ipairs(window.ways) do
+        if type(Lookup(way.call)) == "function" then
+            if not way.needs or Lookup(way.needs) ~= nil then
+                return way
+            end
+        elseif way.addon and AddonExists(way.addon) then
+            return way
+        end
+    end
+    return nil
+end
+
+function S.IsAvailable(id)
+    local window = S.Find(id)
+    return window ~= nil and WayFor(window) ~= nil
+end
+
+-- The window a step opens: "/charades open Map" gives "map" (in lower case, also a word that is
+-- no window, so the messages can name it), anything else nil
+function S.FromStep(step)
+    if type(step) ~= "string" then
+        return nil
+    end
+    local word = string.match(string.lower(step), "^/charades%s+open%s+(%S+)%s*$")
+    return word
+end
+
+-- The step that opens a window, for the Edit action window and the defaults
+function S.StepFor(id)
+    return "/charades open " .. id
+end
+
+-- Whether opening the window now would be blocked: in combat, a window the game protects. The
+-- table's mark wins (a frame may be protected only through its secure children, which its own
+-- IsProtected does not tell); for the others a loaded frame that is protected tells for itself.
+function S.BlockedInCombat(window)
+    if not InCombatLockdown() then
+        return false
+    end
+    if window.protected then
+        return true
+    end
+    for _, name in ipairs(window.frames or {}) do
+        local frame = Lookup(name)
+        if type(frame) == "table" and frame.IsProtected and frame:IsProtected() then
+            return true
+        end
+    end
+    return false
+end
+
+-- For the Edit action window: what the step does, and whether it is a problem ("unknown")
+function S.Describe(step)
+    local id = S.FromStep(step)
+    local window = S.Find(id)
+    if not window then
+        return "unknown", "No window called \"" .. tostring(id) .. "\" (see the Shortcuts list)"
+    end
+    if not WayFor(window) then
+        return "unknown", "The " .. window.name .. " window is not in this client"
+    end
+    if window.protected then
+        return "command", "Opens " .. window.name .. " (not in combat)"
+    end
+    return "command", "Opens " .. window.name
+end
+
+local lastOpened -- { name, time }: for the message when the game blocks it after all
+
+-- Opens (or closes, like the game's key does) the window. Returns true when it was opened.
+function S.Open(id)
+    local window = S.Find(id)
+    if not window then
+        ns.Print("no window called \"" .. tostring(id) .. "\". /charades open lists them.")
+        return false
+    end
+    local way = WayFor(window)
+    if not way then
+        ns.Print("the " .. window.name .. " window is not in this client.")
+        return false
+    end
+    if S.BlockedInCombat(window) then
+        ns.Print("the game does not let addons open " .. window.name .. " in combat.")
+        return false
+    end
+    local call = Lookup(way.call)
+    if type(call) ~= "function" and way.addon then
+        LoadAddon(way.addon)
+        call = Lookup(way.call)
+    end
+    if type(call) ~= "function" then
+        ns.Print("the " .. window.name .. " window could not be loaded.")
+        return false
+    end
+    lastOpened = { name = window.name, time = GetTime() }
+    call(unpack(way.args or {}))
+    return true
+end
+
+-- "/charades open" without a window: the ones this client has
+function S.ListText()
+    local ids = {}
+    for _, window in ipairs(S.WINDOWS) do
+        if WayFor(window) then
+            table.insert(ids, window.id)
+        end
+    end
+    return "/charades open <window>: " .. table.concat(ids, ", ")
+end
+
+-- The windows this client has, for the Edit action window's list
+function S.AvailableWindows()
+    local list = {}
+    for _, window in ipairs(S.WINDOWS) do
+        if WayFor(window) then
+            table.insert(list, window)
+        end
+    end
+    return list
+end
+
+-- A built-in item that opens a window this client does not have stays out of the defaults
+function S.KeepDefaultItem(item)
+    local id = S.FromStep(item.action)
+    return id == nil or S.IsAvailable(id)
+end
+
+-- If the game blocks a window after all (the check above missed it), say what happened in plain
+-- words. The game names the addon whose code was running.
+local blocked = CreateFrame("Frame")
+blocked:RegisterEvent("ADDON_ACTION_BLOCKED")
+blocked:SetScript("OnEvent", function(_, _, addon)
+    if addon == addonName and lastOpened and GetTime() - lastOpened.time < 1 then
+        ns.Print("the game does not let addons open " .. lastOpened.name
+            .. (InCombatLockdown() and " in combat." or " now."))
+        lastOpened = nil
+    end
+end)

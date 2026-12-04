@@ -16,6 +16,7 @@ Core.lua
 Themes.lua
 GameIcons.lua
 Icons.lua
+Shortcuts.lua
 Actions.lua
 Secure.lua
 Panel.lua

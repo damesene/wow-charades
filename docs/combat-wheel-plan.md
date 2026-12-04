@@ -49,6 +49,7 @@ These follow from the restricted environment and are part of the design, shown t
 | Random variants | Limited: picked before combat (or a few prepared picks taken in turn) |
 | Steps after a pause | Each protected step needs a press of Continue; no timers in restricted code |
 | Editing actions, Arrange in wheel, the wheel preview | After combat, as today |
+| Shortcuts (`/charades open <window>`) | Work as today: insecure code opens the windows the game does not protect; the protected ones (spellbook, talents, collections) only say so in chat. The secure core must keep this: a shortcut step runs in the insecure part, not in the compiled macro |
 | Opening a category by resting or moving slowly | Simplified: secure code has no clock, so hover opens at once (mouse) or the enter button opens (gamepad) |
 
 ## Phases
@@ -128,3 +129,5 @@ CHANGELOG, What's new notes with the restrictions, a short section in the README
 - Should the out-of-combat path also move to the secure core later, for one implementation, or
   stay insecure for the full action language?
 - How many prepared random picks per action, if any?
+- Could the secure core open the protected windows too (a secure button with `/click` on the
+  game's micro buttons in the compiled macro)? Today they only print a message in combat.
