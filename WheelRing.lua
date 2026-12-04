@@ -147,11 +147,51 @@ end
 -- text reads badly in the game's font). Returns the icon's distance from the middle,
 -- the label's distance and width for one line, and the same for two lines (twoLineRadius,
 -- twoLineWidth); a label never reaches past the sector's edges or into the icon.
-local LABEL_HALF_HEIGHT = 6 -- half a line of the ring font
+local LABEL_HALF_HEIGHT = 6 -- half a line of the ring font (at text size 100 %)
 R.LINE_HEIGHT = LABEL_HALF_HEIGHT * 2
 local EDGE = 3 -- room between the label and the sector's edges
 
 local contentCache = {}
+
+-- The text size of the General page (1 = 100 %): a line of the ring font grows with it
+function R.SetTextScale(scale)
+    if scale == R.textScale then
+        return
+    end
+    R.textScale = scale
+    LABEL_HALF_HEIGHT = 6 * scale
+    R.LINE_HEIGHT = LABEL_HALF_HEIGHT * 2
+    contentCache = {}
+end
+R.SetTextScale(1)
+
+-- The size of a sector's icon: wanted, or smaller where the sector has no room for it. It sits
+-- at the inner edge (see R.MeasureContent), lined up with the sector, so its inner corners must
+-- stay inside the sector's sides, and a line of the label must still fit outside it.
+function R.IconSizeFor(r1, r2, width, wanted)
+    local half = math.rad(width / 2)
+    local across = 2 * ((r1 + 4) * math.tan(half) - EDGE / math.cos(half))
+    local along = (r2 - r1) - 4 - 2 * EDGE - R.LINE_HEIGHT
+    return math.max(0, math.floor(math.min(wanted, across, along)))
+end
+
+-- The text in the middle of a circle of radius: as wide as the circle allows for lines of
+-- lineHeight, two lines when that leaves them room enough, otherwise one. Returns the width and
+-- the number of lines.
+function R.CenterText(radius, lineHeight)
+    local function Width(lines)
+        local half = lines * lineHeight / 2
+        if half >= radius then
+            return 0
+        end
+        return math.floor(2 * math.sqrt(radius * radius - half * half) - 8)
+    end
+    local two = Width(2)
+    if two >= 50 then
+        return two, 2
+    end
+    return math.max(0, Width(1)), 1
+end
 
 -- The turn of an icon in a sector: its direction folded to -45..45 degrees
 -- (clockwise), so it is upright at the top, bottom and sides and lines up with the sector

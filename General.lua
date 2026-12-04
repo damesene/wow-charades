@@ -237,28 +237,41 @@ local function CreateAppearanceSection(x)
     end, function(percent)
         ns.db.wheelScale = percent / 100
     end, {
-        "How big the wheel is (100 % is the usual size). Icons and text keep their size: a bigger ring gives labels more room.",
+        "How big the wheel is (100 % is the usual size). Icons and text keep their size (Text size changes them): a bigger ring gives labels more room.",
         "Ring: the whole ring grows or shrinks. Boxes: the boxes stand further apart or closer.",
         "Preview shows it.",
     })
-    CreateCheck(x, -162, "Show icons", function() return ns.db.showIcons end, function(value)
+    local textSizes = {}
+    for percent = 80, 150, 10 do
+        table.insert(textSizes, { key = percent, text = percent .. " %" })
+    end
+    page.wheelTextSizeDropdown = CreateDropdownRow(x, -162, "Text size", 104, textSizes, function()
+        return math.floor(ns.WheelTextScale() * 100 + 0.5)
+    end, function(percent)
+        ns.db.wheelTextScale = percent / 100
+    end, {
+        "How big the wheel's text and icons are (100 % is the usual size).",
+        "They always stay inside their place: a label too long for it ends in \"...\", and an icon is only as big as its place in the ring allows. Together with a bigger wheel size they get more room.",
+        "Preview shows it.",
+    })
+    CreateCheck(x, -188, "Show icons", function() return ns.db.showIcons end, function(value)
         ns.db.showIcons = value
         ns.RefreshAll()
     end, { "Icons next to items and categories in the menu, the wheel and the options." })
 end
 
 local function CreateMenuSection(x)
-    CreateHeader(x, -200, "Menu & minimap", "The Charades window and the minimap button.")
-    CreateCheck(x, -236, "Hide minimap button", function() return ns.db.hideMinimapButton end, function(value)
+    CreateHeader(x, -226, "Menu & minimap", "The Charades window and the minimap button.")
+    CreateCheck(x, -262, "Hide minimap button", function() return ns.db.hideMinimapButton end, function(value)
         ns.db.hideMinimapButton = value
         ns.ApplyMinimapVisibility()
     end, { "The menu is still available with /charades, the Addon Compartment and key bindings." })
-    CreateCheck(x, -262, "Hide menu after using an item", Setting("hideAfterUse"))
+    CreateCheck(x, -288, "Hide menu after using an item", Setting("hideAfterUse"))
 end
 
 local function CreateWheelSection(x)
-    CreateHeader(x, -300, "Wheel", "Hold its key, point at an item, use it.")
-    page.useDropdown = CreateDropdownRow(x, -336, "Use an item", 130, {
+    CreateHeader(x, -326, "Wheel", "Hold its key, point at an item, use it.")
+    page.useDropdown = CreateDropdownRow(x, -362, "Use an item", 130, {
         { key = "RELEASE", text = "Release the key" },
         { key = "CLICK", text = "Left click" },
     }, function() return ns.db.wheelConfirmClick and "CLICK" or "RELEASE" end, function(key)
@@ -267,7 +280,7 @@ local function CreateWheelSection(x)
         "Release the key: point at an item and let go of the wheel key.",
         "Left click: hold the key and click an item. Releasing the key closes the wheel without doing anything.",
     })
-    page.showFavoritesCheck = CreateCheck(x, -364, "Show Favorites", function() return ns.db.wheelShowFavorites ~= false end, function(value)
+    page.showFavoritesCheck = CreateCheck(x, -390, "Show Favorites", function() return ns.db.wheelShowFavorites ~= false end, function(value)
         ns.db.wheelShowFavorites = value
         for _, refresh in ipairs(refreshers) do
             refresh()
@@ -280,7 +293,7 @@ local function CreateWheelSection(x)
         "Favorites stay in the menu, the quick menu and their key bindings either way.",
     })
     -- Indented under Show Favorites: it only matters while Favorites is in the wheel
-    page.openFavoritesCheck = CreateCheck(x + 26, -390, "Open on Favorites", function() return ns.db.wheelOpenFavorites ~= false end, function(value)
+    page.openFavoritesCheck = CreateCheck(x + 26, -416, "Open on Favorites", function() return ns.db.wheelOpenFavorites ~= false end, function(value)
         ns.db.wheelOpenFavorites = value
     end, {
         "On: the wheel opens with Favorites under the cursor and its items ready; a short flick picks one.",
@@ -293,10 +306,10 @@ local function CreateWheelSection(x)
         page.openFavoritesCheck.label:SetAlpha(on and 1 or 0.45)
     end)
     local cancelGet, cancelSet = Setting("wheelRightClickCancels")
-    CreateCheck(x, -418, "Right-click closes the wheel", cancelGet, cancelSet, {
+    CreateCheck(x, -444, "Right-click closes the wheel", cancelGet, cancelSet, {
         "Works wherever the cursor is, also over an item. Escape always closes the wheel.",
     })
-    page.modifierIconsCheck = CreateCheck(x, -446, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)
+    page.modifierIconsCheck = CreateCheck(x, -472, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)
         ns.db.wheelModifierIcons = value
         for _, refresh in ipairs(refreshers) do
             refresh()
@@ -306,7 +319,7 @@ local function CreateWheelSection(x)
         "Off: holding it does nothing.",
     })
     -- Indented under the checkbox: the key belongs to the icons
-    page.modifierDropdown = CreateDropdownRow(x + 26, -472, "Hold this key", 80, {
+    page.modifierDropdown = CreateDropdownRow(x + 26, -498, "Hold this key", 80, {
         { key = "SHIFT", text = "Shift" },
         { key = "CTRL", text = "Ctrl" },
         { key = "ALT", text = "Alt" },

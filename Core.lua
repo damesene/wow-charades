@@ -54,6 +54,7 @@ local SETTING_DEFAULTS = {
     wheelOpenFavorites = true, -- off: the wheel opens with the cursor in its middle, nothing open
     guideAnimatedOnly = false, -- the Emotes tab of the Edit action window: only emotes with an animation
     wheelScale = 1, -- the wheel size, 0.85 to 1.5: the ring (or the spacing of the boxes); icons and text keep their size
+    wheelTextScale = 1, -- the size of the wheel's text and icons, 0.8 to 1.5 (they never run out of their place)
     animatedOnly = true,
     showRecent = false,
     sequencePanel = "NEEDED", -- NEEDED (when an action has a step that waits for you), ALWAYS or RUNNING
@@ -723,10 +724,29 @@ function ns.CreateFonts()
         small = Make("CharadesSmallFont", 12, 0.75, 0.75, 0.75),
         title = Make("CharadesTitleFont", 16, 1, 0.82, 0),
         wheelCenter = Make("CharadesWheelCenterFont", 15, 1, 1, 1),
-        -- Labels in the ring wheel's sectors
+        -- The wheel's own fonts, sized by its text size (ns.ApplyWheelTextScale): labels in the
+        -- ring's sectors and in the boxes
         ring = Make("CharadesRingFont", 10, 1, 0.82, 0),
         ringFavorite = Make("CharadesRingFavoriteFont", 10, 1, 0.95, 0.7),
+        wheelBox = Make("CharadesWheelBoxFont", 13, 1, 0.82, 0),
+        wheelBoxFavorite = Make("CharadesWheelBoxFavoriteFont", 13, 1, 0.95, 0.7),
     }
+end
+
+-- The wheel's text size from the General page (1 = 100 %)
+ns.WHEEL_TEXT_MIN, ns.WHEEL_TEXT_MAX = 0.8, 1.5
+function ns.WheelTextScale()
+    local scale = tonumber(ns.db and ns.db.wheelTextScale) or 1
+    return math.max(ns.WHEEL_TEXT_MIN, math.min(ns.WHEEL_TEXT_MAX, scale))
+end
+
+local WHEEL_FONT_SIZES = { ring = 10, ringFavorite = 10, wheelBox = 13, wheelBoxFavorite = 13, wheelCenter = 15 }
+
+-- Sizes the wheel's fonts for its text size
+function ns.ApplyWheelTextScale(scale)
+    for key, size in pairs(WHEEL_FONT_SIZES) do
+        ns.fonts[key]:SetFont(ns.FONT_PATH, math.floor(size * scale + 0.5), "")
+    end
 end
 
 function ns.ApplyDialogBackdrop(frame)
