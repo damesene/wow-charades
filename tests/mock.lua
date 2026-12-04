@@ -90,7 +90,7 @@ function closePopup()
   popup = nil
   if open and StaticPopupDialogs[open.name] and StaticPopupDialogs[open.name].OnHide then StaticPopupDialogs[open.name].OnHide() end
 end
-StaticPopup_Show = function(name, a, b, data) closePopup(); popup = { name = name, data = data } return popup end
+StaticPopup_Show = function(name, a, b, data) closePopup(); popup = { name = name, data = data, text = a } return popup end
 UnitName = function() return "Ondra" end
 ChatEdit_ChooseBoxForSend = function() return Widget() end
 ChatEdit_SendText = function(box) table.insert(log, "CHATBOX:" .. box.text) end
@@ -100,6 +100,7 @@ inCombat = false
 InCombatLockdown = function() return inCombat end
 overrides = {}
 SetOverrideBindingClick = function(owner, priority, key, name, button) overrides[key] = { owner = owner, name = name, button = button } end
+SetOverrideBinding = function(owner, priority, key, command) overrides[key] = { owner = owner, command = command } end
 ClearOverrideBindings = function(owner) for key, o in pairs(overrides) do if o.owner == owner then overrides[key] = nil end end end
 -- What SecureActionButtonTemplate does with a press and release: PreClick, the macro, PostClick
 local function runMacro(text)
@@ -137,6 +138,7 @@ bindings, saved = {}, 0
 -- as in the game, an action's keys come back in the order they were bound
 do
 local bindingOrder = {}
+SetCVar = function(name, value) cvars[name] = value end
 SetBinding = function(key, action)
   for i = #bindingOrder, 1, -1 do if bindingOrder[i] == key then table.remove(bindingOrder, i) end end
   bindings[key] = action
@@ -144,7 +146,11 @@ SetBinding = function(key, action)
 end
 GetBindingKey = function(action) local keys = {} for _, k in ipairs(bindingOrder) do if bindings[k] == action then table.insert(keys, k) end end return keys[1], keys[2] end
 end
-GetBindingAction = function(key) return bindings[key] or "" end
+GetBindingAction = function(key, checkOverride)
+  local o = checkOverride and overrides[key]
+  if o then return o.command or ("CLICK " .. o.name .. ":" .. (o.button or "LeftButton")) end
+  return bindings[key] or ""
+end
 SaveBindings = function() saved = saved + 1 end
 GetCurrentBindingSet = function() return 1 end
 GetBindingText = function(k) return k end

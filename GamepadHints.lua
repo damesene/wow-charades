@@ -17,7 +17,7 @@ H.GAP = 14 -- between the wheel and the bar
 H.MARGIN = 16 -- between the bar and the screen's edge
 H.INACTIVE_ALPHA = 0.35
 local MAX_TEXT_WIDTH = 190 -- longer names end in "..."
-local MAX_BADGE_WIDTH = 64 -- the widest badge ("Start", "Right" and the like)
+local MAX_BADGE_WIDTH = 90 -- the widest badge ("Start", "RT+RB" and the like)
 
 local SHORT_NAMES = {
     PADLTRIGGER = "LT", PADRTRIGGER = "RT", PADLSHOULDER = "LB", PADRSHOULDER = "RB",
@@ -27,20 +27,32 @@ local SHORT_NAMES = {
     PADBACK = "Back", PADFORWARD = "Start",
 }
 
--- The short name on a button's badge; an unknown button keeps its own name without "PAD"
+local function Short(button)
+    return SHORT_NAMES[button] or (string.gsub(button, "^PAD", ""))
+end
+
+-- The short name on a button's badge; an unknown button keeps its own name without "PAD". A
+-- combination names the gamepad button that gives its modifier: "CTRL-PADRSHOULDER" is "RT+RB"
+-- when RT is the game's Ctrl ("Ctrl+RB" when no gamepad button is).
 function H.ShortName(button)
     if not button then
         return "?"
     end
-    return SHORT_NAMES[button] or (string.gsub(button, "^PAD", ""))
+    local parts = {}
+    for _, modifier in ipairs(G.Modifiers(button)) do
+        local pad = G.ModifierButton(modifier)
+        table.insert(parts, pad and Short(pad) or (string.sub(modifier, 1, 1) .. string.lower(string.sub(modifier, 2))))
+    end
+    table.insert(parts, Short(string.match(button, "([^%-]+)$")))
+    return table.concat(parts, "+")
 end
 
 -- The buttons as the player has them: enter and back from the Gamepad page, the wheel's from the
--- Key Bindings page (the first gamepad one there)
+-- Key Bindings page (the first gamepad one there, a combination as it is bound)
 function H.Buttons()
     local wheel
     for _, key in ipairs({ GetBindingKey("CHARADES_WHEEL") }) do
-        wheel = wheel or G.PadButton(key)
+        wheel = wheel or (G.PadButton(key) and key)
     end
     local wheelButtons = G.WheelButtons()
     local enter, back = G.EnterButton(), G.BackButton()

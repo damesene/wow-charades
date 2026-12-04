@@ -106,7 +106,7 @@ rawset(roarItem, "mouseOver", nil)
 
 -- the game ignores the secure click: reported, not sent another way
 Charades_Wheel("down"); pointAt("Ahoj"); secureClick(CharadesSecureWheel, "WheelKey", true)
-check("unconfirmed macro reported", last():find("did not send") ~= nil and not CharadesWheel.shown)
+check("unconfirmed macro reported", last():find("did not run the step") ~= nil and not CharadesWheel.shown)
 check("unconfirmed macro: the chat waits instead of counting as sent", ns.GetSequence() and ns.GetSequence().steps[1].status == "ready")
 ns.CancelSequence()
 

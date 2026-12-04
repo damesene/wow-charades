@@ -74,6 +74,18 @@ Each spike is a small throwaway addon or branch, tested in game on retail and Wo
 - Keeping the override bindings through combat: set before combat, not cleared, still clicking
   the secure buttons in combat.
 - Whether the template set is there on the WoW Forever client (interface 16001).
+- Sticks in combat. Out of combat the stick frame decides per event what it passes on
+  (`SetPropagateKeyboardInput`), so the wheel keeps its own stick and the other one walks. In
+  combat that flag is locked: today it keeps both sticks, so with the wheel open in combat you
+  cannot walk (passing both on would turn the camera while you choose, which nobody wants). Two
+  ways to test:
+  - Leave the sticks to the game in combat and stop the camera instead: set the game's gamepad
+    camera speed CVars (`GamePadCameraYawSpeed`, `GamePadCameraPitchSpeed`, to be confirmed) to 0
+    while the wheel is open and back on close. Does the game allow these CVars to change in
+    combat? The old values must be saved and put back after a /reload or a crash with the wheel
+    open, or the camera stays frozen.
+  - Can restricted code change what a frame passes on (a frame handle method), or does
+    ConsolePort, which reads the stick in restricted code, keep the camera still some other way?
 
 ### 2. Pure selection logic
 

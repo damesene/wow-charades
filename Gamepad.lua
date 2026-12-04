@@ -3,10 +3,12 @@ local _, ns = ...
 -- Gamepad input for the wheel: whether a gamepad is in use, the stick that points in the wheel
 -- and the buttons used in it (Wheel.lua decides what they do).
 --
--- While the wheel is open, a frame takes the events of both sticks, so they move neither the
--- character nor the camera (the game acts on stick events no frame took). After the wheel
--- closes, the sticks stay taken until the wheel's stick is back in the middle, or the camera
--- would jump with a stick still pushed.
+-- While the wheel is open, a frame takes the events of the wheel's stick (and of what the game
+-- makes of it: the camera for the right stick, walking for the left), so it does not move the
+-- camera or the character too (the game acts on stick events no frame took); the other stick
+-- goes on, so you can walk while choosing. In combat that frame cannot change what it passes
+-- on, and it keeps both. After the wheel closes, the wheel's stick stays taken until it is back
+-- in the middle, or the camera would jump with the stick still pushed.
 --
 -- Out of combat the enter and back buttons are override bindings that click the wheel's secure
 -- button (a click can send chat text). In combat bindings cannot change: a frame shown with the
@@ -48,6 +50,189 @@ function G.PadButton(key)
     return nil
 end
 
+-- The modifiers of a binding, as the game writes them: "CTRL-PADRSHOULDER" gives { "CTRL" }
+function G.Modifiers(key)
+    local list = {}
+    for modifier in string.gmatch(string.match(key or "", "^(.*)%-[^%-]+$") or "", "[^%-]+") do
+        table.insert(list, modifier)
+    end
+    return list
+end
+
+local MODIFIER_CVARS = { SHIFT = "Shift", CTRL = "Ctrl", ALT = "Alt" }
+
+-- The gamepad button the game's gamepad options use as this modifier ("CTRL"), or nil
+function G.ModifierButton(modifier)
+    local name = MODIFIER_CVARS[modifier]
+    local value = name and GetCVar and GetCVar("GamePadEmulate" .. name)
+    if value and string.find(value, "^PAD") then
+        return value
+    end
+    return nil
+end
+
+-- The game's gamepad modifiers (its CVars GamePadEmulateShift, ...), which the Gamepad page can
+-- change. They are the game's own: they count for all of WoW, not only for Charades.
+G.MODIFIERS = { "SHIFT", "CTRL", "ALT" }
+G.NO_MODIFIER_BUTTON = "NONE"
+
+function G.ModifierTitle(modifier)
+    return MODIFIER_CVARS[modifier] or modifier
+end
+
+-- The modifier a gamepad button gives in the game, or nil
+function G.ModifierOf(button)
+    for _, modifier in ipairs(G.MODIFIERS) do
+        if button and G.ModifierButton(modifier) == button then
+            return modifier
+        end
+    end
+    return nil
+end
+
+-- Gamepad buttons held while a binding is chosen. A frame that takes the gamepad's buttons (as
+-- the capture frames do) takes the game's modifier buttons too, so the game never counts them as
+-- held: IsShiftKeyDown stays false with the button set as Shift down. The capture frames note
+-- presses and releases here, and the binding gets the modifiers from both.
+local heldButtons = {}
+
+function G.NoteButton(button, down)
+    if button then
+        heldButtons[button] = down and true or nil
+    end
+end
+
+function G.ForgetButtons()
+    heldButtons = {}
+end
+
+-- Whether the button the game uses as this modifier ("SHIFT") is held, as noted, unless the
+-- gamepad says it is up now (WoW Forever sends no release events)
+function G.ModifierHeld(modifier)
+    local button = G.ModifierButton(modifier)
+    return button ~= nil and heldButtons[button] == true and G.ButtonDown(button) ~= false
+end
+
+local function ActionName(action)
+    return _G["BINDING_NAME_" .. action] or action
+end
+
+-- What making button the modifier (nil: no button) would cost, in plain lines for a question
+-- before the change; empty when nothing is lost
+function G.ModifierChangeCosts(modifier, button)
+    local lines = {}
+    local title = G.ModifierTitle(modifier)
+    if button then
+        local had = G.ModifierOf(button)
+        if had and had ~= modifier then
+            table.insert(lines, G.ButtonName(button) .. " is " .. G.ModifierTitle(had) .. " now: it becomes " .. title
+                .. ", and " .. G.ModifierTitle(had) .. " gets no button.")
+        end
+        local action = GetBindingAction(button)
+        if not had and action and action ~= "" then
+            -- WoW Forever does not use the setting: the button keeps its action there, and held it
+            -- also makes Charades' pairs
+            table.insert(lines, G.ButtonName(button) .. " does \"" .. ActionName(action) .. "\" in the game: "
+                .. (ns.Flavor() == "forever" and ("it still will, and held it also makes the pairs with " .. title .. ".")
+                    or ("as " .. title .. " it will not do that any more.")))
+        end
+        -- The wheel's pair with the modifier the button loses
+        if had and had ~= modifier then
+            for _, key in ipairs({ GetBindingKey("CHARADES_WHEEL") }) do
+                for _, needed in ipairs(G.Modifiers(key)) do
+                    if needed == had and G.PadButton(key) then
+                        table.insert(lines, "The wheel is on " .. key .. ": without a gamepad " .. G.ModifierTitle(had)
+                            .. " the gamepad cannot press it.")
+                    end
+                end
+            end
+        end
+    end
+    local old = G.ModifierButton(modifier)
+    for _, key in ipairs({ GetBindingKey("CHARADES_WHEEL") }) do
+        local main = G.PadButton(key)
+        if main and main == button then
+            table.insert(lines, "The wheel is on " .. key .. ": as " .. title .. " that button could not open it any more.")
+        end
+        if main and old and not button then
+            for _, needed in ipairs(G.Modifiers(key)) do
+                if needed == modifier then
+                    table.insert(lines, "The wheel is on " .. key .. ": without a gamepad " .. title .. " the gamepad cannot press it.")
+                end
+            end
+        end
+    end
+    return lines
+end
+
+local function ModifierCVar(modifier)
+    return "GamePadEmulate" .. MODIFIER_CVARS[modifier]
+end
+
+local function SetModifierCVar(modifier, value)
+    return pcall(SetCVar, ModifierCVar(modifier), value)
+end
+
+-- Makes button the game's modifier (nil: no button). A button gives one modifier only: one
+-- that had it before gets no button. The values before the first change are kept for
+-- G.RestoreModifiers. Returns true, or false and why.
+function G.SetModifier(modifier, button)
+    if InCombatLockdown() then
+        return false, "The game's gamepad modifiers cannot be changed in combat."
+    end
+    if not ns.db.gamepadModifiersBefore then
+        local before = {}
+        for _, name in ipairs(G.MODIFIERS) do
+            before[name] = GetCVar(ModifierCVar(name)) or G.NO_MODIFIER_BUTTON
+        end
+        ns.db.gamepadModifiersBefore = before
+    end
+    for _, other in ipairs(G.MODIFIERS) do
+        if other ~= modifier and button and G.ModifierButton(other) == button then
+            SetModifierCVar(other, G.NO_MODIFIER_BUTTON)
+        end
+    end
+    SetModifierCVar(modifier, button or G.NO_MODIFIER_BUTTON)
+    -- The game may keep addons from changing it: then it says so, with the command that works
+    if G.ModifierButton(modifier) ~= button then
+        return false, "The game did not take the change. Type this in chat instead: /console " .. ModifierCVar(modifier)
+            .. " " .. (button or G.NO_MODIFIER_BUTTON)
+    end
+    return true
+end
+
+function G.CanRestoreModifiers()
+    return ns.db ~= nil and ns.db.gamepadModifiersBefore ~= nil
+end
+
+-- Puts the game's gamepad modifiers back as they were before the first change here
+function G.RestoreModifiers()
+    if InCombatLockdown() or not G.CanRestoreModifiers() then
+        return false
+    end
+    for _, modifier in ipairs(G.MODIFIERS) do
+        SetModifierCVar(modifier, ns.db.gamepadModifiersBefore[modifier] or G.NO_MODIFIER_BUTTON)
+    end
+    ns.db.gamepadModifiersBefore = nil
+    return true
+end
+
+-- A gamepad combination the wheel is bound to whose modifier no gamepad button gives (the
+-- game's gamepad options changed since): the gamepad cannot press it. The first such
+-- modifier, or nil.
+function G.MissingWheelModifier()
+    for _, key in ipairs({ GetBindingKey("CHARADES_WHEEL") }) do
+        if G.PadButton(key) then
+            for _, modifier in ipairs(G.Modifiers(key)) do
+                if not G.ModifierButton(modifier) then
+                    return modifier, key
+                end
+            end
+        end
+    end
+    return nil
+end
+
 -- A button the game's gamepad options use as Shift, Ctrl or Alt: when binding, it is a
 -- modifier held for the next button, not a button of its own
 function G.IsModifierButton(button)
@@ -82,9 +267,9 @@ function G.Stick()
 end
 
 function G.DeadZone()
-    local value = tonumber(ns.db and ns.db.gamepadDeadZone) or 0.25
+    local value = tonumber(ns.db and ns.db.gamepadDeadZone) or 0.1
     -- The range the Gamepad page offers
-    return math.max(0.1, math.min(0.5, value))
+    return math.max(0.05, math.min(0.5, value))
 end
 
 -- The enter button: the one chosen, or by default the trigger the wheel is not bound to; when
@@ -124,6 +309,16 @@ local function DeviceState()
     end
     local device = C_GamePad.GetActiveDeviceID()
     return device and C_GamePad.GetDeviceMappedState(device) or nil
+end
+
+-- Whether the gamepad reports this button held: true or false, nil when it cannot tell
+function G.ButtonDown(button)
+    local state = DeviceState()
+    local index = state and state.buttons and C_GamePad.ButtonBindingToIndex and C_GamePad.ButtonBindingToIndex(button)
+    if not index then
+        return nil
+    end
+    return state.buttons[index + 1] == true
 end
 
 -- Whether a gamepad button of the wheel is held now. For the plain wheel binding, which cannot
@@ -279,6 +474,7 @@ local reading = false -- the wheel is open and reads the stick
 local holdUntil -- after the wheel closed: take the sticks until then, or until the stick rests
 local stickX, stickY, stickLength = 0, 0, 0
 local onButton -- the wheel's handler: onButton("enter" | "back" | "release")
+local CombatButtonDown, CombatButtonUp
 
 -- Whether the blocker passes the event it is handling on to the game. Decided per event:
 -- sticks are kept (from the character and camera), buttons go on to their bindings (the wheel
@@ -290,8 +486,17 @@ local function PassOn(frame, pass)
     end
 end
 
+-- Whether the frame keeps a stick's events from the game: the wheel's stick and the game's own
+-- names for what it does (Camera and Look follow the right stick and the gyro, Movement the
+-- left one); the other stick, and the rest, go on
+local KEPT_WITH = { Right = { Right = true, Camera = true, Look = true }, Left = { Left = true, Movement = true } }
+function G.KeepsStick(stick, wheelStick)
+    local kept = KEPT_WITH[wheelStick] or KEPT_WITH.Right
+    return kept[stick] == true
+end
+
 local function OnStick(self, stick, x, y, length)
-    PassOn(self, false)
+    PassOn(self, not G.KeepsStick(stick, G.Stick()))
     if stick ~= G.Stick() then
         return
     end
@@ -299,6 +504,25 @@ local function OnStick(self, stick, x, y, length)
     if not reading and stickLength <= G.DeadZone() then
         holdUntil = nil
         blocker:Hide()
+    end
+end
+
+-- The wheel's buttons in combat. On the press: in combat nothing secure runs, so there is no
+-- reason to wait for the release the way the out-of-combat bindings do.
+function CombatButtonDown(button)
+    if not onButton then
+        return
+    end
+    if button == G.EnterButton() then
+        onButton("enter")
+    elseif button == G.BackButton() then
+        onButton("back")
+    end
+end
+
+function CombatButtonUp(button)
+    if onButton and G.WheelButtons()[button] then
+        onButton("release")
     end
 end
 
@@ -318,11 +542,24 @@ local function CreateFrames()
     blocker:SetScript("OnGamePadStick", OnStick)
     if blocker.EnableGamePadButton then
         blocker:EnableGamePadButton(true)
-        blocker:SetScript("OnGamePadButtonDown", function(self) PassOn(self, true) end)
-        blocker:SetScript("OnGamePadButtonUp", function(self) PassOn(self, true) end)
+        -- In combat it cannot pass them on (the flag is fixed then, to keep the sticks): with the
+        -- wheel open it hands them to the combat frame below, which may never get them itself
+        blocker:SetScript("OnGamePadButtonDown", function(self, button)
+            PassOn(self, true)
+            if buttons:IsShown() then
+                CombatButtonDown(button)
+            end
+        end)
+        blocker:SetScript("OnGamePadButtonUp", function(self, button)
+            PassOn(self, true)
+            if buttons:IsShown() then
+                CombatButtonUp(button)
+            end
+        end)
     end
     blocker:SetScript("OnUpdate", function(self)
-        if not reading and holdUntil and GetTime() >= holdUntil then
+        -- In combat it would keep every button from the game: gone as soon as the wheel is
+        if not reading and (InCombatLockdown() or (holdUntil and GetTime() >= holdUntil)) then
             holdUntil = nil
             self:Hide()
         end
@@ -334,21 +571,10 @@ local function CreateFrames()
     buttons:SetPropagateKeyboardInput(false)
     buttons:EnableGamePadButton(true)
     buttons:SetScript("OnGamePadButtonDown", function(_, button)
-        -- On the press: in combat nothing secure runs, so there is no reason to wait for the
-        -- release the way the out-of-combat bindings do
-        if not onButton then
-            return
-        end
-        if button == G.EnterButton() then
-            onButton("enter")
-        elseif button == G.BackButton() then
-            onButton("back")
-        end
+        CombatButtonDown(button)
     end)
     buttons:SetScript("OnGamePadButtonUp", function(_, button)
-        if onButton and G.WheelButtons()[button] then
-            onButton("release")
-        end
+        CombatButtonUp(button)
     end)
     buttons:Hide()
 
@@ -360,7 +586,7 @@ local function CreateFrames()
 
     -- For the debug output: every gamepad button the game reports, passed on untouched
     local watcher = CreateFrame("Frame", nil, UIParent)
-    watcher:SetPropagateKeyboardInput(true)
+    pcall(watcher.SetPropagateKeyboardInput, watcher, true)
     watcher:EnableGamePadButton(true)
     watcher:SetScript("OnGamePadButtonDown", function(_, button) G.Debug("button down " .. tostring(button)) end)
     watcher:SetScript("OnGamePadButtonUp", function(_, button) G.Debug("button up " .. tostring(button)) end)
@@ -371,6 +597,8 @@ end
 function G.SetDebug(on)
     G.debug = on
     if G.watcher and not InCombatLockdown() then
+        -- (set at load, which a /reload in combat does not allow)
+        G.watcher:SetPropagateKeyboardInput(true)
         G.watcher:SetShown(on)
     end
 end
@@ -403,6 +631,8 @@ function G.StartReading(handler)
     if InCombatLockdown() then
         buttons:Show()
     end
+    -- Pairs bound before the wheel opened give way to the wheel's own buttons (GamepadPairs.lua)
+    ns.GamepadPairs.Refresh()
     return true
 end
 
@@ -413,6 +643,7 @@ function G.StopReading()
     end
     reading, onButton = false, nil
     buttons:Hide()
+    ns.GamepadPairs.Refresh()
     if stickLength > G.DeadZone() then
         holdUntil = GetTime() + HOLD_TIMEOUT
     else
@@ -430,18 +661,29 @@ function G.StickState()
 end
 
 -- Out of combat: the enter and back buttons click the wheel's secure button while it is open.
--- The bindings belong to owner and go with ClearOverrideBindings(owner).
+-- With the wheel on a combination (RT+RB: the game's Ctrl and RB) the modifier is still held
+-- while the wheel is open, and the game then sees CTRL-PAD1 rather than PAD1: enter and back
+-- are bound with the wheel's modifiers too. The bindings belong to owner and go with
+-- ClearOverrideBindings(owner).
 function G.BindButtons(owner, buttonName)
     if InCombatLockdown() then
         return
     end
     local wheelButtons = G.WheelButtons()
     local enter, back = G.EnterButton(), G.BackButton()
-    if not wheelButtons[enter] then
-        SetOverrideBindingClick(owner, true, enter, buttonName, "PadEnter")
+    local prefixes = { [""] = true }
+    for _, key in ipairs({ GetBindingKey("CHARADES_WHEEL") }) do
+        if G.PadButton(key) then
+            prefixes[string.match(key, "^(.*%-)[^%-]+$") or ""] = true
+        end
     end
-    if back ~= enter and not wheelButtons[back] then
-        SetOverrideBindingClick(owner, true, back, buttonName, "PadBack")
+    for prefix in pairs(prefixes) do
+        if not wheelButtons[enter] then
+            SetOverrideBindingClick(owner, true, prefix .. enter, buttonName, "PadEnter")
+        end
+        if back ~= enter and not wheelButtons[back] then
+            SetOverrideBindingClick(owner, true, prefix .. back, buttonName, "PadBack")
+        end
     end
 end
 
@@ -472,21 +714,29 @@ function G.Describe()
         local button = G.PadButton(key)
         if button then
             padKeys = padKeys + 1
+            -- What the game does with the key now, overrides included: ours is a CLICK of
+            -- CharadesSecureWheel; anything else means another addon's binding comes first
+            local action = GetBindingAction(key, true)
+            Add("  " .. key .. " does now: " .. ((action and action ~= "") and action or "nothing"))
             if G.IsModifierButton(button) and button == key then
-                Add("  " .. key .. " is Shift, Ctrl or Alt in the game's gamepad options: alone it never reaches a binding.")
+                Add("  " .. key .. " is Shift, Ctrl or Alt for the gamepad: alone it does not open the wheel (choose another button or a pair).")
             end
         end
     end
     if padKeys == 0 then
         Add("  no gamepad button: bind one to the wheel on the Key Bindings page (Key 2 keeps the mouse button).")
     end
+    local missing, missingKey = G.MissingWheelModifier()
+    if missing then
+        Add("  " .. missingKey .. " needs " .. missing .. ", and no gamepad button is " .. missing .. " in the game's gamepad options.")
+    end
     if GetCVar then
         local modifiers = {}
-        for _, name in ipairs({ "Shift", "Ctrl", "Alt" }) do
-            local value = GetCVar("GamePadEmulate" .. name)
-            table.insert(modifiers, name .. " " .. ((value and value ~= "" and value ~= "none") and value or "none"))
+        for _, modifier in ipairs(G.MODIFIERS) do
+            table.insert(modifiers, G.ModifierTitle(modifier) .. " " .. (G.ModifierButton(modifier) or "none"))
         end
-        Add("game's gamepad modifiers: " .. table.concat(modifiers, ", "))
+        Add("game's gamepad modifiers: " .. table.concat(modifiers, ", ")
+            .. (ns.Flavor() == "forever" and " (WoW Forever does not use them: Charades makes the pairs, not in combat)" or ""))
     end
     Add("stick: " .. G.Stick() .. ", dead zone " .. math.floor(G.DeadZone() * 100 + 0.5) .. " %")
     local chosen = ns.db and ns.db.gamepadEnter

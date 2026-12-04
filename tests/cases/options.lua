@@ -173,8 +173,45 @@ check("Key 1's key pressed for Key 2 moves there", k1 == "F7" and k2 == nil)
 wheelBtn2.scripts.OnClick(wheelBtn2, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F8")
 wheelBtn.scripts.OnClick(wheelBtn, "RightButton")
 k1, k2 = GetBindingKey("CHARADES_WHEEL")
-check("right-click on Key 1 removes only it, Key 2 moves up", k1 == "F8" and k2 == nil and wheelBtn.text == "F8" and wheelBtn2.text:find("Not bound") ~= nil)
+check("right-click on Key 1 removes only it, Key 2 stays in Key 2", k1 == "F8" and k2 == nil and wheelBtn2.text == "F8" and wheelBtn.text:find("Not bound") ~= nil)
+wheelBtn2.scripts.OnClick(wheelBtn2, "RightButton")
+-- Key 2 set while Key 1 is empty stays Key 2
+wheelBtn2.scripts.OnClick(wheelBtn2, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F9")
+check("Key 2 set with Key 1 empty stays in Key 2", wheelBtn2.text == "F9" and wheelBtn.text:find("Not bound") ~= nil and bindings["F9"] == "CHARADES_WHEEL")
+wheelBtn.scripts.OnClick(wheelBtn, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F10")
+check("then Key 1 fills Key 1", wheelBtn.text == "F10" and wheelBtn2.text == "F9")
+wheelBtn.scripts.OnClick(wheelBtn, "RightButton"); wheelBtn2.scripts.OnClick(wheelBtn2, "RightButton")
+-- a gamepad button the game uses as Shift (LT): never bound alone, the page says why
+cvars.GamePadEmulateShift = "PADLTRIGGER"
+wheelBtn.scripts.OnClick(wheelBtn, "LeftButton")
+catcherFrame.scripts.OnGamePadButtonDown(catcherFrame, "PADLTRIGGER")
+check("a gamepad Shift alone is not bound, the page says why", bindings["PADLTRIGGER"] == nil and catcherFrame.shown
+    and catcherFrame.hint.text:find("is Shift for the gamepad", 1, true) ~= nil)
+catcherFrame.scripts.OnKeyDown(catcherFrame, "PADLTRIGGER")
+check("nor when the client sends it as a key", bindings["PADLTRIGGER"] == nil and catcherFrame.shown)
+catcherFrame.scripts.OnKeyDown(catcherFrame, "ESCAPE")
+wheelBtn.scripts.OnClick(wheelBtn, "LeftButton")
+check("the next wait starts with the usual hint", catcherFrame.hint.text:find("Press a key", 1, true) ~= nil)
+catcherFrame.scripts.OnKeyDown(catcherFrame, "ESCAPE")
+cvars.GamePadEmulateShift = nil
+-- a client that lists an action's keys in another order than they were bound (here: Z to A):
+-- the page keeps each key in the slot it was put in
+local listedInOrder = GetBindingKey
+GetBindingKey = function(action)
+  local keys = { listedInOrder(action) }
+  table.sort(keys, function(a, b) return a > b end)
+  return keys[1], keys[2]
+end
+wheelBtn.scripts.OnClick(wheelBtn, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F5")
+wheelBtn2.scripts.OnClick(wheelBtn2, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F6")
+check("Key 2 stays Key 2 whatever order the game lists the keys in", wheelBtn.text == "F5" and wheelBtn2.text == "F6")
+wheelBtn2.scripts.OnClick(wheelBtn2, "LeftButton"); catcherFrame.scripts.OnKeyDown(catcherFrame, "F4")
+check("changing Key 2 again leaves Key 1 alone", wheelBtn.text == "F5" and wheelBtn2.text == "F4"
+    and bindings["F5"] == "CHARADES_WHEEL" and bindings["F4"] == "CHARADES_WHEEL" and bindings["F6"] == nil)
+wheelBtn2.scripts.OnClick(wheelBtn2, "RightButton")
+check("right-click on Key 2 removes only it", wheelBtn.text == "F5" and wheelBtn2.text:find("Not bound") ~= nil and bindings["F4"] == nil)
 wheelBtn.scripts.OnClick(wheelBtn, "RightButton")
+GetBindingKey = listedInOrder
 end
 InCombatLockdown = function() return true end
 wheelBtn.scripts.OnClick(wheelBtn, "LeftButton")
