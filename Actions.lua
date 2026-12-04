@@ -847,7 +847,8 @@ local function BuildEmoteList()
         for _, category in ipairs(ns.DefaultCategories) do
             for _, item in ipairs(category.items) do
                 local command = string.lower(item.action)
-                if not emoteByCommand[command] then
+                -- (the Shortcuts category's commands are no emotes)
+                if not emoteByCommand[command] and string.match(command, "^/%a+$") then
                     local token = string.upper(string.sub(command, 2))
                     emoteByCommand[command] = token
                     table.insert(emoteList, { token = token, command = command, aliases = { command } })
@@ -947,6 +948,12 @@ end
 
 local function ExecuteStep(step)
     step = WithPipes(step)
+    -- A shortcut opens its window directly: no detour through the chat box
+    local window = ns.Shortcuts.FromStep(step)
+    if window then
+        ns.Shortcuts.Open(window)
+        return
+    end
     local command, rest = string.match(step, "^(%S+)%s*(.-)$")
     command = string.lower(command)
 
@@ -1396,6 +1403,10 @@ local describedSteps = {} -- what DescribeStep found, by text, until ns.ForgetSi
 local DescribeStepUncached
 
 local function DescribeStep(text)
+    -- (a shortcut's window may load later: asked each time, it is cheap)
+    if ns.Shortcuts.FromStep(WithPipes(text)) then
+        return DescribeStepUncached(text)
+    end
     local known = describedSteps[text]
     if not known then
         known = { DescribeStepUncached(text) }
@@ -1413,6 +1424,9 @@ function DescribeStepUncached(text)
     local plain = WithPipes(text)
     if not string.find(plain, "^/") then
         return "say", "Says aloud (/s)"
+    end
+    if ns.Shortcuts.FromStep(plain) then
+        return ns.Shortcuts.Describe(plain)
     end
     local command, rest = string.match(plain, "^(%S+)%s*(.-)$")
     command = string.lower(command)
@@ -1592,7 +1606,13 @@ function ns.SimulateAction(action, picks, held)
         text = QueuedStep(text) or text
         -- (/wait N is a pause, not a command)
         if not string.find(text, "^/wait%s+[%d%.]+$") and DescribeStep(text) == "unknown" then
-            Warn(string.match(WithPipes(text), "^(%S+)") .. " is not a command this game knows.")
+            if ns.Shortcuts.FromStep(WithPipes(text)) then
+                -- (a shortcut: the command is fine, its window is not)
+                local _, description = DescribeStep(text)
+                Warn(description .. ".")
+            else
+                Warn(string.match(WithPipes(text), "^(%S+)") .. " is not a command this game knows.")
+            end
         end
         if string.find(text, "^%[") then
             local brackets = string.match(text, "^(%b[])")

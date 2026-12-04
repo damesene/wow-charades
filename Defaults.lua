@@ -102,6 +102,25 @@ ns.DefaultCategories = {
             { label = "Insult", action = "/insult", icon = "@insult" },
         },
     },
+    {
+        -- The game's windows (see Shortcuts.lua); a window the client does not have is left out
+        id = "shortcuts",
+        wheelAngle = 180, -- default place in the wheel: degrees like a clock, 0 at the top, clockwise
+        title = "Shortcuts",
+        icon = "@compass",
+        items = {
+            { label = "Character", action = "/charades open character", icon = "@shield" },
+            { label = "Spellbook", action = "/charades open spellbook", icon = "@book" },
+            { label = "Talents", action = "/charades open talents", icon = "@star" },
+            { label = "Map", action = "/charades open map", icon = "@map" },
+            { label = "Quest log", action = "/charades open quests", icon = "@scroll" },
+            { label = "Bags", action = "/charades open bags", icon = "@backpack" },
+            { label = "Group finder", action = "/charades open groupfinder", icon = "@crowd" },
+            { label = "Achievements", action = "/charades open achievements", icon = "@award" },
+            { label = "Collections", action = "/charades open collections", icon = "@paw" },
+            { label = "Stopwatch", action = "/charades open stopwatch", icon = "@hourglass" },
+        },
+    },
 }
 
 -- Commands (and aliases) of emotes that play an animation, from the classic emote lists.

@@ -35,7 +35,7 @@ loader = nil
 for i = #all, 1, -1 do if all[i].scripts.OnEvent then loader = all[i]; break end end
 loader.scripts.OnEvent(loader, "ADDON_LOADED", "Charades")
 
-for _, case in ipairs({ "core", "wheel", "options", "layout", "sequences", "ring", "general_favorites", "one_action", "wheel_size", "ring_switching", "wheel_middle", "whats_new", "editor_autosave", "editor_favorites", "action_editor", "broker", "gamepad" }) do
+for _, case in ipairs({ "core", "wheel", "options", "layout", "sequences", "ring", "general_favorites", "one_action", "wheel_size", "ring_switching", "wheel_middle", "whats_new", "editor_autosave", "editor_favorites", "action_editor", "broker", "gamepad", "shortcuts" }) do
   dofile("tests/cases/" .. case .. ".lua")
 end
 

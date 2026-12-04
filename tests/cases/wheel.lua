@@ -112,7 +112,7 @@ ns.CancelSequence()
 
 -- in combat the wheel works without the secure catcher
 local secureEvents
-for _, w in ipairs(all) do if w.scripts.OnEvent and w ~= loader and w.scripts.OnEvent ~= loader.scripts.OnEvent then secureEvents = secureEvents or w end end
+for _, w in ipairs(all) do if rawget(w, "events") and w.events.PLAYER_REGEN_DISABLED then secureEvents = secureEvents or w end end
 Charades_Wheel("down")
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
 inCombat = true

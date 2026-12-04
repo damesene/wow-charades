@@ -91,13 +91,13 @@ check("import applied", ns.data == CharadesDB.shared and ns.data.categories[2].i
 
 -- reset
 StaticPopupDialogs.CHARADES_RESET.OnAccept()
-check("reset", #ns.data.categories == 5 and ns.data.favorites[1] == "/sit" and ns.data.categories[1].title == "Social" and ns.data.categories[3].title == "Rest" and #ns.data.categories[3].items == 6)
+check("reset", #ns.data.categories == 6 and ns.data.favorites[1] == "/sit" and ns.data.categories[1].title == "Social" and ns.data.categories[3].title == "Rest" and #ns.data.categories[3].items == 6)
 -- fresh install
 CharadesDB = nil; CharadesCharDB = nil; ns.InitDatabase()
-check("fresh defaults", #ns.data.categories == 5 and ns.data.categories[2].items[1].action == "/dance" and ns.data.version == 11 and ns.data.categories[2].items[1].label == "Dance" and ns.data.categories[2].items[1].icon == "@dance")
+check("fresh defaults", #ns.data.categories == 6 and ns.data.categories[2].items[1].action == "/dance" and ns.data.version == 11 and ns.data.categories[2].items[1].label == "Dance" and ns.data.categories[2].items[1].icon == "@dance")
 local defaultPlaces = {}
 for _, c in ipairs(ns.data.categories) do defaultPlaces[c.defaultId] = c.wheelAngle end
-check("fresh defaults have their wheel places", defaultPlaces.signals == 300 and defaultPlaces.reactions == 285 and defaultPlaces.greetings == 60 and defaultPlaces.moods == 75 and defaultPlaces.other == 90)
+check("fresh defaults have their wheel places", defaultPlaces.signals == 300 and defaultPlaces.reactions == 285 and defaultPlaces.greetings == 60 and defaultPlaces.moods == 75 and defaultPlaces.other == 90 and defaultPlaces.shortcuts == 180)
 -- v3 data gets default icons once, but keeps removed ones removed afterwards
 CharadesDB = { shared = { version = 3, favorites = {}, categories = { { title = "Nálady", defaultId = "moods", items = { { label = "T", action = "/dance" }, { label = "X", action = "/custom" } } } } } }
 CharadesCharDB = nil; ns.InitDatabase()

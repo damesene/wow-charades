@@ -344,7 +344,7 @@ do
   w.guideSearch:SetText("wait")
   local tabs = w.guideTabs
   check("search: the tabs count what matches", tabs[2].text:find("Sequences (", 1, true) == 1 and tabs[2].alpha == 1
-      and tabs[1].text == "Basics (0)" and tabs[1].alpha == 0.5 and #tabs == 7)
+      and tabs[1].text == "Basics (0)" and tabs[1].alpha == 0.5 and #tabs == 8)
   local note
   for _, label in ipairs(w.guidePool.text) do if label.shown and label.text:find("Nothing here", 1, true) then note = label end end
   check("search: an empty topic says where to look", note ~= nil and note.text:find("Sequences", 1, true) ~= nil)
@@ -364,6 +364,17 @@ do
   w.input:SetText("")
   for _, b in ipairs(w.guidePool.button) do if b.shown and b.example == "/dance" then b.scripts.OnClick(b) end end
   check("emotes: Insert adds it as a step", w.input.text == "/dance")
+  -- Shortcuts, right of Emotes: the game's windows this client has
+  w.guideSearch:SetText("map")
+  ns.ShowActionGuideTopic(8)
+  local mapRows = 0
+  for _, label in ipairs(w.guidePool.example) do if label.shown and label.text:find("/charades open map", 1, true) then mapRows = mapRows + 1 end end
+  check("shortcuts tab: lists the windows that match", mapRows == 1 and tabs[8].text == "Shortcuts (1)" and tabs[7].text == "Emotes (0)")
+  w.input:SetText("")
+  for _, b in ipairs(w.guidePool.button) do if b.shown and b.example == "/charades open map" then b.scripts.OnClick(b) end end
+  check("shortcuts tab: Insert adds it as a step", w.input.text == "/charades open map")
+  w.guideSearch:SetText("dan")
+  ns.ShowActionGuideTopic(7)
   w.guideClear.scripts.OnClick(w.guideClear)
   local all = 0
   for _, b in ipairs(w.guidePool.emote) do if b.shown then all = all + 1 end end

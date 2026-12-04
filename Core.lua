@@ -91,6 +91,14 @@ local function CopyDefaultCategory(default, withPlace)
     local copy = ns.DeepCopy(default)
     copy.defaultId = copy.id
     copy.id = nil
+    -- Shortcuts to windows this client does not have stay out
+    local items = {}
+    for _, item in ipairs(copy.items) do
+        if ns.Shortcuts.KeepDefaultItem(item) then
+            table.insert(items, item)
+        end
+    end
+    copy.items = items
     if not withPlace then
         copy.wheelAngle = nil
     end

@@ -153,6 +153,14 @@ local function HandleSlashCommand(input)
         -- For trying it out: the popup shows again at the next login or /reload
         ns.db.lastSeenVersion = nil
         ns.Print("the What's new popup shows again after /reload (unless it is turned off on the General page).")
+    elseif command == "open" or string.find(command, "^open%s") then
+        -- A game window, as the Shortcuts category opens them (in combat too, where allowed)
+        local window = string.match(command, "^open%s+(%S+)$")
+        if window then
+            ns.Shortcuts.Open(window)
+        else
+            ns.Print(ns.Shortcuts.ListText())
+        end
     elseif command == "gamepad" then
         -- What the game reports about the gamepad, for finding out why the wheel does not follow it
         for _, line in ipairs(ns.Gamepad.Describe()) do
@@ -163,7 +171,7 @@ local function HandleSlashCommand(input)
     elseif command == "import" then
         ns.ShowImport()
     elseif command == "help" then
-        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades wheel (arrange the wheel), /charades actions (how to write actions), /charades anim <number> (an animation on the model there), /charades whatsnew, /charades gamepad (what the game reports about the gamepad), /charades minimap, /charades autohide")
+        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades wheel (arrange the wheel), /charades actions (how to write actions), /charades anim <number> (an animation on the model there), /charades open <window> (map, bags, ...), /charades whatsnew, /charades gamepad (what the game reports about the gamepad), /charades minimap, /charades autohide")
     else
         Charades_Toggle()
     end

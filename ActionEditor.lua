@@ -344,9 +344,19 @@ local function EmoteShown(emote, query, anims)
     return EmoteMatches(emote, query)
 end
 
--- The topics: the guide's, then all the emotes the game knows
+-- The topics: the guide's, then all the emotes the game knows, then the game's windows
 local function EmotesTab()
     return #ns.ACTION_GUIDE + 1
+end
+
+local function ShortcutsTab()
+    return #ns.ACTION_GUIDE + 2
+end
+
+-- In the Shortcuts tab: a window of this client whose name or word matches the search
+local function ShortcutMatches(shortcut, query)
+    return query == "" or string.find(Fold(shortcut.name), query, 1, true) ~= nil
+        or string.find(Fold(ns.Shortcuts.StepFor(shortcut.id)), query, 1, true) ~= nil
 end
 
 local function Matches(index, query)
@@ -355,6 +365,12 @@ local function Matches(index, query)
         local anims = ns.EmoteAnimations and ns.EmoteAnimations() or {}
         for _, emote in ipairs(ns.GetEmoteList()) do
             if EmoteShown(emote, query, anims) then
+                count = count + 1
+            end
+        end
+    elseif index == ShortcutsTab() then
+        for _, shortcut in ipairs(ns.Shortcuts.AvailableWindows()) do
+            if ShortcutMatches(shortcut, query) then
                 count = count + 1
             end
         end
@@ -371,6 +387,8 @@ end
 local function TopicTitle(index)
     if index == EmotesTab() then
         return "Emotes"
+    elseif index == ShortcutsTab() then
+        return "Shortcuts"
     end
     return ns.ACTION_GUIDE[index].title
 end
@@ -379,7 +397,7 @@ end
 local function UpdateTabs()
     for index, tab in ipairs(window.guideTabs) do
         local title = TopicTitle(index)
-        if index == EmotesTab() and guideQuery == "" then
+        if (index == EmotesTab() or index == ShortcutsTab()) and guideQuery == "" then
             title = title .. " (" .. Matches(index, "") .. ")"
         end
         local count = guideQuery ~= "" and Matches(index, guideQuery) or nil
@@ -469,6 +487,25 @@ local function RenderGuide()
         if hidden > 0 and query ~= "" then
             Place("text", Colored("aaaaaa", hidden .. " more without an animation (Animated only is on)."), 0, 4)
             shown = shown + 1
+        end
+    elseif guideTopic == ShortcutsTab() then
+        if query == "" then
+            Place("text", "Opens one of the game's windows, in combat too. The game does not let addons open "
+                .. "the ones marked in combat: they only say so in chat.", 0, 8)
+        end
+        for _, shortcut in ipairs(ns.Shortcuts.AvailableWindows()) do
+            if ShortcutMatches(shortcut, query) then
+                shown = shown + 1
+                local step = ns.Shortcuts.StepFor(shortcut.id)
+                local text = shortcut.name .. "  " .. Colored("9fd0ff", step)
+                if shortcut.protected then
+                    text = text .. "  " .. Colored("777777", "not in combat")
+                end
+                local top = y
+                local _, height = Place("example", text, 0, 4, width - 62)
+                InsertButton(top, step)
+                y = math.max(y, top + math.max(height, 18) + 4)
+            end
         end
     else
         for _, entry in ipairs(ns.ACTION_GUIDE[guideTopic].entries) do
@@ -1347,16 +1384,18 @@ local function CreateWindow()
     local COLUMNS = 2
     local tabWidth = math.floor((GUIDE_WIDTH - 14) / COLUMNS)
     local tabsTop = 32
-    for index = 1, #ns.ACTION_GUIDE + 1 do
+    for index = 1, ShortcutsTab() do
         local tab
         if index <= #ns.ACTION_GUIDE then
             tab = CreateTextButton(guide, ns.ACTION_GUIDE[index].title, tabWidth, function() ShowTopic(index) end)
             local column, line = (index - 1) % COLUMNS, math.floor((index - 1) / COLUMNS)
             tab:SetPoint("TOPLEFT", 6 + column * (tabWidth + 2), -tabsTop - line * 22)
         else
-            -- All the emotes the game knows, across the width under the topics
-            tab = CreateTextButton(guide, "Emotes", COLUMNS * tabWidth + 2, function() ShowTopic(index) end)
-            tab:SetPoint("TOPLEFT", 6, -tabsTop - math.ceil(#ns.ACTION_GUIDE / COLUMNS) * 22)
+            -- All the emotes the game knows on the left, the game's windows on the right, in a
+            -- line under the topics
+            local column = index - #ns.ACTION_GUIDE - 1
+            tab = CreateTextButton(guide, TopicTitle(index), tabWidth, function() ShowTopic(index) end)
+            tab:SetPoint("TOPLEFT", 6 + column * (tabWidth + 2), -tabsTop - math.ceil(#ns.ACTION_GUIDE / COLUMNS) * 22)
         end
         tab:SetHeight(20)
         window.guideTabs[index] = tab
@@ -1526,7 +1565,7 @@ function ns.RefreshActionEditor()
 end
 
 function ns.ShowActionGuideTopic(index)
-    if window and type(index) == "number" and index % 1 == 0 and index >= 1 and index <= #ns.ACTION_GUIDE + 1 then
+    if window and type(index) == "number" and index % 1 == 0 and index >= 1 and index <= ShortcutsTab() then
         ShowTopic(index)
     end
 end
