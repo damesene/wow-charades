@@ -156,6 +156,37 @@ function G.IsWheelButtonDown()
     return false
 end
 
+-- Whether the gamepad reports a button of the wheel held: true or false, nil when it cannot tell
+function G.WheelButtonHeld()
+    local state = G.IsActive() and DeviceState()
+    if not (state and state.buttons and C_GamePad.ButtonBindingToIndex) then
+        return nil
+    end
+    local any = false
+    for button in pairs(G.WheelButtons()) do
+        local index = C_GamePad.ButtonBindingToIndex(button)
+        if index then
+            any = true
+            if state.buttons[index + 1] then
+                return true
+            end
+        end
+    end
+    if any then
+        return false
+    end
+    return nil
+end
+
+-- "/charades gamepad debug": what reaches the wheel, printed to chat
+G.debug = false
+
+function G.Debug(text)
+    if G.debug then
+        ns.Print("gamepad: " .. text)
+    end
+end
+
 -- The pure rules ---------------------------------------------------------------------------
 
 -- The stick's direction as clock degrees (0 up, clockwise), or nil inside the dead zone
@@ -249,7 +280,18 @@ local holdUntil -- after the wheel closed: take the sticks until then, or until 
 local stickX, stickY, stickLength = 0, 0, 0
 local onButton -- the wheel's handler: onButton("enter" | "back" | "release")
 
-local function OnStick(_, stick, x, y, length)
+-- Whether the blocker passes the event it is handling on to the game. Decided per event:
+-- sticks are kept (from the character and camera), buttons go on to their bindings (the wheel
+-- button's release, enter, back). The flag cannot change in combat: there it stays at "keep",
+-- and the buttons frame takes the buttons instead.
+local function PassOn(frame, pass)
+    if not InCombatLockdown() then
+        frame:SetPropagateKeyboardInput(pass)
+    end
+end
+
+local function OnStick(self, stick, x, y, length)
+    PassOn(self, false)
     if stick ~= G.Stick() then
         return
     end
@@ -269,9 +311,16 @@ local function CreateFrames()
     blocker = frame
     -- Above everything, so it gets the stick events first; showing and hiding works in combat
     blocker:SetFrameStrata("TOOLTIP")
+    -- Keeps what it gets unless it says otherwise (PassOn): a frame taking the sticks this way
+    -- would take the gamepad buttons too, so it takes them as well and passes each one on
     blocker:SetPropagateKeyboardInput(false)
     blocker:EnableGamePadStick(true)
     blocker:SetScript("OnGamePadStick", OnStick)
+    if blocker.EnableGamePadButton then
+        blocker:EnableGamePadButton(true)
+        blocker:SetScript("OnGamePadButtonDown", function(self) PassOn(self, true) end)
+        blocker:SetScript("OnGamePadButtonUp", function(self) PassOn(self, true) end)
+    end
     blocker:SetScript("OnUpdate", function(self)
         if not reading and holdUntil and GetTime() >= holdUntil then
             holdUntil = nil
@@ -302,6 +351,28 @@ local function CreateFrames()
         end
     end)
     buttons:Hide()
+
+    -- Combat starts right after a button was passed on: keep the sticks in combat too (the last
+    -- moment the flag can change)
+    ns.OnCombatStart(function()
+        pcall(blocker.SetPropagateKeyboardInput, blocker, false)
+    end)
+
+    -- For the debug output: every gamepad button the game reports, passed on untouched
+    local watcher = CreateFrame("Frame", nil, UIParent)
+    watcher:SetPropagateKeyboardInput(true)
+    watcher:EnableGamePadButton(true)
+    watcher:SetScript("OnGamePadButtonDown", function(_, button) G.Debug("button down " .. tostring(button)) end)
+    watcher:SetScript("OnGamePadButtonUp", function(_, button) G.Debug("button up " .. tostring(button)) end)
+    watcher:Hide()
+    G.watcher = watcher
+end
+
+function G.SetDebug(on)
+    G.debug = on
+    if G.watcher and not InCombatLockdown() then
+        G.watcher:SetShown(on)
+    end
 end
 
 -- False in a client without gamepad support
@@ -315,6 +386,8 @@ function G.StartReading(handler)
     if not blocker or not G.IsActive() then
         return false
     end
+    -- Keeping the sticks from the first event on (a button passed on last time set it to pass)
+    PassOn(blocker, false)
     -- Where the stick is now: it may already be pushed, and the event may only come on a change
     stickX, stickY, stickLength = 0, 0, 0
     local state = DeviceState()
@@ -393,8 +466,32 @@ function G.Describe()
     end
     local wheelKeys = { GetBindingKey("CHARADES_WHEEL") }
     Add("wheel bound to: " .. (#wheelKeys > 0 and table.concat(wheelKeys, ", ") or "nothing"))
+    -- The usual reasons the wheel does not open from the gamepad, said plainly
+    local padKeys = 0
+    for _, key in ipairs(wheelKeys) do
+        local button = G.PadButton(key)
+        if button then
+            padKeys = padKeys + 1
+            if G.IsModifierButton(button) and button == key then
+                Add("  " .. key .. " is Shift, Ctrl or Alt in the game's gamepad options: alone it never reaches a binding.")
+            end
+        end
+    end
+    if padKeys == 0 then
+        Add("  no gamepad button: bind one to the wheel on the Key Bindings page (Key 2 keeps the mouse button).")
+    end
+    if GetCVar then
+        local modifiers = {}
+        for _, name in ipairs({ "Shift", "Ctrl", "Alt" }) do
+            local value = GetCVar("GamePadEmulate" .. name)
+            table.insert(modifiers, name .. " " .. ((value and value ~= "" and value ~= "none") and value or "none"))
+        end
+        Add("game's gamepad modifiers: " .. table.concat(modifiers, ", "))
+    end
     Add("stick: " .. G.Stick() .. ", dead zone " .. math.floor(G.DeadZone() * 100 + 0.5) .. " %")
-    Add("enter: " .. G.ButtonName(G.EnterButton()) .. ", back: " .. G.ButtonName(G.BackButton()))
+    local chosen = ns.db and ns.db.gamepadEnter
+    Add("enter: " .. G.ButtonName(G.EnterButton()) .. ((not chosen or chosen == "AUTO") and " (automatic)" or " (chosen)")
+        .. ", back: " .. G.ButtonName(G.BackButton()))
     return lines
 end
 

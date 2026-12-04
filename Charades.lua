@@ -161,6 +161,10 @@ local function HandleSlashCommand(input)
         else
             ns.Print(ns.Shortcuts.ListText())
         end
+    elseif command == "gamepad debug" then
+        ns.Gamepad.SetDebug(not ns.Gamepad.debug)
+        ns.Print(ns.Gamepad.debug and "gamepad debug on: the wheel's buttons and clicks show in chat (/charades gamepad debug again to stop)."
+            or "gamepad debug off.")
     elseif command == "gamepad" then
         -- What the game reports about the gamepad, for finding out why the wheel does not follow it
         for _, line in ipairs(ns.Gamepad.Describe()) do

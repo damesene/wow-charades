@@ -17,6 +17,8 @@ All files share the addon table `ns` (`local _, ns = ...`). The TOC order is the
 | `Secure.lua` | Chat text and protected commands through secure buttons (a click or key press is required) |
 | `Panel.lua`, `MinimapMenu.lua` | The menu window; the minimap button's quick menu |
 | `Gamepad.lua` | The gamepad in the wheel: stick and buttons, keeping the sticks from the character and camera, the pure rules of what they pick and do |
+| `GamepadHints.lua` | The button hints under the gamepad wheel: what they say (from the gamepad rules), where they go |
+| `GamepadIndicator.lua` | The gamepad wheel's direction indicator: its kinds (a new kind is one entry), where it goes |
 | `WheelRing.lua`, `Wheel.lua` | The ring style; the wheel itself, its layout and Arrange in wheel |
 | `SequencePanel.lua` | The running action step by step |
 | `Transfer.lua` | Export and import of a profile (JSON) |

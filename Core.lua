@@ -63,6 +63,8 @@ local SETTING_DEFAULTS = {
     gamepadStick = "RIGHT", -- the stick that points in the wheel: LEFT or RIGHT (Gamepad.lua)
     gamepadDeadZone = 0.25, -- of the stick's reach: pushed less, it points nowhere
     gamepadEnter = "AUTO", -- enters a category and uses an item; AUTO: the trigger the wheel is not on
+    gamepadHints = true, -- button hints under the gamepad wheel
+    gamepadIndicator = "DOT", -- where the stick points in the gamepad wheel: a kind (GamepadIndicator.lua) or "OFF"
     gamepadBack = "PAD2", -- from a category's items back to the categories
 }
 

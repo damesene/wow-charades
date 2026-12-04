@@ -53,7 +53,7 @@ C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = functi
 local blocker, padButtons
 for _, w in ipairs(all) do
   if w.scripts.OnGamePadStick then blocker = w end
-  if w.scripts.OnGamePadButtonUp then padButtons = w end
+  if w.scripts.OnGamePadButtonUp and w ~= G.watcher then padButtons = w end
 end
 local function stick(clock, length, name)
   local r = math.rad(clock)
@@ -78,10 +78,32 @@ local function shownItems()
   return list
 end
 
+-- the frame that keeps the sticks from the character and camera passes the buttons on to their
+-- bindings (the wheel button's release, enter, back), event by event
+blocker.scripts.OnGamePadButtonDown(blocker, "PADRTRIGGER")
+check("gamepad: a button goes on to its binding", blocker.propagate == true)
+blocker.scripts.OnGamePadStick(blocker, "Left", 0, 1, 1)
+check("gamepad: a stick is kept, the other one too", blocker.propagate == false)
+blocker.scripts.OnGamePadButtonUp(blocker, "PADRTRIGGER")
+check("gamepad: a button's release goes on as well", blocker.propagate == true)
+press()
+check("gamepad: the wheel opens keeping the sticks", blocker.propagate == false)
+letGo(); rest()
+inCombat = true
+blocker.propagate = false
+blocker.scripts.OnGamePadButtonDown(blocker, "PADRTRIGGER")
+check("gamepad: in combat the flag is left alone", blocker.propagate == false)
+inCombat = false
 press()
 check("gamepad: opens on Favorites' items, in the middle of the screen", CharadesWheel.center.text == "Favorites" and CharadesWheel.cx == 0 and CharadesWheel.cy == 0)
 check("gamepad: the sticks are taken from the character and camera", G.IsReading() and blocker.shown)
 check("gamepad: enter and back click the wheel", overrides["PADLTRIGGER"].button == "PadEnter" and overrides["PAD2"].button == "PadBack")
+local function nodeAlpha(title)
+  for _, w in ipairs(all) do
+    if rawget(w, "parent") == CharadesWheel and rawget(w, "index") and w.shown and rawget(w, "labelText") == title then return rawget(w, "alpha") end
+  end
+end
+check("gamepad: on a category's items the other categories step back", nodeAlpha("Greetings") == 0.45 and nodeAlpha("Favorites") == 1)
 local favorites = shownItems()
 local clocks = {}
 for _, w in ipairs(favorites) do clocks[#clocks + 1] = w.clock end
@@ -106,6 +128,7 @@ check("gamepad: back in the middle, the stick is free again", not blocker.shown)
 press()
 back()
 check("gamepad: back goes to the categories", CharadesWheel.center.text == "" and #shownItems() == 0 and CharadesWheel.shown)
+check("gamepad: on the categories they are all clear again", nodeAlpha("Greetings") == 1 and nodeAlpha("Favorites") == 1)
 back()
 check("gamepad: back again does not close", CharadesWheel.shown)
 stick(nodeClock("Greetings"))
@@ -167,7 +190,39 @@ press()
 CharadesWheel.scripts.OnUpdate(CharadesWheel)
 check("gamepad: a stick pushed before opening points at once", CharadesWheel.center.text == ns.LabelFor("/cheer"))
 letGo(); rest()
-C_GamePad.GetDeviceMappedState, C_GamePad.StickIndexToConfigName = nil, nil
+-- the wheel button's release kept from the binding: the gamepad's state closes the wheel
+C_GamePad.ButtonBindingToIndex = function(button) return ({ PADRTRIGGER = 7, PADLTRIGGER = 6 })[button] end
+mapped.buttons = { [8] = true }
+press()
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("gamepad: the wheel button held, the wheel stays", CharadesWheel.shown)
+mapped.buttons = {}
+log = {}
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("gamepad: just let go, a moment for the release to come", CharadesWheel.shown)
+clockShift = clockShift + 1
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("gamepad: let go without the release, closed from the gamepad's state and used", not CharadesWheel.shown and #log == 1)
+rest()
+-- an action with chat text waits longer for the release (only the secure click sends it)
+local favoritesBefore = ns.data.favorites[1]
+ns.data.favorites[1] = "Hello there"
+mapped.buttons = { [8] = true }
+press()
+stick(0)
+mapped.buttons = {}
+log = {}
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+clockShift = clockShift + 0.5
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("gamepad: for chat text the wheel waits longer for the release", CharadesWheel.shown)
+letGo()
+check("gamepad: the release that comes sends the chat text", not CharadesWheel.shown and log[1] == "MACRO:/s Hello there")
+rest()
+ns.CancelSequence()
+ns.data.favorites[1] = favoritesBefore
+mapped.buttons = nil
+C_GamePad.GetDeviceMappedState, C_GamePad.StickIndexToConfigName, C_GamePad.ButtonBindingToIndex = nil, nil, nil
 
 -- the dead zone stays in the range the options offer
 ns.db.gamepadDeadZone = 0.9
@@ -244,6 +299,155 @@ for _, count in ipairs({ 3, 12, 18, 24 }) do
   check("gamepad (BOXES): " .. count .. " items apart and on the screen", #boxes == count and apart and onScreen)
   letGo(); rest()
 end
+
+-- button hints under the wheel: what each button does now, as bound
+local Hints = ns.GamepadHints
+local buttons = { enter = "PADLTRIGGER", back = "PAD2", wheel = "PADRTRIGGER" }
+local function texts(state)
+  local slots = Hints.Slots(state, buttons)
+  return slots[1].text .. "|" .. tostring(slots[1].active) .. "|" .. slots[2].text .. "|" .. tostring(slots[2].active) .. "|" .. slots[3].text
+end
+check("hints: nothing pointed at", texts({ phase = "categories" }) == "Open|false|Back|false|Let go: Close")
+check("hints: a category", texts({ phase = "categories", pointed = 1, pointedTitle = "Social" }) == "Open Social|true|Back|false|Let go: Close")
+check("hints: a category of one action", texts({ phase = "categories", pointed = 2, pointedTitle = "Dance", pointedAction = "/dance", actionLabel = "Dance" })
+  == "Use Dance|true|Back|false|Let go: Use Dance")
+check("hints: an item", texts({ phase = "items", pointed = 1, selectedAction = "/wave", actionLabel = "Wave" }) == "Use Wave|true|Back|true|Let go: Use Wave")
+check("hints: an item, Use an item: Left click", texts({ phase = "items", pointed = 1, selectedAction = "/wave", actionLabel = "Wave", confirmClick = true })
+  == "Use Wave|true|Back|true|Let go: Close")
+check("hints: the items, stick in the middle", texts({ phase = "items", pointed = 1 }) == "Back|true|Back|true|Let go: Close")
+check("hints: short names on the badges", Hints.ShortName("PADLTRIGGER") == "LT" and Hints.ShortName("PAD2") == "B" and Hints.ShortName("PADPADDLE1") == "PADDLE1")
+check("hints: placement keeps off a rectangle", Hints.Overlaps({ left = 0, right = 10, bottom = 0, top = 10 }, { left = 5, right = 15, bottom = 5, top = 15 })
+  and not Hints.Overlaps({ left = 0, right = 10, bottom = 0, top = 10 }, { left = 10, right = 15, bottom = 0, top = 10 }))
+
+local placed = Hints.Placement(600, 250, -250, 0, nil, 700)
+check("hints: a wheel too low for the bar moves up as far as it must", placed.shown and placed.shift == 10 and placed.barTop == -254)
+check("hints: no room above or below, no bar", not Hints.Placement(500, 250, -250, 0, nil, 700).shown)
+
+local slots = Hints.Slots({ phase = "items", pointed = 1, selectedAction = "/wave", actionLabel = "Wave" },
+  { enter = "PADLTRIGGER", back = "PADLTRIGGER", wheel = "PADRTRIGGER", backUnbound = true })
+check("hints: back the same button as enter is dimmed (it works as enter)", slots[1].active and not slots[2].active)
+slots = Hints.Slots({ phase = "categories", pointed = 1, pointedTitle = "Social" },
+  { enter = "PADRTRIGGER", back = "PAD2", wheel = "PADRTRIGGER", enterUnbound = true })
+check("hints: enter on the wheel's button is dimmed", not slots[1].active)
+
+-- in the wheel: under all of it, in both styles and any number of items, never over a box
+local hint = CharadesWheel.hint
+local realHeight = UIParent.GetHeight
+UIParent.GetHeight = function() return 768 end
+local function hintKeepsOff()
+  local barTop = hint.barTop - CharadesWheel.cy -- from the wheel's middle
+  local barBottom = barTop - Hints.HEIGHT
+  if barBottom < -UIParent:GetHeight() / 2 - CharadesWheel.cy then return false end
+  for _, w in ipairs(all) do
+    if rawget(w, "parent") == CharadesWheel and rawget(w, "labelText") and w.shown and w.y then
+      local half = rawget(w, "index") and 11 or 12
+      if w.y - half < barTop then return false end
+    end
+  end
+  return true
+end
+for _, style in ipairs({ "BOXES", "RING" }) do
+  ns.SetWheelStyle(style)
+  for _, count in ipairs({ 3, 12, 24 }) do
+    ns.data.categories[1].items = {}
+    for i = 1, count do table.insert(ns.data.categories[1].items, { label = "Item " .. i, action = "/wave" }) end
+    press(); back()
+    stick(nodeClock("Greetings") or 0); enter()
+    local ok = hint.shown and hintKeepsOff()
+    if style == "RING" then
+      -- the ring's sectors reach out to its size: the bar starts under that
+      ok = ok and hint.barTop - CharadesWheel.cy <= -ns.WheelRing.Size(count, ns.WheelRing.CircleBand(count)) / 2 - Hints.GAP + 0.001
+    end
+    check("hints (" .. style .. "): under " .. count .. " items, on the screen", ok)
+    letGo(); rest()
+  end
+end
+check("hints: the badges show the buttons as bound", hint.slots[1].key.text == "LT" and hint.slots[3].key.text == "RT")
+-- the text follows the stick, the place does not move
+press(); back()
+local barTop = hint.barTop
+check("hints: at the start", hint.slots[1].text.text == "Open" and hint.slots[3].text.text == "Let go: Close")
+stick(nodeClock("Greetings")); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("hints: follow what is pointed at", hint.slots[1].text.text == "Open Greetings")
+enter(); stick(0); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("hints: in the items", hint.slots[1].text.text == "Use Item 1" and hint.slots[2].text.text == "Back" and hint.slots[3].text.text == "Let go: Use Item 1"
+  and hint.barTop == barTop)
+letGo(); rest()
+-- the mouse preview after the gamepad: no hints
+press(); letGo(); rest()
+ns.PreviewWheel()
+check("hints: not on the mouse preview after a gamepad open", CharadesWheel.shown and not hint.shown)
+CharadesWheel:Hide()
+-- off on the Gamepad page: none
+ns.db.gamepadHints = false
+press()
+check("hints: off, not shown", not hint.shown and CharadesWheel.cy == 0)
+letGo(); rest()
+ns.db.gamepadHints = nil
+-- the sequence panel under the wheel: the hints go over it
+local panel = ns.SequencePanelFrame()
+local panelShown = panel.shown
+panel:Show(); rawset(panel, "px", 683 - 200 - 1000); rawset(panel, "py", 384 - 200 - 1000); rawset(panel, "w", 400); rawset(panel, "h", 150)
+ns.data.categories[1].items = { { label = "Wave", action = "/wave" } , { label = "Bow", action = "/bow" } }
+press()
+check("hints: over the wheel when the sequence panel is under it", hint.shown and hint.barTop - CharadesWheel.cy > 0)
+letGo(); rest()
+if not panelShown then panel:Hide() end
+-- a screen too small for the wheel and the bar: no bar rather than one over the wheel
+UIParent.GetHeight = function() return 300 end
+ns.SetWheelStyle("RING")
+ns.data.categories[1].items = {}
+for i = 1, 24 do table.insert(ns.data.categories[1].items, { label = "Item " .. i, action = "/wave" }) end
+press()
+check("hints: no room, no bar", not hint.shown)
+letGo(); rest()
+UIParent.GetHeight = realHeight
+
+
+-- the direction indicator: where the stick points, round the middle, at one distance
+local Indicator = ns.GamepadIndicator
+local ix, iy = Indicator.Offset(90, 40)
+check("indicator: a direction becomes a place round the middle", math.abs(ix - 40) < 1e-9 and math.abs(iy) < 1e-9)
+check("indicator: the Gamepad page offers each kind and Off", #Indicator.Options() == #Indicator.KINDS + 1 and Indicator.Options()[1].key == "DOT"
+  and Indicator.Options()[#Indicator.Options()].key == "OFF")
+check("indicator: kept off a box that comes closer", Indicator.ClearRadius(46, { { x = 0, y = 60, halfWidth = 52, halfHeight = 11 } }, 8, 20) == 41
+  and Indicator.ClearRadius(46, { { x = 200, y = 0, halfWidth = 52, halfHeight = 11 } }, 8, 20) == 46
+  and Indicator.ClearRadius(46, { { x = 0, y = 20, halfWidth = 52, halfHeight = 11 } }, 8, 20) == 20)
+local indicator = CharadesWheel.indicator
+ns.data.categories[1].items = { { label = "Wave", action = "/wave" }, { label = "Bow", action = "/bow" } }
+local function dot() return indicator.views.DOT and indicator.views.DOT.dot end
+for _, style in ipairs({ "RING", "BOXES" }) do
+  ns.SetWheelStyle(style)
+  press(); back()
+  stick(90, 0.5)
+  local first = dot()
+  local x, y, shownAt = first and first.cx, first and first.cy, first and first.shown
+  stick(90, 1)
+  check("indicator (" .. style .. "): shows where the stick points", shownAt and math.abs(y) < 1e-9 and x > 15)
+  check("indicator (" .. style .. "): pushed further, it stays where it was", dot().cx == x and dot().cy == y)
+  -- the name in the middle stays inside the indicator's circle, and no category box reaches it
+  local radius = x
+  check("indicator (" .. style .. "): the name in the middle keeps inside it", CharadesWheel.center.w and CharadesWheel.center.w / 2 + 4 <= radius)
+  local clear = true
+  for _, w in ipairs(all) do
+    if rawget(w, "parent") == CharadesWheel and rawget(w, "index") and w.shown and w.x and style == "BOXES" then
+      local dx = math.max(math.abs(w.x) - 52, 0); local dy = math.max(math.abs(w.y) - 11, 0)
+      if math.sqrt(dx * dx + dy * dy) < radius + 4 then clear = false end
+    end
+  end
+  check("indicator (" .. style .. "): no category box over it", clear)
+  rest()
+  check("indicator (" .. style .. "): the stick at rest hides it", not dot().shown)
+  letGo(); rest()
+end
+ns.db.gamepadIndicator = "OFF"
+press(); stick(90)
+check("indicator: Off shows none", not dot().shown)
+letGo(); rest()
+ns.db.gamepadIndicator = nil
+press(); stick(90); letGo()
+check("indicator: closing the wheel hides it", not dot().shown)
+rest()
 rawset(UIParent, "w", nil); rawset(UIParent, "h", nil)
 ns.SetWheelStyle("RING")
 
@@ -309,14 +513,23 @@ check("gamepad page: the warning without a gamepad", warning() and warning().sho
 local enterRow
 for _, w in ipairs(all) do if type(w.text) == "string" and w.text:find("%(automatic%)") then enterRow = w end end
 enterRow.scripts.OnClick(enterRow, "LeftButton")
-check("gamepad page: waiting for a button", enterRow.text:find("Press a gamepad button") ~= nil)
-enterRow.scripts.OnGamePadButtonDown(enterRow, "PADRSHOULDER")
-check("gamepad page: the pressed button is chosen", ns.db.gamepadEnter == "PADRSHOULDER" and enterRow.text == "Right shoulder")
+local padCatcher = CharadesPadCatcher
+check("gamepad page: waiting for a button, on a frame over everything", enterRow.text:find("Press a gamepad button") ~= nil
+    and padCatcher and padCatcher.shown and padCatcher.strata == "FULLSCREEN_DIALOG" and padCatcher.propagate == false)
+padCatcher.scripts.OnGamePadButtonDown(padCatcher, "PADRSHOULDER")
+check("gamepad page: the pressed button is chosen", ns.db.gamepadEnter == "PADRSHOULDER" and enterRow.text == "Right shoulder" and not padCatcher.shown)
 cvars.GamePadEmulateShift = "PADLSHOULDER"
 enterRow.scripts.OnClick(enterRow, "LeftButton")
-enterRow.scripts.OnGamePadButtonDown(enterRow, "PADLSHOULDER")
+padCatcher.scripts.OnGamePadButtonDown(padCatcher, "PADLSHOULDER")
 check("gamepad page: a button set as Shift is not chosen", ns.db.gamepadEnter == "PADRSHOULDER" and enterRow.text:find("Press a gamepad button") ~= nil)
-enterRow.scripts.OnKeyDown(enterRow, "ESCAPE")
+padCatcher.scripts.OnKeyDown(padCatcher, "PADLSHOULDER")
+check("gamepad page: a Shift button sent as a key is not chosen either", ns.db.gamepadEnter == "PADRSHOULDER" and enterRow.text:find("Press a gamepad button") ~= nil)
+padCatcher.scripts.OnKeyDown(padCatcher, "PAD4")
+check("gamepad page: a gamepad button sent as a key is chosen", ns.db.gamepadEnter == "PAD4")
+ns.db.gamepadEnter = "PADRSHOULDER"
+enterRow.scripts.OnClick(enterRow, "LeftButton")
+padCatcher.scripts.OnKeyDown(padCatcher, "ESCAPE")
+check("gamepad page: Escape cancels", not padCatcher.shown and ns.db.gamepadEnter == "PADRSHOULDER")
 -- the Key Bindings page waits for the button a gamepad modifier modifies
 subpage:Show()
 local wheelBtn
@@ -332,17 +545,49 @@ cvars.GamePadEmulateShift = nil
 enterRow.scripts.OnClick(enterRow, "RightButton")
 check("gamepad page: right-click sets the default", ns.db.gamepadEnter == "AUTO" and enterRow.text:find("automatic") ~= nil)
 enterRow.scripts.OnClick(enterRow, "LeftButton")
-enterRow.scripts.OnKeyDown(enterRow, "W")
+padCatcher.scripts.OnKeyDown(padCatcher, "W")
 check("gamepad page: any key stops waiting", enterRow.text:find("Press a gamepad button") == nil)
+enterRow.scripts.OnClick(enterRow, "LeftButton")
+padCatcher.scripts.OnMouseDown(padCatcher, "LeftButton")
+check("gamepad page: a click stops waiting", not padCatcher.shown and enterRow.text:find("Press a gamepad button") == nil)
 enterRow.scripts.OnClick(enterRow, "LeftButton")
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
 check("gamepad page: combat stops waiting", enterRow.text:find("Press a gamepad button") == nil)
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
+-- the button hints: on by default, a preview with the buttons chosen here
+local hintCheck, preview
+for _, w in ipairs(all) do
+  if rawget(w, "label") and type(w.label) == "table" and w.label.text == "Button hints under the wheel" then hintCheck = w end
+  if rawget(w, "parent") == gamepadPage and rawget(w, "slots") then preview = w end
+end
+gamepadPage:Hide(); gamepadPage:Show()
+check("gamepad page: button hints on by default", hintCheck and hintCheck.checked == true)
+check("gamepad page: the hints' preview uses the chosen buttons", preview and preview.slots[1].key.text == "LT" and preview.slots[1].text.text == "Use Wave"
+  and preview.slots[3].key.text == "RT" and preview.alpha == 1)
+hintCheck.checked = false; hintCheck.scripts.OnClick(hintCheck)
+check("gamepad page: hints off, the preview dims", ns.db.gamepadHints == false and preview.alpha < 1)
+hintCheck.checked = true; hintCheck.scripts.OnClick(hintCheck)
 gamepadPage:Hide()
 
 -- /charades gamepad says what the game reports
+SlashCmdList.CHARADES("gamepad debug")
+check("gamepad debug: on, the clicks show in chat", G.debug and G.watcher.shown)
+press(); letGo(); rest()
+local said = false
+for _, entry in ipairs(log) do if entry:find("click down WheelPad", 1, true) then said = true end end
+check("gamepad debug: a press is reported", said)
+SlashCmdList.CHARADES("gamepad debug")
+check("gamepad debug: off again", not G.debug and not G.watcher.shown)
 local lines = G.Describe()
-check("gamepad: the diagnosis names the wheel's button", lines[1]:find("no") ~= nil and table.concat(lines, "\n"):find("PADRTRIGGER") ~= nil)
+check("gamepad: the diagnosis names the wheel's button", lines[1]:find("no") ~= nil and table.concat(lines, "\n"):find("PADRTRIGGER") ~= nil
+  and table.concat(lines, "\n"):find("no gamepad button", 1, true) == nil and table.concat(lines, "\n"):find("(automatic)", 1, true) ~= nil)
+SetBinding("PADRTRIGGER"); SetBinding("BUTTON5", "CHARADES_WHEEL")
+check("gamepad: the diagnosis says when the wheel has no gamepad button", table.concat(G.Describe(), "\n"):find("no gamepad button", 1, true) ~= nil)
+SetBinding("BUTTON5"); SetBinding("PADRTRIGGER", "CHARADES_WHEEL")
+cvars.GamePadEmulateCtrl = "PADRTRIGGER"
+check("gamepad: the diagnosis says when the wheel's button is a modifier", table.concat(G.Describe(), "\n"):find("never reaches a binding", 1, true) ~= nil
+  and table.concat(G.Describe(), "\n"):find("Ctrl PADRTRIGGER", 1, true) ~= nil)
+cvars.GamePadEmulateCtrl = nil
 
 SetBinding("PADRTRIGGER"); ns.UpdateSecureKeys()
 ns.data.categories, ns.data.favorites = savedCategories, savedFavorites
