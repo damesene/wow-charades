@@ -58,9 +58,10 @@ function R.ItemWidth(band)
     return FIRST_WIDTH * R.BandMiddle(1) / R.BandMiddle(band)
 end
 
--- The size of the wheel with this many items open: up to the last arc, with a little room
-function R.Size(itemCount)
-    local bands = math.max(1, math.min(R.BANDS, math.ceil((itemCount or 0) / R.BAND_ITEMS)))
+-- The size of the wheel with this many items open: up to the last arc, with a little room.
+-- bands: how many arcs, when not the usual number for itemCount (the gamepad's circle)
+function R.Size(itemCount, bands)
+    bands = bands or math.max(1, math.min(R.BANDS, math.ceil((itemCount or 0) / R.BAND_ITEMS)))
     local _, r2 = R.BandRadii(bands)
     return (r2 + 8) * 2
 end
@@ -98,6 +99,18 @@ function R.ItemPlace(center, count, k)
     local inBand = math.min(R.BAND_ITEMS, count - first)
     local place = k - first
     return band, place, (center + R.ItemWidth(band) * (place - (inBand + 1) / 2)) % 360
+end
+
+-- The gamepad shows a category's items around the whole circle, spread evenly, with the
+-- sectors of an arc (no textures of their own: the sectors keep their size, with gaps between
+-- them when there are few). The arc is the first one all of them fit in.
+function R.CircleBand(count)
+    for band = 1, R.BANDS do
+        if count <= math.floor(360 / R.ItemWidth(band)) then
+            return band
+        end
+    end
+    return R.BANDS
 end
 
 -- The arc a distance from the middle is in: past the last arc counts as the last one
@@ -288,6 +301,7 @@ function R.Create(frame)
             ring.bands[band][place] = CreateSector(frame, "band" .. band, R.BandMiddle(band) / R.scale)
         end
     end
+    ring.circle = {} -- the gamepad's circle: ring.circle[band][k], made when first needed
     ring.hub = {}
     local hubLayers = {
         shadow = { "BACKGROUND", -4 }, fill = { "BACKGROUND", 4 }, shade = { "BACKGROUND", 5 },
@@ -317,6 +331,11 @@ function R.SetScale(scale)
             table.insert(sectors, sector)
         end
         for _, band in ipairs(ring.bands) do
+            for _, sector in ipairs(band) do
+                table.insert(sectors, sector)
+            end
+        end
+        for _, band in pairs(ring.circle) do
             for _, sector in ipairs(band) do
                 table.insert(sectors, sector)
             end
@@ -368,21 +387,23 @@ local BLACK = { 0, 0, 0, 1 }
 
 -- Colours a placed sector. look: shadow and grain (alphas), fill, shade (an alpha for the
 -- sheen), line (with outline "line" or "line2"), inset, metal (the tint of a metal frame),
--- stripe, glow and lip (the mark of a category that opens further); any may be missing
-function R.PaintSector(sector, look)
-    Color(sector.shadow, look.shadow and BLACK or nil, look.shadow)
-    Color(sector.fill, look.fill)
-    Color(sector.grain, look.grain and BLACK or nil, look.grain)
-    Color(sector.shade, look.shade and WHITE or nil, look.shade)
-    Color(sector.line, look.outline == "line" and look.line or nil)
-    Color(sector.line2, look.outline == "line2" and look.line or nil)
-    Color(sector.inset, look.inset)
-    Color(sector.metal, look.metal)
-    Color(sector.stripe, look.stripe)
-    Color(sector.glow, look.glow)
+-- stripe, glow and lip (the mark of a category that opens further); any may be missing.
+-- fade (optional, 0..1): the whole sector fainter (the gamepad's preview of a category)
+function R.PaintSector(sector, look, fade)
+    fade = fade or 1
+    Color(sector.shadow, look.shadow and BLACK or nil, (look.shadow or 0) * fade)
+    Color(sector.fill, look.fill, fade)
+    Color(sector.grain, look.grain and BLACK or nil, (look.grain or 0) * fade)
+    Color(sector.shade, look.shade and WHITE or nil, (look.shade or 0) * fade)
+    Color(sector.line, look.outline == "line" and look.line or nil, fade)
+    Color(sector.line2, look.outline == "line2" and look.line or nil, fade)
+    Color(sector.inset, look.inset, fade)
+    Color(sector.metal, look.metal, fade)
+    Color(sector.stripe, look.stripe, fade)
+    Color(sector.glow, look.glow, fade)
     if sector.lip then
-        Color(sector.lip, not look.lipLarge and look.lip or nil)
-        Color(sector.lip2, look.lipLarge and look.lip or nil)
+        Color(sector.lip, not look.lipLarge and look.lip or nil, fade)
+        Color(sector.lip2, look.lipLarge and look.lip or nil, fade)
     end
 end
 
@@ -460,4 +481,19 @@ function R.HideItems(ring)
             HideSector(sector)
         end
     end
+    for _, band in pairs(ring.circle) do
+        for _, sector in ipairs(band) do
+            HideSector(sector)
+        end
+    end
+end
+
+-- Sector k of the gamepad's circle in an arc (made on first use, at the current scale)
+function R.CircleSector(ring, band, k)
+    ring.circle[band] = ring.circle[band] or {}
+    local sectors = ring.circle[band]
+    for index = #sectors + 1, k do
+        sectors[index] = CreateSector(ring.frame, "band" .. band, R.BandMiddle(band) / R.scale)
+    end
+    return sectors[k]
 end

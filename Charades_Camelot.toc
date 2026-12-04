@@ -19,6 +19,7 @@ Icons.lua
 Actions.lua
 Secure.lua
 Panel.lua
+Gamepad.lua
 WheelRing.lua
 Wheel.lua
 SequencePanel.lua
@@ -28,6 +29,7 @@ EmoteAnims.lua
 ActionEditor.lua
 General.lua
 KeyBindings.lua
+GamepadOptions.lua
 EditorWidgets.lua
 EditorLogic.lua
 EditorDrag.lua

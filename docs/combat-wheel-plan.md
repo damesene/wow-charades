@@ -55,6 +55,11 @@ These follow from the restricted environment and are part of the design, shown t
 
 ### 1. Spikes (decide go or no-go)
 
+Already known from reading ConsolePort's source (December 2026; not tested by us): its radial
+reads the stick in restricted code with `GetGamePadState()` (`state.sticks[id]` with `x`, `y`,
+`len`), and its TOC lists interface 16001 among the clients it supports. So the gamepad spike
+below is likely to pass on retail; WoW Forever still needs a test.
+
 Each spike is a small throwaway addon or branch, tested in game on retail and WoW Forever:
 
 - A secure button whose restricted snippet sets `macrotext` in combat, with `/s` text and a

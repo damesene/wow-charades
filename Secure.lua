@@ -246,12 +246,9 @@ function ns.UpdateSecureKeys()
         wanted[continue2] = "CharadesSecureKeys:Continue"
     end
     if CharadesSecureWheel then
-        local key1, key2 = GetBindingKey("CHARADES_WHEEL")
-        if key1 then
-            wanted[key1] = "CharadesSecureWheel:WheelKey"
-        end
-        if key2 then
-            wanted[key2] = "CharadesSecureWheel:WheelKey"
+        -- A gamepad button opens the wheel for the stick (Wheel.lua)
+        for _, key in ipairs({ GetBindingKey("CHARADES_WHEEL") }) do
+            wanted[key] = ns.Gamepad.PadButton(key) and "CharadesSecureWheel:WheelPad" or "CharadesSecureWheel:WheelKey"
         end
     end
     -- Changing override bindings fires UPDATE_BINDINGS, which calls this again
@@ -294,6 +291,17 @@ ns.OnCombatStart(function()
         ClearOverrideBindings(keys)
         appliedKeys = {}
         keysPending = true
+    end
+    -- In combat the wheel key runs its plain binding, which cannot tell a gamepad button from a
+    -- key: a gamepad button clicks an ordinary button of the wheel instead (set now, while
+    -- bindings can still change; after combat UpdateSecureKeys puts the secure ones back)
+    if keys and CharadesWheelPad then
+        for _, key in ipairs({ GetBindingKey("CHARADES_WHEEL") }) do
+            if ns.Gamepad.PadButton(key) then
+                SetOverrideBindingClick(keys, false, key, "CharadesWheelPad", "LeftButton")
+                keysPending = true
+            end
+        end
     end
 end)
 

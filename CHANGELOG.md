@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **The wheel with a gamepad** (retail; in WoW Forever where the client supports gamepads). Bind the wheel to a gamepad button on the Key Bindings page (it now takes gamepad buttons, for every binding), hold it, point with the stick and let go. Only the stick's direction counts: the wheel opens in the middle of the screen, on Favorites' items when it opens on Favorites, otherwise on the categories. Pointing at a category shows its items faintly around the whole circle; the enter button (the other trigger by default) enters it, and then the stick picks one of its items around the circle (the first at the top): in the ring evenly spread with the arc's sectors (24 items take the second arc), in Boxes on an ellipse around the categories sized to fit the screen, each box picked in the direction it really is. The enter button also uses an item, or a category of one action; with the stick in the middle it goes back to the categories, and so does the back button (B / Circle by default). Only letting go of the wheel button closes the wheel: it uses what the stick points at, or nothing when the stick points nowhere or at a category of several items. "Use an item: Left click" on the General page works here too: the enter button uses an item, letting go only closes. While the wheel is open the sticks move neither the character nor the camera, and a stick still pushed when it closes stays away from the camera until it rests. In combat it works as the mouse does: chat text and secure commands wait until combat ends.
+- **Gamepad** page under Options > AddOns > Charades: the stick (right by default, or left), the dead zone, and the enter and back buttons (click and press a gamepad button; right-click for the default). Without a gamepad in use the page says its settings wait for one; it warns when enter and back, or one of them and the wheel, are the same button.
+- Gamepad buttons the game uses as Shift, Ctrl or Alt (its gamepad options) are modifiers when binding: the Key Bindings page waits for the button they modify, and the Gamepad page does not take them as enter or back (the automatic enter button skips them too).
+- `/charades gamepad` lists what the game reports: gamepad support, whether one is in use, its sticks, and what the wheel is bound to.
+
 ## 1.5.0
 
 ### New

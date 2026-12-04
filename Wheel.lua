@@ -60,6 +60,15 @@ local itemDrag -- the item being dragged to a new place in its category while ar
 local UpdateDrag, UpdateItemDrag -- defined with the arranging code below
 local ring -- the ring wheel's textures (WheelRing.lua)
 local RefreshRing -- below: draws the ring wheel from what is open and selected
+-- The wheel opened with a gamepad button: only the direction of the stick counts. Two phases:
+-- "categories" (the stick points at a category; its items show faintly around the whole
+-- circle) and "items" (the stick points at one of the open category's items). The enter button
+-- enters a category or uses an item; with the stick in the middle it goes back to the
+-- categories, and so does the back button. Only letting go of the wheel button closes it.
+-- on: the wheel is in gamepad mode; pointed: the category pointed at; item: the item pointed at
+-- The gamepad helpers below live on this table too (pad.Update, ...): Wheel.lua is near the
+-- limit of top-level locals
+local pad = { on = false, phase = "categories", PREVIEW_ALPHA = 0.45, pressed = {}, placeCache = {} }
 
 -- The ring unless Boxes was chosen (also for a value the addon does not know)
 local function IsRing()
@@ -248,6 +257,92 @@ local function FitRadius(angles, width, height, minimum, closed)
     return 420
 end
 
+-- Where the gamepad's items go (clock degrees in, { angle, radius, clock } out). In the ring:
+-- around the arc's middle. In Boxes: on an ellipse around the categories, wider than high as
+-- screens are, the smallest where no box touches another or a category, and of those the one
+-- whose boxes are the most evenly apart in direction; the stick picks by the direction each box
+-- really has. Nothing fits: the largest ellipse the screen allows.
+function pad.CirclePlaces(clocks, band)
+    local places = {}
+    if band then
+        for k, clock in ipairs(clocks) do
+            places[k] = { angle = Ring.ClockToMath(clock), radius = Ring.BandMiddle(band), clock = clock }
+        end
+        return places
+    end
+    -- Kept while the wheel is open: the categories do not move, and the search takes a moment
+    local cached = pad.placeCache[#clocks]
+    if cached then
+        return cached
+    end
+    local obstacles = {}
+    for index = 1, #sources do
+        local node = nodes[index]
+        if node:IsShown() and node.x then
+            table.insert(obstacles, node)
+        end
+    end
+    local width, height = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
+    local maxX = (width > 0 and width / 2 or 683) - ITEM_WIDTH / 2 - 8
+    local maxY = (height > 0 and height / 2 or 384) - ITEM_HEIGHT / 2 - 8
+    local function Ellipse(rx, ry)
+        local points = {}
+        for k, clock in ipairs(clocks) do
+            local angle = math.rad(Ring.ClockToMath(clock))
+            local x, y = rx * math.cos(angle), ry * math.sin(angle)
+            local mathAngle = math.deg(math.atan2(y, x)) % 360
+            points[k] = { angle = mathAngle, radius = math.sqrt(x * x + y * y), clock = Ring.ClockToMath(mathAngle), x = x, y = y }
+        end
+        return points
+    end
+    local function Fits(points)
+        for i, a in ipairs(points) do
+            for j = i + 1, #points do
+                local b = points[j]
+                if math.abs(a.x - b.x) < ITEM_WIDTH + 4 and math.abs(a.y - b.y) < ITEM_HEIGHT + 4 then
+                    return false
+                end
+            end
+            for _, node in ipairs(obstacles) do
+                if math.abs(a.x - node.x) < (ITEM_WIDTH + NODE_WIDTH) / 2 + 4
+                    and math.abs(a.y - node.y) < (ITEM_HEIGHT + NODE_HEIGHT) / 2 + 4 then
+                    return false
+                end
+            end
+        end
+        return true
+    end
+    -- The smallest gap in direction between neighbours: the narrowest place for the stick
+    local function SmallestGap(points)
+        local gap = 360
+        for k = 1, #points do
+            local nextPoint = points[k % #points + 1]
+            gap = math.min(gap, (nextPoint.clock - points[k].clock) % 360)
+        end
+        return #points > 1 and gap or 360
+    end
+    local best, bestGap
+    local start = innerRadius + NODE_HEIGHT
+    for ry = start, maxY, 12 do
+        for rx = math.max(ry, start), maxX, 12 do
+            local points = Ellipse(rx, ry)
+            if Fits(points) then
+                local gap = SmallestGap(points)
+                if not bestGap or gap > bestGap + 0.5 then
+                    best, bestGap = points, gap
+                end
+                break
+            end
+        end
+        -- As evenly apart as a circle: no ellipse does better
+        if bestGap and bestGap >= 360 / #clocks - 0.5 then
+            break
+        end
+    end
+    pad.placeCache[#clocks] = best or Ellipse(maxX, maxY)
+    return pad.placeCache[#clocks]
+end
+
 local function AngleDistance(a, b)
     local difference = math.abs(a - b) % 360
     return difference > 180 and 360 - difference or difference
@@ -401,7 +496,7 @@ end
 
 local function ResizeWheel()
     if IsRing() then
-        local size = Ring.Size(itemCount)
+        local size = Ring.Size(itemCount, pad.on and itemCount > 0 and Ring.CircleBand(itemCount) or nil)
         wheel:SetSize(size, size)
         return
     end
@@ -510,7 +605,22 @@ local function OpenCategory(index)
         end
     end
     local slots = {}
-    if IsRing() then
+    outerRadius = innerRadius
+    if pad.on then
+        -- The gamepad: around the whole circle, the first item at the top (only the direction
+        -- of the stick counts, so every direction is as easy to reach)
+        local band = IsRing() and count > 0 and Ring.CircleBand(count)
+        local clocks = {}
+        for k = 1, count do
+            clocks[k] = ns.Gamepad.CircleClock(k, count)
+        end
+        local places = pad.CirclePlaces(clocks, band)
+        for k = 1, count do
+            local place = places[k]
+            slots[k] = { angle = place.angle, radius = place.radius, clock = place.clock, band = band, place = k, circle = true }
+            outerRadius = math.max(outerRadius, band and innerRadius or place.radius)
+        end
+    elseif IsRing() then
         -- Arcs of up to 8 sectors centred over the category, one further out for each 8 more
         local center = nodes[index].clock
         for k = 1, count do
@@ -536,8 +646,13 @@ local function OpenCategory(index)
             item.listIndex = itemIndex
             local slot = slots[itemIndex]
             item.clock, item.band, item.place = slot.clock or false, slot.band or false, slot.place or false
-            item.sector = IsRing() and ring.bands[slot.band][slot.place] or false
+            if IsRing() then
+                item.sector = slot.circle and Ring.CircleSector(ring, slot.band, slot.place) or ring.bands[slot.band][slot.place]
+            else
+                item.sector = false
+            end
             SetBoxContent(item, source.style, entry.label, entry.icon, entry.iconColor)
+            item:SetAlpha(pad.on and pad.phase == "categories" and pad.PREVIEW_ALPHA or 1)
             Place(item, slot.angle, slot.radius)
             if IsRing() then
                 local r1, r2 = Ring.BandRadii(slot.band)
@@ -687,7 +802,82 @@ local function CloseOpenCategory()
     end
 end
 
+-- Gamepad mode ---------------------------------------------------------------------------
+-- What the stick picks and what the buttons do is decided in Gamepad.lua (pure rules shared
+-- with a future secure wheel); here only what the wheel shows.
+
+-- Where the categories are, as clock degrees by source index (only those shown)
+function pad.CategoryClocks()
+    local clocks = {}
+    for index = 1, #sources do
+        local node = nodes[index]
+        if node:IsShown() then
+            clocks[index] = IsRing() and node.clock or Ring.ClockToMath(node.angle or 0)
+        end
+    end
+    return clocks
+end
+
+function pad.Update()
+    local x, y, length = ns.Gamepad.StickState()
+    local clock = ns.Gamepad.StickClock(x, y, length, ns.Gamepad.DeadZone())
+    if pad.phase == "items" then
+        local clocks = {}
+        for k = 1, itemCount do
+            clocks[k] = items[k].clock
+        end
+        pad.item = ns.Gamepad.PickNearest(clock, clocks, pad.item, 180, ns.Gamepad.HYSTERESIS)
+        SelectItem(pad.item and items[pad.item] or nil)
+        return
+    end
+    -- In the ring a free place picks nothing; boxes have no free places, the nearest counts
+    local reach = IsRing() and Ring.INNER_WIDTH / 2 or 180
+    local index = ns.Gamepad.PickNearest(clock, pad.CategoryClocks(), pad.pointed, reach, ns.Gamepad.HYSTERESIS)
+    if index ~= pad.pointed then
+        pad.pointed = index
+        if index then
+            OpenCategory(index)
+        else
+            ShowNothingOpen()
+        end
+    end
+    -- A category of one action is that action
+    local source = index and sources[index]
+    SelectItem(source and source.direct and nodes[index] or nil)
+end
+
+-- The phase changes: the items of a category, or back to the categories
+function pad.ShowPhase(phase, index)
+    pad.phase, pad.item = phase, nil
+    if phase == "items" then
+        pad.pointed = index
+        OpenCategory(index)
+    else
+        pad.pointed = nil
+        ShowNothingOpen()
+    end
+end
+
+-- The plan for a gamepad button (see ns.Gamepad.Plan)
+function pad.Plan(kind)
+    if not pad.on then
+        return nil
+    end
+    local source = pad.pointed and sources[pad.pointed]
+    return ns.Gamepad.Plan(kind, {
+        phase = pad.phase,
+        pointed = pad.pointed,
+        pointedAction = source and source.direct or nil,
+        selectedAction = selectedItem and selectedItem.action or nil,
+        confirmClick = ns.db.wheelConfirmClick,
+    })
+end
+
 local function OnUpdate()
+    if pad.on then
+        pad.Update()
+        return
+    end
     if arranging then
         if dragNode then
             UpdateDrag()
@@ -825,6 +1015,8 @@ end
 local function ReleaseSecureCatcher()
     if secureCatcher and not InCombatLockdown() then
         secureCatcher:Hide()
+        -- The gamepad's enter and back buttons (ns.Gamepad.BindButtons)
+        ClearOverrideBindings(secureCatcher)
     end
 end
 
@@ -906,6 +1098,20 @@ local function DecideSecureClick(_, mouseButton)
     if previewing then
         return { close = true }
     end
+    if mouseButton == "PadEnter" or mouseButton == "PadBack" then
+        if not pad.pressed[mouseButton] then
+            return nil
+        end
+        pad.pressed[mouseButton] = nil
+        return pad.Plan(mouseButton == "PadEnter" and "enter" or "back")
+    end
+    if mouseButton == "WheelPad" then
+        if pad.on then
+            return pad.Plan("release")
+        end
+        -- Opened with a gamepad button but no gamepad in use: as the wheel key
+        mouseButton = "WheelKey"
+    end
     -- The modifier icons: a click, or (without click-to-confirm) releasing the key right on one
     local usesIcon = mouseButton == "LeftButton" or (mouseButton == "WheelKey" and not ns.db.wheelConfirmClick)
     if usesIcon and OnArrangeIcon() then
@@ -922,7 +1128,7 @@ local function DecideSecureClick(_, mouseButton)
         if ns.db.wheelRightClickCancels then
             return { close = true }
         end
-    elseif mouseButton == "LeftButton" then
+    elseif mouseButton == "LeftButton" and not pad.on then
         local item = ItemUnderMouse()
         if item then
             SelectItem(item)
@@ -936,7 +1142,11 @@ local function DecideSecureClick(_, mouseButton)
 end
 
 local function FinishSecureClick(_, _, plan, secureVariant)
-    if plan.arrange then
+    if plan.enter then
+        pad.ShowPhase("items", plan.enter)
+    elseif plan.back then
+        pad.ShowPhase("categories")
+    elseif plan.arrange then
         ns.ArrangeWheel()
     elseif plan.options then
         CloseWheel(false)
@@ -956,6 +1166,10 @@ end
 local function OnWheelMouseDown(mouseButton)
     if previewing then
         CloseWheel(false)
+        return
+    end
+    -- In gamepad mode the stick points; a left click would find items by the mouse's layout
+    if pad.on and mouseButton == "LeftButton" then
         return
     end
     if mouseButton == "RightButton" then
@@ -1379,7 +1593,8 @@ function RefreshRing()
         local item = items[k]
         if item.sector then
             Ring.PlaceSector(item.sector, item.clock)
-            Ring.PaintSector(item.sector, Ring.Look(item.style, item == selectedItem or item == itemDrag))
+            Ring.PaintSector(item.sector, Ring.Look(item.style, item == selectedItem or item == itemDrag),
+                pad.on and pad.phase == "categories" and pad.PREVIEW_ALPHA or nil)
         end
     end
 end
@@ -1658,7 +1873,16 @@ local function ApplyWheelStyle()
     RefreshRing()
 end
 
-local function OpenWheel()
+-- A gamepad button of the wheel, in combat (out of combat they are secure clicks)
+function pad.OnButton(kind)
+    local plan = pad.Plan(kind)
+    if plan then
+        FinishSecureClick(nil, nil, plan)
+    end
+end
+
+-- fromPad: opened with a gamepad button; with a gamepad in use the stick points then
+local function OpenWheel(fromPad)
     if not ns.data then
         return
     end
@@ -1666,8 +1890,32 @@ local function OpenWheel()
     arranging = false
     wheel.arrangeBar:Hide()
     hoverNode, lastTime, stillSince = nil, nil, nil
+    pad.on, pad.phase, pad.pointed, pad.item, pad.pressed, pad.placeCache = false, "categories", nil, nil, {}, {}
+    pad.on = fromPad and ns.Gamepad.StartReading(pad.OnButton) or false
     BuildSources()
     ApplyLayout()
+
+    if pad.on then
+        -- In the middle of the screen (the cursor means nothing to a gamepad), on Favorites'
+        -- items when it opens on Favorites, else on the categories
+        wheel:ClearAllPoints()
+        wheel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        if OpensOnFavorites() and layout.hasFavorites then
+            pad.ShowPhase("items", 1)
+        else
+            pad.ShowPhase("categories")
+        end
+        -- Arranging and the options are for the mouse
+        wheel.arrangeIcon:Hide()
+        wheel.settingsIcon:Hide()
+        wheel.arrangeLabel:Hide()
+        wheel.center:Show()
+        catcher:Show()
+        wheel:Show()
+        ShowSecureCatcher()
+        ns.Gamepad.BindButtons(secureCatcher, "CharadesSecureWheel")
+        return
+    end
 
     -- Open on Favorites (General page): the Favorites node sits right under the cursor and its
     -- items fan out just above, so a short flick up picks one. Otherwise (or without Favorites in
@@ -1810,12 +2058,20 @@ end
 
 -- Called from the key binding with keystate "down" or "up". Out of combat the wheel key clicks
 -- the secure catcher instead (Secure.lua), so this binding only runs in combat.
-function Charades_Wheel(keystate)
+-- fromPad: the gamepad's wheel button (in combat it clicks CharadesWheelPad, set up in Secure.lua)
+function Charades_Wheel(keystate, fromPad)
     if not wheel then
         return
     end
     if keystate == "down" then
-        OpenWheel()
+        -- The plain binding in combat after a /reload in combat (Secure.lua had no chance to
+        -- point the gamepad button elsewhere): ask the gamepad
+        if fromPad == nil and InCombatLockdown() then
+            fromPad = ns.Gamepad.IsWheelButtonDown()
+        end
+        OpenWheel(fromPad)
+    elseif pad.on then
+        pad.OnButton("release")
     else
         -- With click-to-confirm, releasing the key only closes the wheel: nothing runs by accident
         CloseWheel(not ns.db.wheelConfirmClick)
@@ -1837,6 +2093,8 @@ function ns.CreateWheel()
     wheel:Hide()
     wheel:SetScript("OnUpdate", OnUpdate)
     wheel:SetScript("OnHide", function()
+        ns.Gamepad.StopReading()
+        pad.on = false
         catcher:Hide()
         ReleaseSecureCatcher()
         if arranging then
@@ -1916,6 +2174,10 @@ function ns.CreateWheel()
                 ToggleArrangeItems(self)
                 return
             end
+            -- In gamepad mode the stick and its buttons choose (pad.phase would not follow)
+            if pad.on then
+                return
+            end
             local source = sources[self.index]
             if source and source.direct and not previewing then
                 -- A category of one action: the click uses it, like a click on an item
@@ -1942,7 +2204,8 @@ function ns.CreateWheel()
         local item = CreateBox(ITEM_WIDTH, ITEM_HEIGHT)
         -- Clicking works too, for people who prefer it over releasing the key
         item:SetScript("OnClick", function(self)
-            if arranging then
+            -- In gamepad mode the stick and its buttons choose (a faint preview is not chosen)
+            if arranging or pad.on then
                 return
             end
             if previewing then
@@ -1985,10 +2248,31 @@ function ns.CreateWheel()
     secureCatcher = ns.CreateSecureButton("CharadesSecureWheel", DecideSecureClick, FinishSecureClick,
         function(_, mouseButton)
             -- Pressing the wheel key opens the wheel; key repeat does not reopen it
-            if mouseButton == "WheelKey" and not wheel:IsShown() then
-                Charades_Wheel("down")
+            if (mouseButton == "WheelKey" or mouseButton == "WheelPad") and not wheel:IsShown() then
+                Charades_Wheel("down", mouseButton == "WheelPad")
+            elseif mouseButton == "PadEnter" or mouseButton == "PadBack" then
+                -- Only a release after a press while the wheel is open counts (a button held
+                -- when the wheel opened sends its release here too)
+                pad.pressed[mouseButton] = true
             end
         end)
+    -- In combat a gamepad button bound to the wheel clicks this one (Secure.lua): nothing secure
+    -- runs in combat, and the wheel knows it was the gamepad
+    local padButton = CreateFrame("Button", "CharadesWheelPad", UIParent)
+    padButton:RegisterForClicks("AnyDown", "AnyUp")
+    padButton:SetScript("OnClick", function(self, _, down)
+        -- A repeated press while it is open does not reopen it (it would lose the phase). A
+        -- press while the wheel is open from the keyboard is ignored, and so is its release.
+        if down and wheel:IsShown() then
+            self.ignored = not pad.on
+            return
+        elseif not down and self.ignored then
+            self.ignored = false
+            return
+        end
+        Charades_Wheel(down and "down" or "up", true)
+    end)
+    padButton:Hide()
     secureCatcher:SetAllPoints(UIParent)
     secureCatcher:SetFrameStrata("FULLSCREEN_DIALOG")
     secureCatcher:SetFrameLevel(100)

@@ -182,7 +182,7 @@ local function CreateCatcher()
     hint:SetFontObject(ns.fonts.buttonHighlight)
     hint:SetPoint("TOP", 0, -50)
     hint:SetWidth(380)
-    hint:SetText("Press a key or key combination.\nEsc or a left/right click cancels.")
+    hint:SetText("Press a key, key combination or gamepad button.\nEsc or a left/right click cancels.")
 
     catcher:SetScript("OnKeyDown", function(self, key)
         if not capturing then
@@ -197,6 +197,16 @@ local function CreateCatcher()
         end
         ApplyKey(capturing.command, capturing.slot, ModifierPrefix() .. key)
     end)
+    -- A gamepad button binds like a key (the game names them PAD1, PADRTRIGGER, ...)
+    if catcher.EnableGamePadButton then
+        catcher:EnableGamePadButton(true)
+        catcher:SetScript("OnGamePadButtonDown", function(self, button)
+            -- A gamepad button set as Shift, Ctrl or Alt waits for the button it modifies
+            if capturing and not ns.Gamepad.IsModifierButton(button) then
+                ApplyKey(capturing.command, capturing.slot, ModifierPrefix() .. button)
+            end
+        end)
+    end
     catcher:SetScript("OnMouseDown", function(self, mouseButton)
         if not capturing then
             return
