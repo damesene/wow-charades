@@ -53,7 +53,7 @@ C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = functi
 local blocker, padButtons
 for _, w in ipairs(all) do
   if w.scripts.OnGamePadStick then blocker = w end
-  if w.scripts.OnGamePadButtonUp and w ~= G.watcher then padButtons = w end
+  if w.scripts.OnGamePadButtonUp and w ~= G.watcher and w ~= rawget(_G, "CharadesKeyCatcher") and w ~= rawget(_G, "CharadesPadCatcher") and w ~= rawget(_G, "CharadesPadPairs") then padButtons = w end
 end
 local function stick(clock, length, name)
   local r = math.rad(clock)
@@ -82,8 +82,15 @@ end
 -- bindings (the wheel button's release, enter, back), event by event
 blocker.scripts.OnGamePadButtonDown(blocker, "PADRTRIGGER")
 check("gamepad: a button goes on to its binding", blocker.propagate == true)
+blocker.scripts.OnGamePadStick(blocker, "Right", 0, 1, 1)
+check("gamepad: the wheel's stick is kept", blocker.propagate == false)
 blocker.scripts.OnGamePadStick(blocker, "Left", 0, 1, 1)
-check("gamepad: a stick is kept, the other one too", blocker.propagate == false)
+check("gamepad: the other stick goes on, to walk while choosing", blocker.propagate == true)
+blocker.scripts.OnGamePadStick(blocker, "Camera", 0, 1, 1)
+check("gamepad: what the game makes of the wheel's stick is kept too", blocker.propagate == false)
+check("gamepad: with the left stick for the wheel, walking is kept and the camera goes on",
+    G.KeepsStick("Left", "Left") and G.KeepsStick("Movement", "Left") and not G.KeepsStick("Right", "Left")
+    and not G.KeepsStick("Camera", "Left") and not G.KeepsStick("Movement", "Right") and G.KeepsStick("Look", "Right"))
 blocker.scripts.OnGamePadButtonUp(blocker, "PADRTRIGGER")
 check("gamepad: a button's release goes on as well", blocker.propagate == true)
 press()
@@ -224,10 +231,40 @@ ns.data.favorites[1] = favoritesBefore
 mapped.buttons = nil
 C_GamePad.GetDeviceMappedState, C_GamePad.StickIndexToConfigName, C_GamePad.ButtonBindingToIndex = nil, nil, nil
 
--- the dead zone stays in the range the options offer
+-- the dead zone: 10 % by default, kept in the range the options offer
+check("gamepad: the dead zone is 10 % by default", ns.db.gamepadDeadZone == 0.1 and G.DeadZone() == 0.1)
 ns.db.gamepadDeadZone = 0.9
-check("gamepad: the dead zone is kept to 10..50 %", G.DeadZone() == 0.5)
-ns.db.gamepadDeadZone = 0.25
+check("gamepad: the dead zone is kept to 5..50 %", G.DeadZone() == 0.5)
+ns.db.gamepadDeadZone = 0.01
+check("gamepad: 5 % is the least", G.DeadZone() == 0.05)
+ns.db.gamepadDeadZone = 0.05
+check("gamepad: 5 % can be chosen", G.DeadZone() == 0.05)
+ns.db.gamepadDeadZone = 0.1
+
+-- two buttons together: RT is the game's Ctrl, the wheel is on RT+RB (CTRL-PADRSHOULDER)
+local Hints = ns.GamepadHints
+cvars.GamePadEmulateCtrl = "PADRTRIGGER"
+SetBinding("PADRTRIGGER"); SetBinding("CTRL-PADRSHOULDER", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+check("gamepad combo: the combination clicks the wheel as its gamepad button", overrides["CTRL-PADRSHOULDER"]
+    and overrides["CTRL-PADRSHOULDER"].button == "WheelPad" and G.WheelButtons().PADRSHOULDER)
+check("gamepad combo: its badge names both buttons", Hints.ShortName("CTRL-PADRSHOULDER") == "RT+RB"
+    and Hints.Buttons().wheel == "CTRL-PADRSHOULDER" and Hints.ShortName("PAD1") == "A")
+press()
+check("gamepad combo: enter and back work with the modifier still held", overrides["CTRL-PADLTRIGGER"]
+    and overrides["CTRL-PADLTRIGGER"].button == "PadEnter" and overrides["CTRL-PAD2"] and overrides["CTRL-PAD2"].button == "PadBack"
+    and overrides["PADLTRIGGER"].button == "PadEnter")
+stick(0)
+log = {}
+letGo()
+check("gamepad combo: letting go uses the item", log[1] == "EMOTE:CHEER" and not CharadesWheel.shown and overrides["CTRL-PAD2"] == nil)
+rest()
+check("gamepad combo: nothing missing while RT is the game's Ctrl", G.MissingWheelModifier() == nil)
+cvars.GamePadEmulateCtrl = nil
+check("gamepad combo: without a gamepad Ctrl the badge says Ctrl, and it is missing", Hints.ShortName("CTRL-PADRSHOULDER") == "Ctrl+RB"
+    and G.MissingWheelModifier() == "CTRL")
+local describe = table.concat(G.Describe(), "\n")
+check("gamepad combo: /charades gamepad says the combination cannot be pressed", describe:find("needs CTRL", 1, true) ~= nil)
+SetBinding("CTRL-PADRSHOULDER"); SetBinding("PADRTRIGGER", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
 
 -- click-to-confirm (General page): letting go only closes, enter uses
 ns.db.wheelConfirmClick = true
@@ -466,7 +503,8 @@ check("gamepad combat: a repeated press does not reopen the wheel", CharadesWhee
 padButtons.scripts.OnGamePadButtonDown(padButtons, "PAD2")
 stick(nodeClock("Dance"))
 log = {}
-padButtons.scripts.OnGamePadButtonDown(padButtons, "PADLTRIGGER")
+-- (the stick's frame may get the button first: in combat it cannot pass it on, so it hands it over)
+blocker.scripts.OnGamePadButtonDown(blocker, "PADLTRIGGER")
 check("gamepad combat: enter uses the category of one action", log[1] == "EMOTE:DANCE" and not CharadesWheel.shown and not padButtons.shown)
 rest()
 CharadesWheelPad.scripts.OnClick(CharadesWheelPad, "LeftButton", true)
@@ -537,8 +575,10 @@ for _, w in ipairs(all) do if rawget(w, "command") == "CHARADES_WHEEL" and w.slo
 wheelBtn.scripts.OnClick(wheelBtn, "LeftButton")
 CharadesKeyCatcher.scripts.OnGamePadButtonDown(CharadesKeyCatcher, "PADLSHOULDER")
 check("key bindings: a gamepad modifier alone is not bound", bindings["PADLSHOULDER"] == nil and CharadesKeyCatcher.shown)
-mods.shift = true; CharadesKeyCatcher.scripts.OnGamePadButtonDown(CharadesKeyCatcher, "PAD1"); mods.shift = false
+-- The game does not report the held gamepad Shift while the frame takes the gamepad
+CharadesKeyCatcher.scripts.OnGamePadButtonDown(CharadesKeyCatcher, "PAD1")
 check("key bindings: the gamepad button after it is, with the modifier", bindings["SHIFT-PAD1"] == "CHARADES_WHEEL")
+CharadesKeyCatcher.scripts.OnGamePadButtonUp(CharadesKeyCatcher, "PADLSHOULDER")
 SetBinding("SHIFT-PAD1"); ns.UpdateSecureKeys()
 subpage:Hide()
 cvars.GamePadEmulateShift = nil
@@ -554,6 +594,102 @@ enterRow.scripts.OnClick(enterRow, "LeftButton")
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
 check("gamepad page: combat stops waiting", enterRow.text:find("Press a gamepad button") == nil)
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
+-- the wheel's gamepad button, set on the Gamepad page: a pair with one of the game's modifiers
+local function row(prefix)
+  for _, w in ipairs(all) do
+    if rawget(w, "Refresh") and w.scripts and w.scripts.OnClick and type(w.text) == "string" and rawget(w, "parent") == gamepadPage
+        and w.text:find(prefix, 1, true) == 1 then return w end
+  end
+end
+local padCatcher2 = CharadesPadCatcher
+local wheelRow = row("RT")
+check("gamepad page: the wheel's button shows", wheelRow ~= nil)
+cvars.GamePadEmulateShift = "PADLTRIGGER"
+wheelRow.scripts.OnClick(wheelRow, "LeftButton")
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADLTRIGGER")
+check("gamepad page: a modifier alone waits for the pair", padCatcher2.shown and padCatcher2.hint.text:find("keep holding it", 1, true) ~= nil
+    and bindings["PADLTRIGGER"] == nil)
+-- The game does not report the held gamepad Shift while the frame takes the gamepad
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADRTRIGGER")
+check("gamepad page: the pair replaces the wheel's gamepad button, in its slot", bindings["SHIFT-PADRTRIGGER"] == "CHARADES_WHEEL"
+    and bindings["PADRTRIGGER"] == nil and wheelRow.text == "LT+RT" and overrides["SHIFT-PADRTRIGGER"] ~= nil)
+padCatcher2.scripts.OnGamePadButtonUp(padCatcher2, "PADRTRIGGER")
+wheelRow.scripts.OnClick(wheelRow, "LeftButton")
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADLTRIGGER")
+padCatcher2.scripts.OnGamePadButtonUp(padCatcher2, "PADLTRIGGER")
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADRTRIGGER")
+check("gamepad page: after the modifier is let go, a button binds alone", bindings["PADRTRIGGER"] == "CHARADES_WHEEL"
+    and bindings["SHIFT-PADRTRIGGER"] == nil)
+padCatcher2.scripts.OnGamePadButtonUp(padCatcher2, "PADRTRIGGER")
+-- a modifier let go while no capture frame saw it does not stay held
+wheelRow.scripts.OnClick(wheelRow, "LeftButton")
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADLTRIGGER")
+padCatcher2.scripts.OnMouseDown(padCatcher2, "LeftButton")
+wheelRow.scripts.OnClick(wheelRow, "LeftButton")
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADRTRIGGER")
+check("gamepad page: a new wait starts with no modifier held", bindings["PADRTRIGGER"] == "CHARADES_WHEEL"
+    and bindings["SHIFT-PADRTRIGGER"] == nil)
+padCatcher2.scripts.OnGamePadButtonUp(padCatcher2, "PADRTRIGGER")
+wheelRow.scripts.OnClick(wheelRow, "RightButton")
+check("gamepad page: right-click takes the wheel's gamepad button away", bindings["SHIFT-PADRTRIGGER"] == nil and wheelRow.text:find("Not bound") ~= nil)
+SetBinding("PADRTRIGGER", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+
+-- the game's gamepad modifiers, changed here
+local shiftRow, ctrlRow, altRow = row("Left trigger"), nil, nil
+local modifierRows = {}
+for _, w in ipairs(all) do
+  if rawget(w, "parent") == gamepadPage and rawget(w, "Refresh") and type(w.text) == "string" and (w.text:find("None") or w.text == "Left trigger") then
+    modifierRows[#modifierRows + 1] = w
+  end
+end
+check("gamepad page: a row for each of the game's modifiers", #modifierRows == 3 and shiftRow ~= nil)
+ctrlRow, altRow = modifierRows[2], modifierRows[3]
+ctrlRow.scripts.OnClick(ctrlRow, "LeftButton")
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADRSHOULDER")
+check("gamepad page: a free button becomes Ctrl at once", cvars.GamePadEmulateCtrl == "PADRSHOULDER" and popup == nil
+    and ctrlRow.text == "Right shoulder" and ns.db.gamepadModifiersBefore ~= nil)
+-- a button with its own action: asked first
+SetBinding("PADLSHOULDER", "CHARADES_TOGGLE")
+altRow.scripts.OnClick(altRow, "LeftButton")
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADLSHOULDER")
+check("gamepad page: a button with an action of its own asks first", popup and popup.name == "CHARADES_GAMEPAD_MODIFIER"
+    and popup.text:find("it still will, and held it also makes the pairs", 1, true) ~= nil and cvars.GamePadEmulateAlt == nil)
+StaticPopupDialogs[popup.name].OnAccept(nil, popup.data); closePopup()
+check("gamepad page: and then it is Alt", cvars.GamePadEmulateAlt == "PADLSHOULDER")
+SetBinding("PADLSHOULDER")
+-- a button that is another modifier moves; that one gets no button
+shiftRow.scripts.OnClick(shiftRow, "LeftButton")
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADRSHOULDER")
+check("gamepad page: taking Ctrl's button for Shift says Ctrl loses it", popup and popup.text:find("Ctrl gets no button", 1, true) ~= nil)
+StaticPopupDialogs[popup.name].OnAccept(nil, popup.data); closePopup()
+check("gamepad page: Shift has it, Ctrl none", cvars.GamePadEmulateShift == "PADRSHOULDER" and cvars.GamePadEmulateCtrl == "NONE")
+-- the wheel on a pair: taking its modifier away asks, and says why
+SetBinding("PADRTRIGGER"); SetBinding("SHIFT-PADRTRIGGER", "CHARADES_WHEEL")
+shiftRow.scripts.OnClick(shiftRow, "RightButton")
+check("gamepad page: no Shift would leave the wheel's pair unpressable: asked", popup and popup.text:find("cannot press it", 1, true) ~= nil)
+closePopup()
+SetBinding("SHIFT-PADRTRIGGER"); SetBinding("PADRTRIGGER", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+-- a game that does not take the change: said, with the command that works
+local realSetCVar = SetCVar
+SetCVar = function() end
+altRow.scripts.OnClick(altRow, "LeftButton")
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADDUP")
+local statusText
+for _, w in ipairs(all) do if type(w.text) == "string" and w.text:find("did not take the change", 1, true) then statusText = w.text end end
+check("gamepad page: a change the game refuses is said, with /console", statusText ~= nil and statusText:find("/console GamePadEmulateAlt PADDUP", 1, true) ~= nil)
+SetCVar = realSetCVar
+-- in combat nothing changes
+inCombat = true
+ctrlRow.scripts.OnClick(ctrlRow, "LeftButton")
+check("gamepad page: not in combat", not padCatcher2.shown)
+inCombat = false
+-- back as they were before the first change
+local restore
+for _, w in ipairs(all) do if rawget(w, "parent") == gamepadPage and w.text == "Restore previous" then restore = w end end
+restore.scripts.OnClick(restore)
+check("gamepad page: Restore previous puts them back", cvars.GamePadEmulateShift == "PADLTRIGGER" and cvars.GamePadEmulateCtrl == "NONE"
+    and cvars.GamePadEmulateAlt == "NONE" and ns.db.gamepadModifiersBefore == nil)
+cvars.GamePadEmulateShift, cvars.GamePadEmulateAlt = nil, nil
 -- the button hints: on by default, a preview with the buttons chosen here
 local hintCheck, preview
 for _, w in ipairs(all) do
@@ -579,15 +715,131 @@ check("gamepad debug: a press is reported", said)
 SlashCmdList.CHARADES("gamepad debug")
 check("gamepad debug: off again", not G.debug and not G.watcher.shown)
 local lines = G.Describe()
+check("gamepad: the diagnosis says what the game does with the wheel's button",
+  table.concat(lines, "\n"):find("PADRTRIGGER does now: CLICK CharadesSecureWheel:WheelPad", 1, true) ~= nil)
 check("gamepad: the diagnosis names the wheel's button", lines[1]:find("no") ~= nil and table.concat(lines, "\n"):find("PADRTRIGGER") ~= nil
   and table.concat(lines, "\n"):find("no gamepad button", 1, true) == nil and table.concat(lines, "\n"):find("(automatic)", 1, true) ~= nil)
 SetBinding("PADRTRIGGER"); SetBinding("BUTTON5", "CHARADES_WHEEL")
 check("gamepad: the diagnosis says when the wheel has no gamepad button", table.concat(G.Describe(), "\n"):find("no gamepad button", 1, true) ~= nil)
 SetBinding("BUTTON5"); SetBinding("PADRTRIGGER", "CHARADES_WHEEL")
 cvars.GamePadEmulateCtrl = "PADRTRIGGER"
-check("gamepad: the diagnosis says when the wheel's button is a modifier", table.concat(G.Describe(), "\n"):find("never reaches a binding", 1, true) ~= nil
+check("gamepad: the diagnosis says when the wheel's button is a modifier", table.concat(G.Describe(), "\n"):find("alone it does not open the wheel", 1, true) ~= nil
   and table.concat(G.Describe(), "\n"):find("Ctrl PADRTRIGGER", 1, true) ~= nil)
 cvars.GamePadEmulateCtrl = nil
+
+-- pairs made by Charades (WoW Forever does not act on the game's gamepad modifiers)
+local Pairs = ns.GamepadPairs
+local function buttonOf(modifier) return ({ SHIFT = "PADLTRIGGER", CTRL = "PADLSHOULDER" })[modifier] end
+check("gamepad pairs: the held modifiers as a binding's start, in the game's order",
+  Pairs.Prefix({ PADLTRIGGER = true }, buttonOf) == "SHIFT-" and Pairs.Prefix({ PADLTRIGGER = true, PADLSHOULDER = true }, buttonOf) == "CTRL-SHIFT-"
+  and Pairs.Prefix({ PAD1 = true }, buttonOf) == "")
+check("gamepad pairs: while the wheel reads the gamepad, no new button is bound",
+  next(Pairs.Wanted({ { prefix = "SHIFT-", button = "PAD1", target = "X" } }, "SHIFT-", { PAD1 = true }, {}, true)) == nil
+  and Pairs.Wanted({ { prefix = "SHIFT-", button = "PAD1", target = "X" } }, "SHIFT-", {}, {}, false).PAD1 == "X")
+local savedPad = C_GamePad
+local padHeld = {}
+C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = function() return 1 end,
+  GetDeviceMappedState = function() return { buttons = padHeld } end,
+  ButtonBindingToIndex = function(button) return ({ PADLTRIGGER = 6, PADRTRIGGER = 7, PAD1 = 0 })[button] end }
+cvars.GamePadEmulateShift = "PADLTRIGGER"
+SetBinding("PADRTRIGGER"); SetBinding("SHIFT-PADRTRIGGER", "CHARADES_WHEEL"); SetBinding("SHIFT-PAD1", "CHARADES_CANCEL")
+ns.UpdateSecureKeys()
+local pairsFrame = CharadesPadPairs
+-- (the combat tests above told only Secure.lua that combat ended; the game tells every frame)
+pairsFrame.scripts.OnEvent(pairsFrame, "PLAYER_REGEN_ENABLED")
+local function down(button) padHeld[({ PADLTRIGGER = 7, PADRTRIGGER = 8, PAD1 = 1 })[button]] = true; pairsFrame.scripts.OnGamePadButtonDown(pairsFrame, button) end
+local function poll(button)
+  padHeld[({ PADLTRIGGER = 7, PADRTRIGGER = 8, PAD1 = 1 })[button]] = nil
+  pairsFrame.scripts.OnUpdate(pairsFrame, 1)
+  clockShift = clockShift + 1000
+  pairsFrame.scripts.OnUpdate(pairsFrame, 1)
+end
+check("gamepad pairs: the frame only watches", pairsFrame.propagate == true and pairsFrame.shown ~= false)
+down("PADRTRIGGER"); poll("PADRTRIGGER")
+check("gamepad pairs: RT alone keeps its own binding", overrides["PADRTRIGGER"] == nil)
+down("PADLTRIGGER")
+check("gamepad pairs: with Shift's button held, RT opens the wheel and A does the pair's command",
+  overrides["PADRTRIGGER"] and overrides["PADRTRIGGER"].name == "CharadesSecureWheel" and overrides["PADRTRIGGER"].button == "WheelPad"
+  and overrides["PAD1"] and overrides["PAD1"].command == "CHARADES_CANCEL")
+down("PADRTRIGGER")
+pairsFrame.scripts.OnGamePadButtonUp(pairsFrame, "PADLTRIGGER"); padHeld[7] = nil
+check("gamepad pairs: Shift let go first, RT stays on the wheel until it is let go", overrides["PADRTRIGGER"] ~= nil and overrides["PAD1"] == nil)
+poll("PADRTRIGGER")
+check("gamepad pairs: a release the gamepad reports (no event) gives RT back", overrides["PADRTRIGGER"] == nil and next(Pairs.Applied()) == nil)
+-- a trigger eased off counts as up for the gamepad a moment early: the binding waits a little
+down("PADLTRIGGER"); down("PADRTRIGGER")
+pairsFrame.scripts.OnGamePadButtonUp(pairsFrame, "PADLTRIGGER"); padHeld[7] = nil
+padHeld[8] = nil; pairsFrame.scripts.OnUpdate(pairsFrame, 1)
+check("gamepad pairs: a release just reported keeps the binding a moment", overrides["PADRTRIGGER"] ~= nil)
+poll("PADRTRIGGER"); poll("PADLTRIGGER")
+-- a button already held is not switched over, the wheel's excepted: the other order opens it
+down("PAD1"); down("PADLTRIGGER")
+check("gamepad pairs: a button held before the modifier keeps its own binding", overrides["PAD1"] == nil)
+poll("PAD1"); poll("PADLTRIGGER")
+down("PADRTRIGGER")
+check("gamepad pairs: RT pressed first does its own thing", overrides["PADRTRIGGER"] == nil and not CharadesWheel.shown)
+down("PADLTRIGGER")
+check("gamepad pairs: Shift's button pressed second opens the wheel, and RT's release goes where its press went",
+  CharadesWheel.shown and G.IsReading() and overrides["PADRTRIGGER"] == nil)
+check("gamepad pairs: while the wheel is open, the other pairs give way to its buttons", overrides["PAD1"] == nil)
+-- RT let go: the gamepad tells the wheel (no secure click comes)
+padHeld[8] = nil
+clockShift = clockShift + 1000; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+clockShift = clockShift + 1000; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("gamepad pairs: letting go of RT closes the wheel opened the other way", not CharadesWheel.shown)
+rest()
+poll("PADRTRIGGER"); poll("PADLTRIGGER")
+check("gamepad pairs: all let go, nothing stays bound", next(Pairs.Applied()) == nil and not CharadesWheel.shown)
+down("PADLTRIGGER")
+secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
+inCombat = true
+check("gamepad pairs: combat takes the pairs away", overrides["PAD1"] == nil
+  and (overrides["PADRTRIGGER"] == nil or overrides["PADRTRIGGER"].owner ~= pairsFrame))
+down("PADLTRIGGER")
+check("gamepad pairs: none in combat", overrides["PAD1"] == nil)
+inCombat = false
+secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
+pairsFrame.scripts.OnEvent(pairsFrame, "PLAYER_REGEN_ENABLED")
+check("gamepad pairs: after combat, the modifier still held makes its pairs again", overrides["PAD1"] and overrides["PAD1"].owner == pairsFrame)
+poll("PADLTRIGGER")
+-- combat starting with the wheel open from a pair: the wheel closing does not bind them again
+down("PADLTRIGGER"); down("PADRTRIGGER"); press()
+check("gamepad pairs: (the wheel is open from the pair)", G.IsReading())
+secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
+inCombat = true
+local leftBound = false
+for _, o in pairs(overrides) do if o.owner == pairsFrame then leftBound = true end end
+check("gamepad pairs: combat starting with the wheel open leaves no pair bound", not leftBound and not CharadesWheel.shown)
+inCombat = false
+-- after combat the pairs frame may hear of it first: the secure targets come back with Secure.lua
+local favoriteBefore = ns.data.favorites[1]
+ns.data.favorites[1] = "Hello there"
+SetBinding("SHIFT-PAD3", "CHARADES_FAV1")
+pairsFrame.scripts.OnEvent(pairsFrame, "PLAYER_REGEN_ENABLED")
+secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
+check("gamepad pairs: after combat a pair of a chat favorite clicks the secure button again",
+  overrides["PAD3"] and overrides["PAD3"].owner == pairsFrame and overrides["PAD3"].name == "CharadesSecureKeys")
+SetBinding("SHIFT-PAD3"); ns.data.favorites[1] = favoriteBefore; ns.UpdateSecureKeys()
+poll("PADRTRIGGER"); poll("PADLTRIGGER")
+check("gamepad pairs: (nothing left bound after)", next(Pairs.Applied()) == nil)
+-- RT just let go (still counted held a moment): Shift's button then does not open the wheel
+down("PADRTRIGGER"); padHeld[8] = nil; pairsFrame.scripts.OnUpdate(pairsFrame, 1)
+down("PADLTRIGGER")
+check("gamepad pairs: a wheel button the gamepad says is up does not open the wheel", not CharadesWheel.shown)
+poll("PADRTRIGGER"); poll("PADLTRIGGER")
+check("gamepad page: making Shift's button Ctrl says the wheel's pair loses it",
+  table.concat(G.ModifierChangeCosts("CTRL", "PADLTRIGGER"), "\n"):find("cannot press it", 1, true) ~= nil)
+-- choosing the wheel's button: a modifier the gamepad says is let go (no release event) does not count
+wheelRow.scripts.OnClick(wheelRow, "LeftButton")
+padHeld[7] = true; padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADLTRIGGER")
+padHeld[7] = nil
+padCatcher2.scripts.OnGamePadButtonDown(padCatcher2, "PADRTRIGGER")
+check("gamepad page: a modifier the gamepad reports let go is no longer held", bindings["PADRTRIGGER"] == "CHARADES_WHEEL"
+  and bindings["SHIFT-PADRTRIGGER"] == nil)
+check("gamepad page: binding what is already bound says nothing old", ns.BindGamepadKey("CHARADES_WHEEL", "PADRTRIGGER") == "")
+SetBinding("PADRTRIGGER")
+SetBinding("SHIFT-PADRTRIGGER"); SetBinding("SHIFT-PAD1"); cvars.GamePadEmulateShift = nil
+C_GamePad = savedPad
 
 SetBinding("PADRTRIGGER"); ns.UpdateSecureKeys()
 ns.data.categories, ns.data.favorites = savedCategories, savedFavorites

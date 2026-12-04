@@ -99,6 +99,8 @@ CharacterMicroButton = nil
 CanShowAchievementUI = function() return false end
 check("shortcuts: a window the game does not allow is not offered", not S.IsAvailable("achievements")
     and S.ListText():find("achievements", 1, true) == nil)
+check("shortcuts: the defaults keep it (the game may not know yet when they are built)",
+    S.KeepDefaultItem({ action = "/charades open achievements" }))
 CanShowAchievementUI = function() return true end
 check("shortcuts: when it allows it, it is", S.IsAvailable("achievements"))
 CanShowAchievementUI = nil

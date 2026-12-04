@@ -168,8 +168,9 @@ local function Allowed(window)
 end
 
 -- The first way to open the window that this client has, or nil
-local function WayFor(window)
-    if not Allowed(window) or (window.notIn and window.notIn[ns.Flavor()]) then
+-- (anyTime: without the check of the moment, window.allowed)
+local function WayFor(window, anyTime)
+    if (not anyTime and not Allowed(window)) or (window.notIn and window.notIn[ns.Flavor()]) then
         return nil
     end
     for _, way in ipairs(window.ways) do
@@ -312,9 +313,13 @@ function S.AvailableWindows()
 end
 
 -- A built-in item that opens a window this client does not have stays out of the defaults
+-- The default data is built when the addon loads, which may be before the game can say
+-- whether a window is allowed (CanShowAchievementUI may wait for the achievement list): only
+-- what never changes counts here, and opening it says the rest
 function S.KeepDefaultItem(item)
     local id = S.FromStep(item.action)
-    return id == nil or S.IsAvailable(id)
+    local window = id and S.Find(id)
+    return id == nil or (window ~= nil and WayFor(window, true) ~= nil)
 end
 
 -- If the game blocks a window after all (the check above missed it), say what happened in plain

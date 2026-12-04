@@ -78,7 +78,7 @@ function ns.CreateSecureButton(name, decide, finish, onPress)
         end
         local failed = self.token and sentToken ~= self.token
         if failed then
-            ns.Print("the game did not send the chat text; it waits in the sequence panel.")
+            ns.Print("the game did not run the step (chat text or a window); it waits in the sequence panel.")
         end
         local secureVariant
         if plan.run and plan.continue then
@@ -264,6 +264,16 @@ function ns.UpdateSecureKeys()
         SetOverrideBindingClick(keys, false, key, buttonName, clickButton)
     end
     appliedKeys = wanted
+    -- The gamepad pairs bind the same targets (after combat this may run after their refresh)
+    if ns.GamepadPairs then
+        ns.GamepadPairs.Refresh()
+    end
+end
+
+-- What Charades points a key at now ("CharadesSecureWheel:WheelPad"), or nil: then the key
+-- does its normal binding (GamepadPairs.lua binds pairs the same way)
+function ns.SecureKeyTarget(key)
+    return appliedKeys[key]
 end
 
 local function CreateKeys()

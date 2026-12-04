@@ -48,6 +48,9 @@ local function KeyText(key)
 end
 
 local function SetStatus(message, isError)
+    if not page then
+        return
+    end
     page.status:SetText(message or "")
     if isError then
         page.status:SetTextColor(1, 0.35, 0.35)
@@ -56,21 +59,54 @@ local function SetStatus(message, isError)
     end
 end
 
+-- The modifiers held now: the keyboard's, and the gamepad buttons the game uses as them (which
+-- the game does not report while a capture frame takes the gamepad, see Gamepad.lua)
 local function ModifierPrefix()
+    local G = ns.Gamepad
     local prefix = ""
-    if IsAltKeyDown() then
+    if IsAltKeyDown() or G.ModifierHeld("ALT") then
         prefix = prefix .. "ALT-"
     end
-    if IsControlKeyDown() then
+    if IsControlKeyDown() or G.ModifierHeld("CTRL") then
         prefix = prefix .. "CTRL-"
     end
-    if IsShiftKeyDown() then
+    if IsShiftKeyDown() or G.ModifierHeld("SHIFT") then
         prefix = prefix .. "SHIFT-"
     end
     if IsMetaKeyDown and IsMetaKeyDown() then
         prefix = prefix .. "META-"
     end
     return prefix
+end
+
+-- The keys of command by slot (Key 1, Key 2). The game does not always list an action's keys in
+-- the order they were bound, so the page remembers which key it put in which slot (Key 2 may be
+-- set with Key 1 empty); a key bound elsewhere (the game's Keybindings screen) fills the first
+-- free slot.
+local function SlotKeys(command)
+    local bound = { GetBindingKey(command) }
+    local remembered = ns.db and ns.db.keySlots and ns.db.keySlots[command] or {}
+    local slots = {}
+    for slot = 1, SLOTS do
+        for index, key in ipairs(bound) do
+            if key == remembered[slot] then
+                slots[slot] = key
+                table.remove(bound, index)
+                break
+            end
+        end
+    end
+    for slot = 1, SLOTS do
+        if not slots[slot] then
+            slots[slot] = table.remove(bound, 1)
+        end
+    end
+    return slots
+end
+
+local function RememberSlots(command, slots)
+    ns.db.keySlots = ns.db.keySlots or {}
+    ns.db.keySlots[command] = { slots[1], slots[2] }
 end
 
 local function RefreshRows()
@@ -80,7 +116,7 @@ local function RefreshRows()
     ns.UpdateBindingNames()
     for _, row in ipairs(rows) do
         row.label:SetText(BindingName(row.command))
-        local keys = { GetBindingKey(row.command) }
+        local keys = SlotKeys(row.command)
         for slot, button in ipairs(row.buttons) do
             if capturing == button then
                 button:SetText("Waiting for a key...")
@@ -124,7 +160,7 @@ local function ApplyKey(command, slot, key)
         return
     end
     local previous = GetBindingAction(key)
-    local keys = { GetBindingKey(command) }
+    local keys = SlotKeys(command)
     if keys[slot] == key then
         StopCapture()
         return
@@ -144,6 +180,7 @@ local function ApplyKey(command, slot, key)
     end
     -- The key leaves the action it had before (SetBinding takes it over)
     BindInOrder(command, ordered)
+    RememberSlots(command, keys)
     Save()
     if previous and previous ~= "" and previous ~= command then
         SetStatus(KeyText(key) .. " was bound to \"" .. BindingName(previous) .. "\"; it now belongs to \"" .. BindingName(command) .. "\".")
@@ -152,6 +189,67 @@ local function ApplyKey(command, slot, key)
     end
     StopCapture()
 end
+
+-- Only this slot's key; the other stays in its slot
+local function RemoveSlot(command, slot)
+    local keys = SlotKeys(command)
+    local key = keys[slot]
+    if key then
+        SetBinding(key)
+        keys[slot] = nil
+        RememberSlots(command, keys)
+        Save()
+        SetStatus(KeyText(key) .. " removed from \"" .. BindingName(command) .. "\".")
+    end
+    RefreshRows()
+    return key
+end
+
+-- For the Gamepad page, which sets the wheel's gamepad button (or pair) too: the slot of the
+-- action's gamepad key, else a free one, else Key 2. Returns what the Key Bindings page says.
+local function GamepadSlot(command)
+    local keys = SlotKeys(command)
+    for slot = 1, SLOTS do
+        if keys[slot] and ns.Gamepad.PadButton(keys[slot]) then
+            return slot, keys[slot]
+        end
+    end
+    for slot = 1, SLOTS do
+        if not keys[slot] then
+            return slot
+        end
+    end
+    return SLOTS
+end
+
+-- (The page's last message is cleared first: when nothing changes, it says nothing new.)
+function ns.BindGamepadKey(command, key)
+    if page then
+        page.status:SetText("")
+    end
+    ApplyKey(command, (GamepadSlot(command)), key)
+    return page and page.status:GetText() or ""
+end
+
+-- The action's gamepad key (the one the Gamepad page shows), or nil
+function ns.GamepadKeyOf(command)
+    local _, key = GamepadSlot(command)
+    return key
+end
+
+-- Takes the action's gamepad key away; returns what the Key Bindings page says
+function ns.UnbindGamepadKey(command)
+    local slot, key = GamepadSlot(command)
+    if page then
+        page.status:SetText("")
+    end
+    if key and not InCombatLockdown() then
+        RemoveSlot(command, slot)
+    end
+    return page and page.status:GetText() or ""
+end
+
+ns.ModifierPrefix = ModifierPrefix
 
 -- The capture happens on a separate top-level frame: inside the Options panel the key
 -- presses are taken by the panel itself (or a focused edit box) and never reach a row button.
@@ -178,11 +276,23 @@ local function CreateCatcher()
     catcher.title:SetFontObject(ns.fonts.title)
     catcher.title:SetPoint("TOP", 0, -20)
 
-    local hint = box:CreateFontString(nil, "OVERLAY")
-    hint:SetFontObject(ns.fonts.buttonHighlight)
-    hint:SetPoint("TOP", 0, -50)
-    hint:SetWidth(380)
-    hint:SetText("Press a key, key combination or gamepad button.\nEsc or a left/right click cancels.")
+    catcher.hint = box:CreateFontString(nil, "OVERLAY")
+    catcher.hint:SetFontObject(ns.fonts.buttonHighlight)
+    catcher.hint:SetPoint("TOP", 0, -50)
+    catcher.hint:SetWidth(380)
+
+    -- A gamepad button the game's gamepad options use as Shift, Ctrl or Alt never reaches a
+    -- binding alone: the page says so and waits for the button pressed with it
+    local function ModifierHeld(button)
+        for _, modifier in ipairs({ "SHIFT", "CTRL", "ALT" }) do
+            if ns.Gamepad.ModifierButton(modifier) == button then
+                catcher.hint:SetText(ns.Gamepad.ButtonName(button) .. " is " .. string.sub(modifier, 1, 1) .. string.lower(string.sub(modifier, 2))
+                    .. " for the gamepad (Gamepad page): it is not bound alone.\nKeep holding it and press another button.")
+                return true
+            end
+        end
+        return false
+    end
 
     catcher:SetScript("OnKeyDown", function(self, key)
         if not capturing then
@@ -192,7 +302,11 @@ local function CreateCatcher()
             StopCapture()
             return
         end
-        if IGNORED_KEYS[key] then
+        -- Some clients send gamepad buttons as keys: noted like the gamepad's own events
+        if ns.Gamepad.PadButton(key) == key then
+            ns.Gamepad.NoteButton(key, true)
+        end
+        if IGNORED_KEYS[key] or ModifierHeld(key) then
             return
         end
         ApplyKey(capturing.command, capturing.slot, ModifierPrefix() .. key)
@@ -201,11 +315,17 @@ local function CreateCatcher()
     if catcher.EnableGamePadButton then
         catcher:EnableGamePadButton(true)
         catcher:SetScript("OnGamePadButtonDown", function(self, button)
+            ns.Gamepad.NoteButton(button, true)
             -- A gamepad button set as Shift, Ctrl or Alt waits for the button it modifies
-            if capturing and not ns.Gamepad.IsModifierButton(button) then
+            if capturing and not ModifierHeld(button) then
                 ApplyKey(capturing.command, capturing.slot, ModifierPrefix() .. button)
             end
         end)
+        catcher:SetScript("OnGamePadButtonUp", function(self, button)
+            ns.Gamepad.NoteButton(button, false)
+        end)
+        -- Presses before the frame showed never reached it: start from nothing held
+        catcher:SetScript("OnShow", ns.Gamepad.ForgetButtons)
     end
     catcher:SetScript("OnMouseDown", function(self, mouseButton)
         if not capturing then
@@ -239,6 +359,7 @@ local function StartCapture(button)
     end
     capturing = button
     catcher.title:SetText(BindingName(button.command) .. " (Key " .. button.slot .. ")")
+    catcher.hint:SetText("Press a key, key combination or gamepad button.\nEsc or a left/right click cancels.")
     catcher:Show()
     catcher:SetPropagateKeyboardInput(false)
     SetStatus("")
@@ -264,14 +385,7 @@ local function CreateKeyButton(row, slot, y)
                 SetStatus("Key bindings cannot be changed in combat.", true)
                 return
             end
-            -- Only this slot's key; the other stays (a Key 2 alone becomes Key 1, as in the game)
-            local key = select(slot, GetBindingKey(command))
-            if key then
-                SetBinding(key)
-                Save()
-                SetStatus(KeyText(key) .. " removed from \"" .. BindingName(command) .. "\".")
-            end
-            RefreshRows()
+            RemoveSlot(command, slot)
             return
         end
         StartCapture(self)

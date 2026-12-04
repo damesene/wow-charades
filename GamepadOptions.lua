@@ -1,18 +1,23 @@
 local _, ns = ...
 
 -- "Gamepad" page under Options > AddOns > Charades: how the wheel works with a gamepad. The
--- page is always there; without a gamepad in use it says the settings wait for one. The wheel
--- button itself is bound on the Key Bindings page, like every other binding.
+-- page is always there; without a gamepad in use it says the settings wait for one. Its rows
+-- wait for a gamepad button on a full-screen frame: the wheel's button (or pair, the same
+-- binding as on the Key Bindings page), enter and back, and the game's own gamepad modifiers
+-- (Shift, Ctrl, Alt), which count for all of WoW.
 
 local G = ns.Gamepad
 local page
 local warning
 local conflict
+local status -- what the last change did
+local restoreButton
 local captureButtons = {}
-local capturing -- the button waiting for a gamepad button press
+local capturing -- { row, kind, key }: the row waiting for a gamepad button press
 local hintPreview -- the button hints as they would show, with the buttons chosen here
 
-local LEFT = 16
+local LEFT, RIGHT = 16, 330
+local ROW_BUTTON_WIDTH = 180
 
 local function Refresh()
     warning:SetShown(not G.IsActive())
@@ -24,15 +29,23 @@ local function Refresh()
     for _, button in ipairs(captureButtons) do
         button:Refresh()
     end
+    restoreButton:SetEnabled(G.CanRestoreModifiers())
     local enter, back = G.EnterButton(), G.BackButton()
     local wheelButtons = G.WheelButtons()
+    local wheelKey = ns.GamepadKeyOf("CHARADES_WHEEL")
     local problem
     if enter == back then
         problem = "Enter and back are the same button: it works as enter only."
     elseif wheelButtons[enter] or wheelButtons[back] then
         problem = "The wheel is bound to the same button as enter or back: that button only opens the wheel."
     elseif G.IsModifierButton(enter) or G.IsModifierButton(back) then
-        problem = "The game uses the enter or back button as Shift, Ctrl or Alt (gamepad options): choose another one."
+        problem = "Enter or back is one of the game's gamepad modifiers (right): choose another one."
+    elseif wheelKey and G.IsModifierButton(G.PadButton(wheelKey)) then
+        problem = "The wheel's button is one of the gamepad modifiers (right): alone it does not open the wheel. Choose another one or a pair."
+    elseif G.MissingWheelModifier() then
+        local modifier, key = G.MissingWheelModifier()
+        problem = "The wheel is bound to " .. key .. ", but no gamepad button is " .. G.ModifierTitle(modifier)
+            .. " (right): the gamepad cannot press it."
     end
     conflict:SetText(problem or "")
     conflict:SetShown(problem ~= nil)
@@ -43,7 +56,17 @@ local function Refresh()
     hintPreview:SetAlpha(ns.db.gamepadHints ~= false and 1 or 0.4)
 end
 
+local function SetStatus(text, isError)
+    status:SetText(text or "")
+    if isError then
+        status:SetTextColor(1, 0.35, 0.35)
+    else
+        status:SetTextColor(0.5, 1, 0.5)
+    end
+end
+
 local catcher -- full-screen frame that receives the gamepad button
+local WAIT_HINT = "Press a gamepad button.\nEsc or a click cancels."
 
 local function StopCapture()
     if not capturing then
@@ -54,13 +77,69 @@ local function StopCapture()
     Refresh()
 end
 
--- A button set as Shift, Ctrl or Alt in the game's options is no choice here: the wheel would
--- not see it pressed alone
-local function Take(pressed)
-    if capturing and not G.IsModifierButton(pressed) then
-        ns.db[capturing.key] = pressed
-        StopCapture()
+-- Changes one of the game's modifiers, after a question when it costs something
+StaticPopupDialogs["CHARADES_GAMEPAD_MODIFIER"] = {
+    text = "%s",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = function(_, data)
+        data.apply()
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+local function ChangeModifier(modifier, button)
+    local function Apply()
+        local ok, why = G.SetModifier(modifier, button)
+        if ok then
+            SetStatus(G.ModifierTitle(modifier) .. " is now " .. (button and G.ButtonName(button) or "no button") .. ".")
+        else
+            SetStatus(why, true)
+        end
+        if page:IsShown() then
+            Refresh()
+        end
     end
+    local costs = G.ModifierChangeCosts(modifier, button)
+    if #costs == 0 then
+        Apply()
+        return
+    end
+    StaticPopup_Show("CHARADES_GAMEPAD_MODIFIER", "Make " .. (button and G.ButtonName(button) or "no button") .. " the game's "
+        .. G.ModifierTitle(modifier) .. "?\n\n" .. table.concat(costs, "\n"), nil, { apply = Apply })
+end
+
+-- A pressed gamepad button for the row waiting. Enter and back are plain buttons; the wheel's
+-- may be a pair (a modifier held, then another button); a modifier row takes any button.
+local function Take(pressed)
+    if not capturing then
+        return
+    end
+    local kind, key = capturing.kind, capturing.key
+    local modifier = G.ModifierOf(pressed)
+    if kind == "modifier" then
+        StopCapture()
+        if G.ModifierButton(key) ~= pressed then
+            ChangeModifier(key, pressed)
+        end
+        return
+    end
+    if modifier then
+        -- Never alone: the game sends it as Shift, Ctrl or Alt, not as a button
+        catcher.hint:SetText(G.ButtonName(pressed) .. " is the game's " .. G.ModifierTitle(modifier)
+            .. (kind == "wheel" and ": keep holding it and press another button for a pair." or ": choose another button."))
+        return
+    end
+    StopCapture()
+    if kind == "wheel" then
+        SetStatus(ns.BindGamepadKey("CHARADES_WHEEL", ns.ModifierPrefix() .. pressed))
+        ns.UpdateSecureKeys()
+    else
+        ns.db[key] = pressed
+    end
+    Refresh()
 end
 
 -- The capture happens on a separate top-level frame, as on the Key Bindings page: inside the
@@ -86,17 +165,22 @@ local function CreateCatcher()
     catcher.title:SetFontObject(ns.fonts.title)
     catcher.title:SetPoint("TOP", 0, -20)
 
-    local hint = box:CreateFontString(nil, "OVERLAY")
-    hint:SetFontObject(ns.fonts.buttonHighlight)
-    hint:SetPoint("TOP", 0, -50)
-    hint:SetWidth(380)
-    hint:SetText("Press a gamepad button.\nEsc or a click cancels.")
+    catcher.hint = box:CreateFontString(nil, "OVERLAY")
+    catcher.hint:SetFontObject(ns.fonts.buttonHighlight)
+    catcher.hint:SetPoint("TOP", 0, -50)
+    catcher.hint:SetWidth(380)
 
     if catcher.EnableGamePadButton then
         catcher:EnableGamePadButton(true)
         catcher:SetScript("OnGamePadButtonDown", function(_, pressed)
+            G.NoteButton(pressed, true)
             Take(pressed)
         end)
+        catcher:SetScript("OnGamePadButtonUp", function(_, released)
+            G.NoteButton(released, false)
+        end)
+        -- Presses before the frame showed never reached it: start from nothing held
+        catcher:SetScript("OnShow", G.ForgetButtons)
     end
     -- Some clients send gamepad buttons as keys ("PADRSHOULDER"): taken the same way. Any other
     -- key ends the waiting (Escape is the one the hint names).
@@ -105,6 +189,7 @@ local function CreateCatcher()
             return
         end
         if G.PadButton(pressed) == pressed then
+            G.NoteButton(pressed, true)
             Take(pressed)
         else
             StopCapture()
@@ -113,9 +198,10 @@ local function CreateCatcher()
     catcher:SetScript("OnMouseDown", StopCapture)
 end
 
-local function StartCapture(row, key, text)
-    -- Taking the keyboard and the gamepad is not allowed in combat
+local function StartCapture(row, kind, key, text)
+    -- Taking the keyboard and the gamepad, and the game's settings, are not for combat
     if InCombatLockdown() then
+        SetStatus("Not in combat.", true)
         return
     end
     if not catcher then
@@ -125,40 +211,61 @@ local function StartCapture(row, key, text)
     if focus then
         focus:ClearFocus()
     end
-    capturing = { row = row, key = key }
+    capturing = { row = row, kind = kind, key = key }
     catcher.title:SetText(text)
+    catcher.hint:SetText(kind == "wheel" and "Press a gamepad button, or hold a modifier (right) and press another.\nEsc or a click cancels."
+        or WAIT_HINT)
     catcher:Show()
     catcher:SetPropagateKeyboardInput(false)
+    SetStatus("")
     Refresh()
 end
 
--- A button showing the gamepad button chosen for setting key: click it, then press a gamepad
--- button; Escape cancels, a right click sets the default again
-local function CreateCaptureRow(widgets, y, text, key, default, tooltipLines)
-    widgets.FieldLabel(LEFT, y, text)
-    local button = widgets.Button(text, 220, nil, tooltipLines)
-    button:SetPoint("TOPLEFT", LEFT + widgets.LABEL_WIDTH + 6, y)
+-- A row with a button showing a gamepad button: click it, then press a gamepad button; Escape
+-- cancels. kind: "button" (setting key, right-click for default), "wheel" (the wheel's binding,
+-- right-click takes it away) or "modifier" (the game's modifier key, right-click: no button).
+-- shown() gives the button's text.
+local function CreateCaptureRow(widgets, x, y, text, kind, key, default, shown, tooltipLines)
+    widgets.FieldLabel(x, y, text)
+    local button = widgets.Button(text, ROW_BUTTON_WIDTH, nil, tooltipLines)
+    button:SetPoint("TOPLEFT", x + widgets.LABEL_WIDTH + 6, y)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     function button.Refresh(self)
         if capturing and capturing.row == self then
             self:SetText("Press a gamepad button...")
-        elseif key == "gamepadEnter" and (ns.db[key] or "AUTO") == "AUTO" then
-            self:SetText(G.ButtonName(G.EnterButton()) .. " (automatic)")
         else
-            self:SetText(G.ButtonName(ns.db[key] or default))
+            self:SetText(shown())
         end
     end
     button:SetScript("OnClick", function(self, mouseButton)
         StopCapture()
         if mouseButton == "RightButton" then
-            ns.db[key] = default
+            if InCombatLockdown() then
+                SetStatus("Not in combat.", true)
+            elseif kind == "button" then
+                ns.db[key] = default
+            elseif kind == "wheel" then
+                SetStatus(ns.UnbindGamepadKey("CHARADES_WHEEL"))
+                ns.UpdateSecureKeys()
+            elseif G.ModifierButton(key) then
+                ChangeModifier(key, nil)
+            end
             Refresh()
             return
         end
-        StartCapture(self, key, text .. " button")
+        StartCapture(self, kind, key, text .. (kind == "modifier" and " (the game's gamepad modifier)" or " button"))
     end)
     table.insert(captureButtons, button)
     return button
+end
+
+local function ButtonText(key, default)
+    return function()
+        if key == "gamepadEnter" and (ns.db[key] or "AUTO") == "AUTO" then
+            return G.ButtonName(G.EnterButton()) .. " (automatic)"
+        end
+        return G.ButtonName(ns.db[key] or default)
+    end
 end
 
 function ns.CreateGamepadPage(parentCategory)
@@ -178,31 +285,38 @@ function ns.CreateGamepadPage(parentCategory)
         warning:SetJustifyH("LEFT")
         warning:SetTextColor(1, 0.5, 0.25)
 
-        -- (the note under the header takes two lines in a narrow column: the rows start below it)
-        widgets.Header(LEFT, -70, "Wheel",
-            "Bind the wheel to a gamepad button on the Key Bindings page. Hold it, point with the stick, let go.")
-        widgets.DropdownRow(LEFT, -120, "Stick", 130, {
+        -- Left: the wheel. (The notes under the headers take two lines: the rows start below.)
+        widgets.Header(LEFT, -70, "Wheel", "Hold the wheel button, point with the stick, let go.")
+        CreateCaptureRow(widgets, LEFT, -120, "Wheel button", "wheel", nil, nil, function()
+            local key = ns.GamepadKeyOf("CHARADES_WHEEL")
+            return key and ns.GamepadHints.ShortName(key) or "|cff888888Not bound|r"
+        end, {
+            "The gamepad button that opens the wheel (the same binding as on the Key Bindings page).",
+            "Click and press a gamepad button. For two buttons together (LT+RT): hold one of the game's gamepad modifiers (right) and press the other.",
+            "Right-click: no gamepad button.",
+        })
+        widgets.DropdownRow(LEFT, -148, "Stick", 130, {
             { key = "RIGHT", text = "Right stick" },
             { key = "LEFT", text = "Left stick" },
         }, function() return ns.db.gamepadStick == "LEFT" and "LEFT" or "RIGHT" end, function(value)
             ns.db.gamepadStick = value
         end, {
             "The stick that points in the wheel. Only its direction counts: push it toward a category or an item.",
-            "While the wheel is open, neither stick moves the character or the camera.",
+            "While the wheel is open, this stick does not move the camera (or the character); the other one does, so you can walk while choosing (not in combat: there neither moves).",
         })
         local zones = {}
-        for percent = 10, 50, 5 do
+        for percent = 5, 50, 5 do
             table.insert(zones, { key = percent, text = percent .. " %" })
         end
-        widgets.DropdownRow(LEFT, -146, "Dead zone", 130, zones, function()
+        widgets.DropdownRow(LEFT, -174, "Dead zone", 130, zones, function()
             return math.floor(G.DeadZone() * 100 / 5 + 0.5) * 5
         end, function(percent)
             ns.db.gamepadDeadZone = percent / 100
         end, {
-            "How far the stick must be pushed before it points at anything.",
+            "How far the stick must be pushed before it points at anything (10 % by default).",
             "Raise it when the wheel picks something with the stick at rest.",
         })
-        widgets.DropdownRow(LEFT, -172, "Direction", 130, ns.GamepadIndicator.Options(), function()
+        widgets.DropdownRow(LEFT, -200, "Direction", 130, ns.GamepadIndicator.Options(), function()
             return ns.GamepadIndicator.Kind() and ns.GamepadIndicator.Kind().key or ns.GamepadIndicator.OFF
         end, function(value)
             ns.db.gamepadIndicator = value
@@ -210,18 +324,49 @@ function ns.CreateGamepadPage(parentCategory)
             "Shows where the stick points in the wheel, round its middle. Only the direction: it does not move further out the more the stick is pushed.",
             "Hidden while the stick rests.",
         })
-        CreateCaptureRow(widgets, -200, "Enter", "gamepadEnter", "AUTO", {
+        CreateCaptureRow(widgets, LEFT, -228, "Enter", "button", "gamepadEnter", "AUTO", ButtonText("gamepadEnter", "AUTO"), {
             "Pointing at a category: shows its items. Pointing at an item (or a category of one action): uses it.",
             "With the stick in the middle: back to the categories.",
-            "Automatic: the trigger the wheel is not bound to.",
+            "Automatic: the trigger the wheel is not bound to (or the next button that is no modifier).",
             "Click and press a gamepad button to change it; right-click for the default.",
         })
-        CreateCaptureRow(widgets, -228, "Back", "gamepadBack", "PAD2", {
+        CreateCaptureRow(widgets, LEFT, -256, "Back", "button", "gamepadBack", "PAD2", ButtonText("gamepadBack", "PAD2"), {
             "From a category's items back to the categories. It never closes the wheel: letting go of the wheel button does.",
             "Click and press a gamepad button to change it; right-click for the default.",
         })
 
-        widgets.Check(LEFT, -258, "Button hints under the wheel", function() return ns.db.gamepadHints ~= false end, function(value)
+        -- Right: the game's own modifiers
+        -- WoW Forever keeps the setting but does not act on it: Charades makes the pairs itself
+        -- (GamepadPairs.lua), so there the rows mean that
+        local forever = ns.Flavor() == "forever"
+        widgets.Header(RIGHT, -70, "Game's gamepad modifiers", forever
+            and "WoW Forever does not use it: Charades makes the pairs (not in combat)."
+            or "The game's own setting: it counts for all of WoW and every character.")
+        for index, modifier in ipairs(G.MODIFIERS) do
+            local title = G.ModifierTitle(modifier)
+            CreateCaptureRow(widgets, RIGHT, -120 - (index - 1) * 28, title, "modifier", modifier, nil, function()
+                local button = G.ModifierButton(modifier)
+                return button and G.ButtonName(button) or "|cff888888None|r"
+            end, {
+                forever and ("The gamepad button Charades uses as " .. title .. " for its pairs (held with another button). The game's other buttons do not change.")
+                    or ("The gamepad button the game uses as " .. title .. ": held, it changes what the other buttons do, and alone it does nothing else."),
+                "Held with another button it makes a pair, for the wheel too (the Wheel button row).",
+                "Click and press a gamepad button; right-click: no button. Before a change that costs something (a button's own action, the wheel's pair) you are asked.",
+            })
+        end
+        restoreButton = widgets.Button("Restore previous", 140, function()
+            if InCombatLockdown() then
+                SetStatus("Not in combat.", true)
+            elseif G.RestoreModifiers() then
+                SetStatus("The game's gamepad modifiers are back as they were.")
+            end
+            Refresh()
+        end, {
+            "Puts Shift, Ctrl and Alt back as they were before the first change here.",
+        })
+        restoreButton:SetPoint("TOPLEFT", RIGHT + widgets.LABEL_WIDTH + 6, -208)
+
+        widgets.Check(LEFT, -290, "Button hints under the wheel", function() return ns.db.gamepadHints ~= false end, function(value)
             ns.db.gamepadHints = value
             Refresh()
         end, {
@@ -229,23 +374,31 @@ function ns.CreateGamepadPage(parentCategory)
             "Handy while learning the wheel; turn it off once you know it.",
         })
         hintPreview = ns.GamepadHints.Create(page)
-        hintPreview:SetPoint("TOPLEFT", LEFT + 26, -286)
+        hintPreview:SetPoint("TOPLEFT", LEFT + 26, -318)
+
+        status = page:CreateFontString(nil, "OVERLAY")
+        status:SetFontObject(ns.fonts.small)
+        status:SetPoint("TOPLEFT", LEFT, -358)
+        status:SetWidth(600)
+        status:SetJustifyH("LEFT")
 
         conflict = page:CreateFontString(nil, "OVERLAY")
         conflict:SetFontObject(ns.fonts.small)
-        conflict:SetPoint("TOPLEFT", LEFT, -326)
+        conflict:SetPoint("TOPLEFT", LEFT, -376)
         conflict:SetWidth(600)
         conflict:SetJustifyH("LEFT")
         conflict:SetTextColor(1, 0.5, 0.25)
 
         local notes = page:CreateFontString(nil, "OVERLAY")
         notes:SetFontObject(ns.fonts.small)
-        notes:SetPoint("TOPLEFT", LEFT, -348)
+        notes:SetPoint("TOPLEFT", LEFT, -398)
         notes:SetWidth(600)
         notes:SetJustifyH("LEFT")
         notes:SetText("Letting go of the wheel button uses what the stick points at, or closes the wheel when it points nowhere. "
             .. "With \"Use an item: Left click\" on the General page, the enter button uses an item and letting go only closes. "
-            .. "In combat, chat text and secure commands wait until combat ends, as with the mouse.")
+            .. "In combat, chat text and secure commands wait until combat ends, as with the mouse.\n\n"
+            .. "Two buttons together (LT+RT): one of them must be one of the game's gamepad modifiers (right). The wheel opens with both "
+            .. "and closes when you let go of the other one; enter and back work with the modifier still held.")
 
         page:SetScript("OnShow", function()
             widgets.Refresh()
