@@ -277,6 +277,11 @@ local function SavePosition()
     ApplyPosition()
 end
 
+-- For the gamepad wheel's button hints, which keep off the panel
+function ns.SequencePanelFrame()
+    return panel
+end
+
 function ns.ResetSequencePanelPosition()
     if not panel then
         return

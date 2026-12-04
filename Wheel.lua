@@ -284,7 +284,8 @@ function pad.CirclePlaces(clocks, band)
     end
     local width, height = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
     local maxX = (width > 0 and width / 2 or 683) - ITEM_WIDTH / 2 - 8
-    local maxY = (height > 0 and height / 2 or 384) - ITEM_HEIGHT / 2 - 8
+    -- (the wheel is moved up by half the room the button hints keep under it)
+    local maxY = (height > 0 and height / 2 or 384) - (pad.hintReserve or 0) / 2 - ITEM_HEIGHT / 2 - 8
     local function Ellipse(rx, ry)
         local points = {}
         for k, clock in ipairs(clocks) do
@@ -818,9 +819,49 @@ function pad.CategoryClocks()
     return clocks
 end
 
+-- The wheel button let go without its release reaching the wheel (the game kept it from the
+-- binding): the gamepad says it is up, so close as letting go would, a moment later in case
+-- the release is only late. Without the secure click, chat text and secure commands wait (and
+-- windows open without the game's button), so for such an action the release gets longer: a
+-- trigger may count as up for the gamepad's state before its binding sees it let go.
+pad.RELEASE_WAIT, pad.SECURE_RELEASE_WAIT = 0.15, 1
+function pad.CheckRelease()
+    if InCombatLockdown() or ns.Gamepad.WheelButtonHeld() ~= false then
+        pad.upSince = nil
+        return false
+    end
+    pad.upSince = pad.upSince or GetTime()
+    local plan = pad.Plan("release")
+    local wait = (plan and plan.run and ns.WantsSecureClick(plan.action)) and pad.SECURE_RELEASE_WAIT or pad.RELEASE_WAIT
+    if GetTime() - pad.upSince < wait then
+        return false
+    end
+    pad.upSince = nil
+    ns.Gamepad.Debug("the release did not come as a click: closing from the gamepad's state")
+    pad.OnButton("release")
+    return true
+end
+
+-- How far from the middle the direction indicator goes: in the ring just inside the hub's
+-- edge; in Boxes as far, unless a category box comes closer
+function pad.IndicatorRadius()
+    if IsRing() then
+        return Ring.HUB_RADIUS - 6
+    end
+    local boxes = {}
+    for index = 1, #sources do
+        local node = nodes[index]
+        if node:IsShown() and node.x then
+            table.insert(boxes, { x = node.x, y = node.y, halfWidth = NODE_WIDTH / 2, halfHeight = NODE_HEIGHT / 2 })
+        end
+    end
+    return ns.GamepadIndicator.ClearRadius(46, boxes, 8, 20)
+end
+
 function pad.Update()
     local x, y, length = ns.Gamepad.StickState()
     local clock = ns.Gamepad.StickClock(x, y, length, ns.Gamepad.DeadZone())
+    ns.GamepadIndicator.Update(wheel.indicator, clock, pad.indicatorRadius)
     if pad.phase == "items" then
         local clocks = {}
         for k = 1, itemCount do
@@ -846,6 +887,21 @@ function pad.Update()
     SelectItem(source and source.direct and nodes[index] or nil)
 end
 
+-- How faint a category is: while the stick picks the items of an open category, the other
+-- categories step back as the items do while it picks a category. nil: as usual.
+function pad.CategoryFade(index)
+    if pad.on and pad.phase == "items" and index ~= openIndex then
+        return pad.PREVIEW_ALPHA
+    end
+    return nil
+end
+
+function pad.FadeCategories()
+    for index = 1, #nodes do
+        nodes[index]:SetAlpha(pad.CategoryFade(index) or 1)
+    end
+end
+
 -- The phase changes: the items of a category, or back to the categories
 function pad.ShowPhase(phase, index)
     pad.phase, pad.item = phase, nil
@@ -856,6 +912,24 @@ function pad.ShowPhase(phase, index)
         pad.pointed = nil
         ShowNothingOpen()
     end
+    pad.FadeCategories()
+    RefreshRing()
+    pad.UpdateHint()
+end
+
+-- What the buttons' rules (ns.Gamepad.Plan) and the button hints read
+function pad.State()
+    local source = pad.pointed and sources[pad.pointed]
+    local selectedLabel = pad.phase == "items" and selectedItem and selectedItem.labelText
+    return {
+        phase = pad.phase,
+        pointed = pad.pointed,
+        pointedAction = source and source.direct or nil,
+        selectedAction = selectedItem and selectedItem.action or nil,
+        confirmClick = ns.db.wheelConfirmClick,
+        pointedTitle = source and source.title or nil,
+        actionLabel = selectedLabel or (source and source.direct and source.entries[1].label) or nil,
+    }
 end
 
 -- The plan for a gamepad button (see ns.Gamepad.Plan)
@@ -863,19 +937,107 @@ function pad.Plan(kind)
     if not pad.on then
         return nil
     end
-    local source = pad.pointed and sources[pad.pointed]
-    return ns.Gamepad.Plan(kind, {
-        phase = pad.phase,
-        pointed = pad.pointed,
-        pointedAction = source and source.direct or nil,
-        selectedAction = selectedItem and selectedItem.action or nil,
-        confirmClick = ns.db.wheelConfirmClick,
-    })
+    return ns.Gamepad.Plan(kind, pad.State())
+end
+
+-- Button hints (GamepadHints.lua) -------------------------------------------------------
+
+-- How far the wheel's content can reach above and below its middle while it is open: the
+-- largest category's items decide, so the hints stay put whichever category is pointed at
+function pad.Extents()
+    local most = 0
+    for _, source in ipairs(sources) do
+        if not source.direct then
+            most = math.max(most, math.min(#source.entries, MAX_ITEMS))
+        end
+    end
+    if IsRing() then
+        local radius = Ring.Size(most, most > 0 and Ring.CircleBand(most) or nil) / 2
+        return radius, -radius
+    end
+    local top, bottom = innerRadius, -innerRadius
+    for index = 1, #sources do
+        local node = nodes[index]
+        if node:IsShown() and node.y then
+            top, bottom = math.max(top, node.y + NODE_HEIGHT / 2), math.min(bottom, node.y - NODE_HEIGHT / 2)
+        end
+    end
+    if most > 0 then
+        local clocks = {}
+        for k = 1, most do
+            clocks[k] = ns.Gamepad.CircleClock(k, most)
+        end
+        for _, place in ipairs(pad.CirclePlaces(clocks)) do
+            top, bottom = math.max(top, place.y + ITEM_HEIGHT / 2), math.min(bottom, place.y - ITEM_HEIGHT / 2)
+        end
+    end
+    return top, bottom
+end
+
+-- The sequence panel, when shown, as a rectangle from the middle of the screen
+local function SequencePanelRect()
+    local panel = ns.SequencePanelFrame and ns.SequencePanelFrame()
+    if not (panel and panel:IsShown() and panel:GetLeft()) then
+        return nil
+    end
+    local scale = panel:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local midX, midY = (UIParent:GetWidth() or 0) / 2, (UIParent:GetHeight() or 0) / 2
+    return { left = panel:GetLeft() * scale - midX, right = panel:GetRight() * scale - midX,
+        bottom = panel:GetBottom() * scale - midY, top = panel:GetTop() * scale - midY }
+end
+
+-- Where the gamepad wheel goes, and the hints under it (or over it, or nowhere when there is
+-- no room without covering the wheel or the sequence panel). Before the phase is shown, the
+-- room for the hints is kept, so the boxes' circle stays above it.
+function pad.PrepareHint()
+    local Hints = ns.GamepadHints
+    pad.hintOn = ns.db.gamepadHints ~= false
+    pad.hintReserve = pad.hintOn and not IsRing() and (Hints.HEIGHT + Hints.GAP + Hints.MARGIN) or 0
+    wheel:ClearAllPoints()
+    wheel:SetPoint("CENTER", UIParent, "CENTER", 0, pad.hintReserve / 2)
+    wheel.hint:Hide()
+end
+
+function pad.PlaceHint()
+    if not pad.hintOn then
+        return
+    end
+    local Hints = ns.GamepadHints
+    local top, bottom = pad.Extents()
+    local placement = Hints.Placement(UIParent:GetHeight() or 768, top, bottom, pad.hintReserve / 2,
+        SequencePanelRect(), Hints.MaxWidth())
+    wheel:ClearAllPoints()
+    wheel:SetPoint("CENTER", UIParent, "CENTER", 0, placement.shift)
+    pad.hintButtons = Hints.Buttons()
+    wheel.hint.shownKey, wheel.hint.stateKey = nil, nil
+    wheel.hint.barTop = placement.barTop -- (for the tests)
+    if placement.shown then
+        wheel.hint:ClearAllPoints()
+        wheel.hint:SetPoint("TOP", UIParent, "CENTER", 0, placement.barTop)
+        wheel.hint:Show()
+        pad.UpdateHint()
+    end
+end
+
+-- Called every frame: the text is worked out again only when what is pointed at changed
+function pad.UpdateHint()
+    if not wheel.hint:IsShown() then
+        return
+    end
+    local key = pad.phase .. ":" .. tostring(pad.pointed) .. ":" .. tostring(selectedItem)
+    if wheel.hint.stateKey ~= key then
+        wheel.hint.stateKey = key
+        ns.GamepadHints.Show(wheel.hint, ns.GamepadHints.Slots(pad.State(), pad.hintButtons))
+    end
 end
 
 local function OnUpdate()
     if pad.on then
+        if pad.CheckRelease() then
+            return
+        end
         pad.Update()
+        pad.UpdateHint()
         return
     end
     if arranging then
@@ -1098,6 +1260,7 @@ local function DecideSecureClick(_, mouseButton)
     if previewing then
         return { close = true }
     end
+    ns.Gamepad.Debug("click up " .. tostring(mouseButton) .. (pad.on and " (gamepad wheel)" or ""))
     if mouseButton == "PadEnter" or mouseButton == "PadBack" then
         if not pad.pressed[mouseButton] then
             return nil
@@ -1583,7 +1746,7 @@ function RefreshRing()
         Ring.PlaceSector(sector, Ring.InnerClock(slot))
         local node = nodeAt[slot]
         if node then
-            Ring.PaintSector(sector, Ring.Look(node.style, NodeActive(node), node.opensFurther))
+            Ring.PaintSector(sector, Ring.Look(node.style, NodeActive(node), node.opensFurther), pad.CategoryFade(node.index))
         else
             Ring.PaintSector(sector, Ring.EmptyLook())
         end
@@ -1889,22 +2052,30 @@ local function OpenWheel(fromPad)
     ApplyWheelStyle()
     arranging = false
     wheel.arrangeBar:Hide()
+    wheel.hint:Hide()
     hoverNode, lastTime, stillSince = nil, nil, nil
     pad.on, pad.phase, pad.pointed, pad.item, pad.pressed, pad.placeCache = false, "categories", nil, nil, {}, {}
+    pad.upSince = nil
     pad.on = fromPad and ns.Gamepad.StartReading(pad.OnButton) or false
+    pad.FadeCategories()
     BuildSources()
     ApplyLayout()
 
     if pad.on then
-        -- In the middle of the screen (the cursor means nothing to a gamepad), on Favorites'
-        -- items when it opens on Favorites, else on the categories
-        wheel:ClearAllPoints()
-        wheel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        -- In the middle of the screen (the cursor means nothing to a gamepad; a little higher
+        -- with the button hints under it), on Favorites' items when it opens on Favorites, else
+        -- on the categories
+        pad.PrepareHint()
+        -- The name in the middle keeps inside the circle the direction indicator goes round
+        pad.indicatorRadius = pad.IndicatorRadius()
+        wheel.center:SetWidth(2 * (pad.indicatorRadius - 9))
+        wheel.center:SetWordWrap(true)
         if OpensOnFavorites() and layout.hasFavorites then
             pad.ShowPhase("items", 1)
         else
             pad.ShowPhase("categories")
         end
+        pad.PlaceHint()
         -- Arranging and the options are for the mouse
         wheel.arrangeIcon:Hide()
         wheel.settingsIcon:Hide()
@@ -2095,6 +2266,10 @@ function ns.CreateWheel()
     wheel:SetScript("OnHide", function()
         ns.Gamepad.StopReading()
         pad.on = false
+        pad.FadeCategories()
+        -- (the preview and Arrange in wheel show the wheel without OpenWheel)
+        wheel.hint:Hide()
+        ns.GamepadIndicator.Hide(wheel.indicator)
         catcher:Hide()
         ReleaseSecureCatcher()
         if arranging then
@@ -2133,6 +2308,11 @@ function ns.CreateWheel()
     center:SetFontObject(ns.fonts.wheelCenter)
     center:SetPoint("CENTER")
     wheel.center = center
+    -- The gamepad's button hints, shown by pad.PlaceHint
+    wheel.hint = ns.GamepadHints.Create(wheel)
+    wheel.hint:Hide()
+    -- The gamepad's direction indicator, moved by pad.Update
+    wheel.indicator = ns.GamepadIndicator.Create(wheel)
 
     local arrangeIcon = wheel:CreateTexture(nil, "OVERLAY")
     arrangeIcon:SetSize(ARRANGE_ICON_SIZE, ARRANGE_ICON_SIZE)
@@ -2247,6 +2427,7 @@ function ns.CreateWheel()
 
     secureCatcher = ns.CreateSecureButton("CharadesSecureWheel", DecideSecureClick, FinishSecureClick,
         function(_, mouseButton)
+            ns.Gamepad.Debug("click down " .. tostring(mouseButton))
             -- Pressing the wheel key opens the wheel; key repeat does not reopen it
             if (mouseButton == "WheelKey" or mouseButton == "WheelPad") and not wheel:IsShown() then
                 Charades_Wheel("down", mouseButton == "WheelPad")

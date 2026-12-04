@@ -21,6 +21,8 @@ Actions.lua
 Secure.lua
 Panel.lua
 Gamepad.lua
+GamepadHints.lua
+GamepadIndicator.lua
 WheelRing.lua
 Wheel.lua
 SequencePanel.lua

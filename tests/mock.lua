@@ -16,6 +16,7 @@ local function Widget(name)
       if k == "GetFrameLevel" then return 5 end
       if k == "GetFrameStrata" then return "MEDIUM" end
       if k == "GetScript" then return self.scripts[a[1]] end
+      if k == "SetPropagateKeyboardInput" then rawset(self, "propagate", a[1]); return end
       if k == "RegisterEvent" then rawset(self, "events", rawget(self, "events") or {}); self.events[a[1]] = true; return end
       if k == "Show" then self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end return end
       if k == "Hide" then self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end return end
@@ -29,6 +30,7 @@ local function Widget(name)
       if k == "GetChecked" then return self.checked end
       if k == "SetEnabled" then self.enabled = a[1]; return end
       if k == "SetAlpha" then rawset(self, "alpha", a[1]); return end
+      if k == "SetFrameStrata" then rawset(self, "strata", a[1]); return end
       if k == "GetParent" then return rawget(self, "parent") end
       if k == "SetSize" then rawset(self, "w", a[1]); rawset(self, "h", a[2]); return end
       if k == "SetWidth" then rawset(self, "w", a[1]); return end
