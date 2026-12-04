@@ -12,82 +12,104 @@ local addonName, ns = ...
 local S = {}
 ns.Shortcuts = S
 
+-- icon: one of the game's own icons (Interface\Icons), so it looks like the rest of the game.
 -- call: the function, a global or "Table.Function". args: what it gets. needs: a frame the call
 -- opens, which must exist (some functions are shared, the panels are not). addon: the game's
 -- load on demand addon that brings the function. frames: what the window is, for the combat
 -- check. protected: the game protects it in combat, for when none of its frames is loaded yet
--- (loading it in combat would not work either).
+-- (loading it in combat would not work either). allowed: the game's own check whether the
+-- window may show (a client may have its functions and data, but not the window on its
+-- servers: there the call does nothing). notIn: clients (ns.Flavor) where the window is not,
+-- though nothing in the game says so (WoW Forever has everything for achievements, but its
+-- call opens nothing). clicks: the game's own buttons that open the
+-- window (the micro menu), tried in order; see S.ClickLine.
 S.WINDOWS = {
-    { id = "character", name = "Character", icon = "@shield", frames = { "CharacterFrame" },
+    { id = "character", name = "Character", icon = "inv_misc_head_human_01", frames = { "CharacterFrame" },
+        clicks = { "CharacterMicroButton" },
         ways = { { call = "ToggleCharacter", args = { "PaperDollFrame" }, needs = "PaperDollFrame" } } },
-    { id = "reputation", name = "Reputation", icon = "@handshake", frames = { "CharacterFrame" },
+    { id = "reputation", name = "Reputation", icon = "inv_scroll_08", frames = { "CharacterFrame" },
         ways = { { call = "ToggleCharacter", args = { "ReputationFrame" }, needs = "ReputationFrame" } } },
-    { id = "currency", name = "Currency", icon = "@coins", frames = { "CharacterFrame" },
+    { id = "currency", name = "Currency", icon = "inv_misc_coin_01", frames = { "CharacterFrame" },
         ways = { { call = "ToggleCharacter", args = { "TokenFrame" }, needs = "TokenFrame" } } },
-    { id = "skills", name = "Skills", icon = "@pickaxe", frames = { "CharacterFrame" },
+    { id = "skills", name = "Skills", icon = "inv_misc_book_11", frames = { "CharacterFrame" },
         ways = { { call = "ToggleCharacter", args = { "SkillFrame" }, needs = "SkillFrame" } } },
-    { id = "honor", name = "Honor", icon = "@medal", frames = { "CharacterFrame" },
+    { id = "honor", name = "Honor", icon = "inv_bannerpvp_02", frames = { "CharacterFrame" },
         ways = { { call = "ToggleCharacter", args = { "HonorFrame" }, needs = "HonorFrame" } } },
-    { id = "spellbook", name = "Spellbook", icon = "@book", protected = true,
+    { id = "spellbook", name = "Spellbook", icon = "inv_misc_book_09", protected = true,
         frames = { "PlayerSpellsFrame", "SpellBookFrame" },
+        clicks = { "SpellbookMicroButton" },
         ways = {
             { call = "PlayerSpellsUtil.ToggleSpellBookFrame" },
             { call = "ToggleSpellBook", args = { "spell" }, needs = "SpellBookFrame" },
         } },
-    { id = "talents", name = "Talents", icon = "@star", protected = true,
+    { id = "talents", name = "Talents", icon = "ability_marksmanship", protected = true,
         frames = { "PlayerSpellsFrame", "ClassTalentFrame", "PlayerTalentFrame", "TalentFrame" },
+        clicks = { "PlayerSpellsMicroButton", "TalentMicroButton" },
         ways = {
             { call = "PlayerSpellsUtil.ToggleClassTalentOrSpecFrame" },
             { call = "ToggleTalentFrame" },
         } },
-    { id = "professions", name = "Professions", icon = "@hammer", frames = { "ProfessionsBookFrame" },
+    { id = "professions", name = "Professions", icon = "trade_blacksmithing", frames = { "ProfessionsBookFrame" },
+        clicks = { "ProfessionMicroButton" },
         ways = { { call = "ToggleProfessionsBook" } } },
-    { id = "map", name = "Map", icon = "@map", frames = { "WorldMapFrame" },
+    { id = "map", name = "Map", icon = "inv_misc_map_01", frames = { "WorldMapFrame" },
+        clicks = { "MiniMapWorldMapButton" },
         ways = { { call = "ToggleWorldMap" } } },
-    { id = "quests", name = "Quest log", icon = "@scroll", frames = { "QuestLogFrame", "WorldMapFrame" },
+    { id = "quests", name = "Quest log", icon = "inv_misc_note_01", frames = { "QuestLogFrame", "WorldMapFrame" },
+        clicks = { "QuestLogMicroButton" },
         ways = { { call = "ToggleQuestLog" } } },
-    { id = "bags", name = "Bags", icon = "@backpack", frames = { "ContainerFrameCombinedBags", "ContainerFrame1" },
+    { id = "bags", name = "Bags", icon = "inv_misc_bag_08", frames = { "ContainerFrameCombinedBags", "ContainerFrame1" },
         ways = { { call = "ToggleAllBags" } } },
-    { id = "groupfinder", name = "Group finder", icon = "@crowd",
+    { id = "groupfinder", name = "Group finder", icon = "inv_misc_groupneedmore",
         frames = { "PVEFrame", "LFGParentFrame", "LFDParentFrame" },
+        clicks = { "LFDMicroButton", "LFGMicroButton" },
         ways = {
             { call = "PVEFrame_ToggleFrame" },
             { call = "ToggleLFGParentFrame" },
             { call = "ToggleLFDParentFrame" },
         } },
-    { id = "pvp", name = "PvP", icon = "@duel", frames = { "PVPUIFrame", "PVPFrame", "PVPParentFrame" },
+    { id = "pvp", name = "PvP", icon = "inv_bannerpvp_01", frames = { "PVPUIFrame", "PVPFrame", "PVPParentFrame" },
+        clicks = { "PVPMicroButton" },
         ways = { { call = "TogglePVPUI" }, { call = "TogglePVPFrame" } } },
-    { id = "achievements", name = "Achievements", icon = "@award", frames = { "AchievementFrame" },
+    { id = "achievements", name = "Achievements", icon = "inv_misc_head_dragon_01", frames = { "AchievementFrame" },
+        allowed = "CanShowAchievementUI", notIn = { forever = true },
+        clicks = { "AchievementMicroButton" },
         ways = { { call = "ToggleAchievementFrame" } } },
-    { id = "collections", name = "Collections", icon = "@paw", protected = true, frames = { "CollectionsJournal" },
+    { id = "collections", name = "Collections", icon = "ability_mount_ridinghorse", protected = true, frames = { "CollectionsJournal" },
+        clicks = { "CollectionsMicroButton" },
         ways = { { call = "ToggleCollectionsJournal" } } },
-    { id = "mounts", name = "Mounts", icon = "@footprints", protected = true, frames = { "CollectionsJournal" },
+    { id = "mounts", name = "Mounts", icon = "ability_mount_whitetiger", protected = true, frames = { "CollectionsJournal" },
         ways = { { call = "ToggleCollectionsJournal", args = { 1 } } } },
-    { id = "pets", name = "Pets", icon = "@rabbit", protected = true, frames = { "CollectionsJournal" },
+    { id = "pets", name = "Pets", icon = "inv_box_petcarrier_01", protected = true, frames = { "CollectionsJournal" },
         ways = { { call = "ToggleCollectionsJournal", args = { 2 } } } },
-    { id = "toys", name = "Toys", icon = "@game", protected = true, frames = { "CollectionsJournal" },
+    { id = "toys", name = "Toys", icon = "inv_misc_toy_01", protected = true, frames = { "CollectionsJournal" },
         ways = { { call = "ToggleCollectionsJournal", args = { 3 } } } },
-    { id = "heirlooms", name = "Heirlooms", icon = "@crown", protected = true, frames = { "CollectionsJournal" },
+    { id = "heirlooms", name = "Heirlooms", icon = "inv_jewelry_talisman_08", protected = true, frames = { "CollectionsJournal" },
         ways = { { call = "ToggleCollectionsJournal", args = { 4 } } } },
-    { id = "appearances", name = "Appearances", icon = "@glasses", protected = true, frames = { "CollectionsJournal" },
+    { id = "appearances", name = "Appearances", icon = "inv_chest_cloth_17", protected = true, frames = { "CollectionsJournal" },
         ways = { { call = "ToggleCollectionsJournal", args = { 5 } } } },
-    { id = "journal", name = "Adventure guide", icon = "@journal", frames = { "EncounterJournal" },
+    { id = "journal", name = "Adventure guide", icon = "inv_misc_book_07", frames = { "EncounterJournal" },
+        clicks = { "EJMicroButton" },
         ways = { { call = "ToggleEncounterJournal" } } },
-    { id = "friends", name = "Friends", icon = "@friends", frames = { "FriendsFrame" },
+    { id = "friends", name = "Friends", icon = "inv_letter_15", frames = { "FriendsFrame" },
+        clicks = { "SocialsMicroButton" },
         ways = { { call = "ToggleFriendsFrame" } } },
-    { id = "guild", name = "Guild", icon = "@castle", frames = { "CommunitiesFrame", "GuildFrame" },
+    { id = "guild", name = "Guild", icon = "inv_shirt_guildtabard_01", frames = { "CommunitiesFrame", "GuildFrame" },
+        clicks = { "GuildMicroButton" },
         ways = { { call = "ToggleGuildFrame" } } },
-    { id = "communities", name = "Communities", icon = "@chat", frames = { "CommunitiesFrame" },
+    { id = "communities", name = "Communities", icon = "spell_holy_prayerofspirit", frames = { "CommunitiesFrame" },
         ways = { { call = "ToggleCommunitiesFrame" } } },
-    { id = "raid", name = "Raid", icon = "@group", frames = { "RaidFrame", "FriendsFrame" },
+    { id = "raid", name = "Raid", icon = "ability_warrior_rallyingcry", frames = { "RaidFrame", "FriendsFrame" },
         ways = { { call = "ToggleRaidFrame" } } },
-    { id = "calendar", name = "Calendar", icon = "@pin", frames = { "CalendarFrame" },
+    { id = "calendar", name = "Calendar", icon = "inv_misc_note_04", frames = { "CalendarFrame" },
+        clicks = { "GameTimeFrame" },
         ways = { { call = "ToggleCalendar" } } },
-    { id = "macros", name = "Macros", icon = "@write", frames = { "MacroFrame" },
+    { id = "macros", name = "Macros", icon = "trade_engineering", frames = { "MacroFrame" },
         ways = { { call = "ShowMacroFrame" } } },
-    { id = "stopwatch", name = "Stopwatch", icon = "@hourglass", frames = { "StopwatchFrame" },
+    { id = "stopwatch", name = "Stopwatch", icon = "inv_misc_pocketwatch_01", frames = { "StopwatchFrame" },
         ways = { { call = "Stopwatch_Toggle", addon = "Blizzard_TimeManager" } } },
-    { id = "help", name = "Help", icon = "@question", frames = { "HelpFrame" },
+    { id = "help", name = "Help", icon = "inv_misc_questionmark", frames = { "HelpFrame" },
+        clicks = { "HelpMicroButton" },
         ways = { { call = "ToggleHelpFrame" } } },
 }
 
@@ -135,8 +157,21 @@ local function LoadAddon(name)
     end
 end
 
+-- The game says the window may show (see allowed above); an error in asking counts as yes
+local function Allowed(window)
+    local check = window.allowed and Lookup(window.allowed)
+    if type(check) ~= "function" then
+        return true
+    end
+    local ok, yes = pcall(check)
+    return not ok or yes ~= false and yes ~= nil
+end
+
 -- The first way to open the window that this client has, or nil
 local function WayFor(window)
+    if not Allowed(window) or (window.notIn and window.notIn[ns.Flavor()]) then
+        return nil
+    end
     for _, way in ipairs(window.ways) do
         if type(Lookup(way.call)) == "function" then
             if not way.needs or Lookup(way.needs) ~= nil then
@@ -162,6 +197,24 @@ function S.FromStep(step)
     end
     local word = string.match(string.lower(step), "^/charades%s+open%s+(%S+)%s*$")
     return word
+end
+
+-- The macro line that opens the step's window through the game's own button, or nil. Our code
+-- calling the game's toggle taints it, and the game's panels then fail on values only its own
+-- code may read (the Character window does on retail). A /click in the secure macro of a click
+-- or key press runs the game's button as the game itself would.
+function S.ClickLine(step)
+    local window = S.Find(S.FromStep(step))
+    if not (window and window.clicks and WayFor(window)) then
+        return nil
+    end
+    for _, name in ipairs(window.clicks) do
+        local button = Lookup(name)
+        if type(button) == "table" and button.Click then
+            return "/click " .. name
+        end
+    end
+    return nil
 end
 
 -- The step that opens a window, for the Edit action window and the defaults

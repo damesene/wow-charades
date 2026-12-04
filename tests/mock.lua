@@ -73,7 +73,7 @@ local function Opens(what) return function(...) table.insert(log, "OPEN:" .. wha
 PaperDollFrame = Widget("PaperDollFrame"); CharacterFrame = Widget("CharacterFrame")
 ToggleCharacter = Opens("character"); ToggleWorldMap = Opens("map"); ToggleQuestLog = Opens("quests")
 ToggleAllBags = Opens("bags"); PVEFrame_ToggleFrame = Opens("groupfinder"); ToggleAchievementFrame = Opens("achievements")
-ToggleCollectionsJournal = Opens("collections")
+ToggleCollectionsJournal = Opens("collections"); ToggleProfessionsBook = Opens("professions")
 PlayerSpellsUtil = { ToggleSpellBookFrame = Opens("spellbook"), ToggleClassTalentOrSpecFrame = Opens("talents") }
 C_ChatInfo = { SendChatMessage = function(m, t) table.insert(log, t .. ":" .. m) end }
 cursor = { 500, 400 }

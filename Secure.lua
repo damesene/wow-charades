@@ -6,6 +6,8 @@ local _, ns = ...
 --   CharadesSecureOverlay  over the menu or quick-menu item under the mouse
 --   CharadesSecureWheel    over the whole wheel while it is open, and on the wheel key (Wheel.lua)
 --   CharadesSecureKeys     on the keys bound to favorites
+-- The same click also opens the game's windows for shortcuts (/click on the game's own button),
+-- since our code opening them taints the game's panels.
 -- Secure buttons cannot be moved, shown or changed in combat, so in combat they step aside and
 -- the action runs without its protected steps.
 
@@ -150,8 +152,9 @@ local function CreateOverlay()
 end
 
 -- Called when the mouse enters an item whose action is owner.action. If the action has
--- protected steps, a secure button covers the item and takes the click; onClick(owner,
--- mouseButton, secureVariant) then does what the item's own click would.
+-- protected steps or opens windows (ns.WantsSecureClick), a secure button covers the item and
+-- takes the click; onClick(owner, mouseButton, secureVariant) then does what the item's own
+-- click would.
 function ns.CoverWithSecureButton(owner, onClick)
     if InCombatLockdown() then
         return
@@ -159,7 +162,7 @@ function ns.CoverWithSecureButton(owner, onClick)
     if not overlay then
         CreateOverlay()
     end
-    if not (type(owner.action) == "string" and ns.HasProtectedSteps(owner.action)) then
+    if not (type(owner.action) == "string" and ns.WantsSecureClick(owner.action)) then
         if overlay.owner == owner then
             HideOverlay()
         end
@@ -212,8 +215,8 @@ local function SameKeys(a, b)
     return true
 end
 
--- Keys of favorites with protected steps click the secure button; the others keep their
--- normal binding. The wheel key always clicks the wheel's secure button (Wheel.lua): press and
+-- Keys of favorites with protected steps or windows to open click the secure button; the
+-- others keep their normal binding. The wheel key always clicks the wheel's secure button (Wheel.lua): press and
 -- release must reach the same binding, so it cannot be switched over while the key is held.
 function ns.UpdateSecureKeys()
     if not keys or not ns.data then
@@ -227,7 +230,7 @@ function ns.UpdateSecureKeys()
     local wanted = {}
     for index = 1, ns.FAVORITE_BINDINGS do
         local action = ns.data.favorites[index]
-        if action and ns.HasProtectedSteps(action) then
+        if action and ns.WantsSecureClick(action) then
             local key1, key2 = GetBindingKey("CHARADES_FAV" .. index)
             if key1 then
                 wanted[key1] = "CharadesSecureKeys:Fav" .. index

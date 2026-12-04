@@ -593,10 +593,7 @@ local onceUntil -- when a one-off animation goes back to the pose at the latest
 -- Which client's tables apply: retail (12.x) or WoW Forever, decided once
 local flavor
 local function Flavor()
-    if not flavor then
-        local build = GetBuildInfo and select(4, GetBuildInfo())
-        flavor = (type(build) == "number" and build >= 120000) and "mainline" or "forever"
-    end
+    flavor = flavor or ns.Flavor()
     return flavor
 end
 
