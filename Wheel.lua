@@ -29,6 +29,9 @@ local NODE_HOVER_PADDING = 6
 local Ring = ns.WheelRing
 local RING_BOX_WIDTH, RING_BOX_HEIGHT = 56, 46 -- the icon and label in the middle of a sector
 local RING_ICON_SIZE = 20
+-- The text size of the General page: the wheel's fonts, its icons and (Boxes) the boxes grow
+-- with it; textSize.Apply sets them when the wheel opens
+local textSize = { scale = 1 }
 local RING_ARRANGE_ICON_Y = 4
 local RING_SETTINGS_ICON_Y = -27
 -- On the way out to an item over a neighbouring category (ring), that category only opens after
@@ -206,14 +209,15 @@ local function SetBoxContent(box, style, text, icon, iconColor)
             box.ringStyled = false
         end
         box:SetSize(box.boxWidth, box.boxHeight)
-        box.icon:SetSize(ns.ICON_SIZE, ns.ICON_SIZE)
+        local iconSize = math.floor(ns.ICON_SIZE * textSize.scale + 0.5)
+        box.icon:SetSize(iconSize, iconSize)
         box.icon:SetPoint("LEFT", 6, 0)
         -- Upright again before SetIcon crops the icon, so the crop stays however the client turns
         if fromRing then
             ns.SetIconRotation(box.icon, 0)
         end
         ns.SetIcon(box.icon, icon, iconColor)
-        box.fontObject = style == "favorite" and ns.fonts.favorite or ns.fonts.button
+        box.fontObject = style == "favorite" and ns.fonts.wheelBoxFavorite or ns.fonts.wheelBox
         box.label:SetFontObject(box.fontObject)
         box.label:SetJustifyH("RIGHT")
         box.label:SetWidth(0)
@@ -222,7 +226,8 @@ local function SetBoxContent(box, style, text, icon, iconColor)
         if fromRing and box.label.SetMaxLines then
             box.label:SetMaxLines(0)
         end
-        box.label:SetPoint("LEFT", ns.TextOffset(8), 0)
+        -- The icon's slot grows with it, so the label never runs into it
+        box.label:SetPoint("LEFT", 8 + (ns.IconsEnabled() and math.floor(ns.ICON_SLOT * textSize.scale + 0.5) or 0), 0)
         box.label:SetPoint("RIGHT", -8, 0)
     end
     box.label:SetText(text)
@@ -449,7 +454,10 @@ end
 -- the outer edge, as wide as the sector allows there (several words wrap to two lines, longer
 -- text is cut short with "...")
 local function LayoutRingContent(box, r1, r2, width)
-    local content = Ring.Content(box.clock, r1, r2, width, box.icon:IsShown(), RING_ICON_SIZE)
+    -- As big as the text size asks, as long as the sector has room for it
+    local iconSize = Ring.IconSizeFor(r1, r2, width, RING_ICON_SIZE * textSize.scale)
+    box.icon:SetSize(iconSize, iconSize)
+    local content = Ring.Content(box.clock, r1, r2, width, box.icon:IsShown(), iconSize)
     local middle = (r1 + r2) / 2
     local angle = math.rad(box.clock)
     local sin, cos = math.sin(angle), math.cos(angle)
@@ -1684,6 +1692,9 @@ local function ApplyLayout()
             node:Hide()
         end
     end
+    if not IsRing() then
+        textSize.FitBoxCenter()
+    end
     RefreshRing()
 end
 
@@ -2004,8 +2015,66 @@ local function UpdateBoxMouse()
     end
 end
 
+-- Sizes for the text size of the General page: the fonts, the ring's lines and (Boxes) the
+-- boxes, whose layout then keeps them apart as it does at 100 %
+function textSize.Apply()
+    local scale = ns.WheelTextScale()
+    if scale == textSize.scale then
+        return
+    end
+    textSize.scale = scale
+    ns.ApplyWheelTextScale(scale)
+    Ring.SetTextScale(scale)
+    NODE_WIDTH, NODE_HEIGHT = math.floor(104 * scale + 0.5), math.floor(22 * scale + 0.5)
+    ITEM_WIDTH, ITEM_HEIGHT = math.floor(124 * scale + 0.5), math.floor(24 * scale + 0.5)
+    STEP_X, STEP_Y = ITEM_WIDTH + 6, ITEM_HEIGHT + 6
+    PAIR_OFFSET = (NODE_WIDTH + 8) / 2
+    for _, node in ipairs(nodes) do
+        node.boxWidth, node.boxHeight = NODE_WIDTH, NODE_HEIGHT
+    end
+    for _, item in ipairs(items) do
+        item.boxWidth, item.boxHeight = ITEM_WIDTH, ITEM_HEIGHT
+    end
+end
+
+-- A line of the text in the middle
+function textSize.CenterLineHeight()
+    return math.ceil(15 * textSize.scale * 1.2)
+end
+
+-- The text in the middle inside a circle of radius: as wide and as many lines as it has room for
+function textSize.FitCenterIn(radius)
+    local width, lines = Ring.CenterText(radius, textSize.CenterLineHeight())
+    wheel.center:SetWidth(math.max(1, width))
+    wheel.center:SetWordWrap(lines > 1)
+    if wheel.center.SetMaxLines then
+        wheel.center:SetMaxLines(lines)
+    end
+end
+
+-- Boxes: one line in the middle, as wide as the categories beside it leave room for
+function textSize.FitBoxCenter()
+    if pad.on then
+        return -- the gamepad keeps it inside the circle of its direction indicator
+    end
+    local half = 200
+    local reach = textSize.CenterLineHeight() / 2 + NODE_HEIGHT / 2
+    for index = 1, #sources do
+        local node = nodes[index]
+        if node:IsShown() and node.x and math.abs(node.y) < reach then
+            half = math.min(half, math.abs(node.x) - NODE_WIDTH / 2 - 6)
+        end
+    end
+    wheel.center:SetWidth(math.max(1, math.floor(2 * half)))
+    wheel.center:SetWordWrap(false)
+    if wheel.center.SetMaxLines then
+        wheel.center:SetMaxLines(1)
+    end
+end
+
 -- The hub, its icons and texts and the Arrange buttons for the wheel style
 local function ApplyWheelStyle()
+    textSize.Apply()
     local ringStyle = IsRing()
     -- The ring's distances and textures follow the wheel size (icons and text keep theirs)
     Ring.SetScale(WheelScale())
@@ -2023,13 +2092,10 @@ local function ApplyWheelStyle()
     if ringStyle then
         -- Inside the hub: the caption above the icons, the text kept to the hub's width
         wheel.arrangeLabel:SetPoint("CENTER", wheel, "CENTER", 0, 34)
-        wheel.center:SetWidth(Ring.HUB_RADIUS * 2 - 12)
-        wheel.center:SetWordWrap(true)
+        textSize.FitCenterIn(Ring.HUB_RADIUS - 2)
         PlaceRingArrangeButtons()
     else
         wheel.arrangeLabel:SetPoint("BOTTOM", wheel, "CENTER", 0, DEAD_ZONE + 4)
-        wheel.center:SetWidth(0)
-        wheel.center:SetWordWrap(false)
         bar.done:SetPoint("BOTTOM", wheel.center, "TOP", 0, 8)
         bar.reset:SetPoint("TOP", wheel.center, "BOTTOM", 0, -8)
     end
@@ -2068,8 +2134,7 @@ local function OpenWheel(fromPad)
         pad.PrepareHint()
         -- The name in the middle keeps inside the circle the direction indicator goes round
         pad.indicatorRadius = pad.IndicatorRadius()
-        wheel.center:SetWidth(2 * (pad.indicatorRadius - 9))
-        wheel.center:SetWordWrap(true)
+        textSize.FitCenterIn(pad.indicatorRadius - 6)
         if OpensOnFavorites() and layout.hasFavorites then
             pad.ShowPhase("items", 1)
         else

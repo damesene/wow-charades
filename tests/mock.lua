@@ -31,6 +31,8 @@ local function Widget(name)
       if k == "SetEnabled" then self.enabled = a[1]; return end
       if k == "SetAlpha" then rawset(self, "alpha", a[1]); return end
       if k == "SetFrameStrata" then rawset(self, "strata", a[1]); return end
+      if k == "SetFont" then rawset(self, "fontSize", a[2]); return end
+      if k == "SetMaxLines" then rawset(self, "maxLines", a[1]); return end
       if k == "GetParent" then return rawget(self, "parent") end
       if k == "SetSize" then rawset(self, "w", a[1]); rawset(self, "h", a[2]); return end
       if k == "SetWidth" then rawset(self, "w", a[1]); return end
