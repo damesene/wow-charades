@@ -127,7 +127,8 @@ check("combat start with the wheel open: letting go uses what it points at", log
 ns.CancelSequence()
 -- (the plain binding, as after a /reload in combat: the runner had no chance to take the key)
 Charades_Wheel("down"); pointAt("Ahoj"); Charades_Wheel("up")
-check("combat: from the plain binding chat waits until after combat", ns.GetSequence().steps[1].note == "after combat" and not CharadesWheel.shown)
+check("combat: from the plain binding chat waits until after combat", ns.GetSequence().steps[1].note == "after combat" and not CharadesWheel.shown
+  and CharadesSequencePanel.rows[1].icon.tex ~= ns.STEP_WAITS_ICON)
 inCombat = false
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
 check("after combat the waiting chat is ready", ns.GetSequence().steps[1].status == "ready" and ns.GetSequence().steps[1].note == nil)

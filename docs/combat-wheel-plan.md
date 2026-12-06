@@ -225,8 +225,19 @@ the enter button opens (gamepad).
   0 while the wheel is open (right stick only, saved and restored after a crash).
 - The same mechanism can replace today's per-event propagation out of combat too: one way of
   blocking instead of two. What the user sees stays the same.
-- Forever's gamepad pairs: in combat today they do nothing. A secure button bound to the modifier
-  button could set the pair's binding in its snippet while held. A later step.
+- Forever's gamepad pairs in combat (CombatPairs.lua): LT and RT switch Forever's action bars, so
+  neither the modifier's button nor the pair's button may be taken. The runner asks the gamepad
+  at each tick of the state driver clock (`GetGamePadState`, in the restricted environment of
+  both clients [UI]) and, while the modifier's button is held, binds the pair's button to the
+  runner (`SetBindingClick` in a snippet); let go, the button gets its own binding back. A delay
+  of up to one tick. The clock's pace is the game's `SecureStateDriverManager` attribute
+  `updatetime` (0.2 s): the Gamepad page may make it faster for the combat (every state driver
+  of the game and of other addons then runs that often; the value before is put back, and the
+  wheel's own tick skips every other one so its rest and hysteresis keep their pace). A button
+  let go is switched at the second tick that sees it up. Not tried in game: whether Forever's
+  gamepad state reports LT held in combat, and whether setting `updatetime` from an addon
+  taints the game's state driver clock (it is set through the same attribute channel
+  `RegisterStateDriver` uses; no addon looked at sets it). Test with `/console taintLog 1`.
 
 ### Entry points in combat
 
@@ -264,7 +275,7 @@ the enter button opens (gamepad).
 | Wheel open when combat starts | Goes on in combat (mouse and gamepad) |
 | Recent in the wheel | As it was when combat started |
 | Gamepad sticks | The wheel keeps its stick, the other one works |
-| Gamepad pairs made by Charades (Forever) | Do nothing (the plain button keeps its binding); see Decisions |
+| Gamepad pairs made by Charades (Forever) | Work from up to one tick (0.2 s, or the Gamepad page's pace) after the modifier's button is pressed; the other order (the pair's button first) does not open the wheel |
 | Shortcuts | As today: unprotected windows open, protected ones say so |
 | Menu window, quick menu | Protected steps after combat (as today) |
 | Editing, Arrange in wheel, preview | After combat (as today) |
@@ -366,9 +377,9 @@ combat"). CHANGELOG, What's new notes with the restrictions, a short README sect
 - Replace today's out-of-combat stick blocking by ConsolePort's method once it works in combat
   (one mechanism), or keep both?
 - Menu window in combat: leave as today, or a secure button per row later?
-- Gamepad pairs (Forever) in combat: the runner could take the plain button (RT) and ask the
-  gamepad whether the modifier's button is held, but RT would lose its own binding in combat.
-  Worth it only for a button with no binding of its own.
+- Gamepad pairs (Forever) in combat: built by polling (see above), with the pace on the Gamepad
+  page (0.2 s by default, the game's own). Is 0.2 s fast enough in game, or should the default
+  be 0.1 s?
 - The panel's Cancel button in combat now points at the Cancel key. A secure button on the panel
   would make the whole panel protected (it could not show, hide or move in combat), so not that.
 - Using a favorite again in combat continues instead of restarting when an emote's pause comes
