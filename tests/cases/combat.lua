@@ -296,6 +296,26 @@ while #timers > 0 do fireTimer() end
 press("Fav10")
 check("combat: a step passed over at its turn leaves the key to start the action anew", macros(before) == "/s A\n/s A")
 press("Cancel")
+-- and one that takes a /wait (the conditions that hold come first, as in the pick)
+favoriteTen("/s A; /wait 1; [exists] /wait 1 | /s X; /dance")
+gameState.exists = true
+before = #log
+press("Fav10")
+while #timers > 0 do fireTimer() end
+press("Fav10")
+check("combat: a step that took a /wait at its turn leaves the key to start the action anew", macros(before) == "/s A\n/s A")
+press("Cancel")
+gameState.exists = nil
+-- and one decided at the start (a step with groups) keeps what it took
+favoriteTen("/s A; /wait 1; [exists] (/s G1; /s G2) | [help] /s Y | /wait 1; /dance")
+before = #log
+press("Fav10")
+gameState.help = true
+while #timers > 0 do fireTimer() end
+press("Fav10")
+check("combat: a step decided at the start as a /wait leaves the key to start the action anew", macros(before) == "/s A\n/s A")
+press("Cancel")
+gameState.help = nil
 -- a step of random variants, one of them a /wait, still counts as one to come
 favoriteTen("/s A; /wait 1; Hi | /wait 1")
 local counted = true

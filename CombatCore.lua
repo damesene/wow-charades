@@ -147,24 +147,33 @@ local CHOOSE = [=[
 local n, question = ...
 local node = PLAN.nodes[n]
 local picked = PICKS[n]
-if question then
-    local pool = newtable()
-    local count = 0
-    if picked then
-        count, pool[1] = 1, picked
-    else
-        for pass = 1, 2 do
-            if count == 0 then
-                for i = 1, node.count do
-                    local conds = node.vars[i].conds
-                    if (pass == 1 and conds ~= "" and self:RunAttribute("_holds", conds)) or (pass == 2 and conds == "") then
-                        count = count + 1
-                        pool[count] = i
-                    end
-                end
-            end
+if picked and not question then
+    return picked
+end
+if not picked and not question and node.count == 1 and node.vars[1].conds == "" then
+    return 1
+end
+-- The pool: the decided one, else the variants whose conditions hold, else those without
+local pool, count = newtable(), 0
+if picked then
+    count, pool[1] = 1, picked
+else
+    local fallback, fallbackCount = newtable(), 0
+    for i = 1, node.count do
+        local conds = node.vars[i].conds
+        if conds == "" then
+            fallbackCount = fallbackCount + 1
+            fallback[fallbackCount] = i
+        elseif self:RunAttribute("_holds", conds) then
+            count = count + 1
+            pool[count] = i
         end
     end
+    if count == 0 then
+        pool, count = fallback, fallbackCount
+    end
+end
+if question then
     for k = 1, count do
         if pool[k] > 0 and node.vars[pool[k]].kind ~= "w" then
             return 1
@@ -172,31 +181,10 @@ if question then
     end
     return nil
 end
-if picked then
-    return picked
+if count == 0 then
+    return 0
 end
-if node.count == 1 and node.vars[1].conds == "" then
-    return 1
-end
-local matched, fallback = newtable(), newtable()
-local matchedCount, fallbackCount = 0, 0
-for i = 1, node.count do
-    local conds = node.vars[i].conds
-    if conds == "" then
-        fallbackCount = fallbackCount + 1
-        fallback[fallbackCount] = i
-    elseif self:RunAttribute("_holds", conds) then
-        matchedCount = matchedCount + 1
-        matched[matchedCount] = i
-    end
-end
-if matchedCount > 0 then
-    return matched[random(matchedCount)]
-end
-if fallbackCount > 0 then
-    return fallback[random(fallbackCount)]
-end
-return 0
+return pool[random(count)]
 ]=]
 
 -- Lays the steps of a list ("1,2,3") out in order into LEAVES (step ids), WAITS (seconds of a
