@@ -49,6 +49,8 @@ local GAME_GLOBALS_NOT_MOCKED = {
   "IsEquippedItem", "IsLeftAltKeyDown", "IsLeftControlKeyDown", "IsLeftShiftKeyDown", "IsMetaKeyDown",
   "IsModifiedClick", "IsRightAltKeyDown", "IsRightControlKeyDown", "IsRightShiftKeyDown", "PlaySound", "SOUNDKIT",
   "SettingsPanel", "UnitRace",
+  -- (the game's secure commands: IsSecureCmd in newer clients, which keep their list private)
+  "IsSecureCmd", "SecureCmdList",
   -- (gamepad support: nil in clients without it, the addon checks)
   "C_GamePad",
   -- (another addon's: a broker display brings it)

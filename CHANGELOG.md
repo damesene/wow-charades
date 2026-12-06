@@ -18,6 +18,8 @@
 
 ### Fixed
 
+- **Secure commands in an action** (`/cast`, `/target`, `/click`, ...): the game now keeps its list of them to itself, so Charades took them for ordinary commands and ran them from its own code, where the game blocks them or, for `/click`, opens the window in a way that later blocks the gamepad's action bars until a reload (WoW Forever). Charades now asks the game which commands are secure, and they go with the key press or click again.
+- **`/reload` in an action** (also `/enableaddons` and `/disableaddons`, which reload): the game blocked it, as it only reloads from a key press or click. It now goes with the press like `/cast` and other protected commands (after a pause it waits for Continue).
 - **Professions, and Character in WoW Forever, in combat** (Shortcuts): the game does not let addons open these windows in combat; they now say so in chat, as Spellbook and Talents do, instead of the game reporting a blocked action ("Interface action failed because of an AddOn").
 
 ## 1.6.0
