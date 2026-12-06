@@ -49,6 +49,7 @@ ns.ACTION_GUIDE = {
             { heading = "Charades' own" },
             { syntax = "[drawn], [nodrawn]", text = "A weapon in your hand, or none.", examples = { "[drawn] /e salutes with a blade | /salute" } },
             { syntax = "[item:ID]", text = "That item is equipped. item:A/B means either; an item name works too.", examples = { "[item:6256] /e casts a line | /e looks at the water" } },
+            { text = "In combat these two keep the value they had when combat started: the game does not let Charades check them then." },
         },
     },
     {
@@ -64,7 +65,7 @@ ns.ACTION_GUIDE = {
         title = "Tips & limits",
         entries = {
             { syntax = "One step per line", text = "In this window a line is a step. A line ending with | goes on with the next variant; a sequence used as a variant goes between a line ending with ( and a line starting with ).", examples = { "(/bow; Well met) | (/wave; Hi)" } },
-            { syntax = "Clicks and combat", text = "Chat text and protected commands go only with a click or key press, and in combat they wait until combat ends. Emotes work everywhere, also in combat." },
+            { syntax = "Clicks and combat", text = "Say, yell, text emotes (/e), numbered channels and protected commands go only with a click or key press: after a pause they wait for Continue. Party, raid, guild, officer chat and whispers go on their own. Emotes work everywhere. In combat favorites, the wheel and Continue work too; from the menu window chat text waits until combat ends." },
             { syntax = "750 characters", text = "The longest action, counted as it is saved (steps joined with ;)." },
             { syntax = "Language", text = "Condition words with an argument are the client's: [equipped:Fishing Poles] works on an English client only." },
             { syntax = "Shift in the wheel", text = "The key that shows Arrange and Options in the open wheel (Shift by default) also counts for [mod:shift]." },
