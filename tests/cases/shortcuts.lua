@@ -157,8 +157,9 @@ local actions = {}
 for _, item in ipairs(category and category.items or {}) do actions[#actions + 1] = item.action end
 check("shortcuts: a new profile has the Shortcuts category at the bottom of the wheel, with the key icon", category ~= nil
     and category.title == "Shortcuts" and category.wheelAngle == 180 and category.icon == "@key")
-check("shortcuts: its windows, without the ones the client lacks", #actions == 9 and actions[1] == "/charades open character"
-    and table.concat(actions, ","):find("stopwatch", 1, true) == nil)
+check("shortcuts: its windows, without the ones the client lacks, and Reload last", #actions == 10 and actions[1] == "/charades open character"
+    and table.concat(actions, ","):find("stopwatch", 1, true) == nil and actions[10] == "/reload"
+    and category.items[10].label == "Reload" and category.items[10].icon == "spell_nature_wispsplode")
 check("shortcuts: Professions in, no Map (the quest log brings it)", actions[4] == "/charades open professions"
     and table.concat(actions, ","):find("open map", 1, true) == nil)
 -- a profile from before (any older version, and the current one) does not get it
@@ -168,12 +169,16 @@ for _, version in ipairs({ 6, 10, ns.DATA_VERSION }) do
 end
 ns.RestoreBuiltInCategories()
 category = shortcutsCategory()
-check("shortcuts: Restore built-in brings it", category ~= nil and #category.items == 9 and category.wheelAngle == 180)
+check("shortcuts: Restore built-in brings it", category ~= nil and #category.items == 10 and category.wheelAngle == 180)
 local gameIcons = {}
 for _, name in ipairs(ns.GameIconNames) do gameIcons[name] = true end
 local iconsOk = true
 for _, window in ipairs(S.WINDOWS) do iconsOk = iconsOk and gameIcons[window.icon] == true end
-for _, item in ipairs(category.items) do iconsOk = iconsOk and item.icon == S.Find(S.FromStep(item.action)).icon end
+for _, item in ipairs(category.items) do
+  local window = S.Find(S.FromStep(item.action))
+  -- (an item that opens no window, Reload: one of the game's icons)
+  iconsOk = iconsOk and (window and item.icon == window.icon or (not window and gameIcons[item.icon] == true))
+end
 check("shortcuts: every window has one of the game's icons, and the defaults use it", iconsOk)
 CharadesDB, CharadesCharDB = savedDB, savedCharDB; ns.InitDatabase()
 GetBuildInfo = nil
