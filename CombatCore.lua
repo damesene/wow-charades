@@ -488,6 +488,18 @@ function Core.ContinueKey()
     return key and (GetBindingText and GetBindingText(key, "KEY_") or key) or nil
 end
 
+-- Charades' own conditions as loaded when combat started ("drawn", "item:Name" -> true/false),
+-- so that the sequence agrees with the runner; nil out of combat
+local frozen
+
+-- Whether one of Charades' own conditions held when combat started, nil when not loaded
+function Core.Frozen(term)
+    if bound and frozen then
+        return frozen[term]
+    end
+    return nil
+end
+
 -- The key that cancels the sequence in combat; nil when none
 function Core.CancelKey()
     if not bound then
@@ -528,8 +540,10 @@ function Core.Load()
     end
     local action, run, behind = ns.SequenceForCombat()
     local current = action and Add(action)
+    frozen = {}
     for index, value in ipairs(ns.CombatPlan.OwnValues(own)) do
         runner:SetAttribute("own" .. index, value)
+        frozen[own[index]] = value == "1"
     end
     runner:SetAttribute("planserial", (runner:GetAttribute("planserial") or 0) + 1)
     -- Where the running sequence is (the runner reads it at its next press)
@@ -581,6 +595,7 @@ function Core.Unload()
     end
     ClearOverrideBindings(runner)
     bound = false
+    frozen = nil
     for _, part in ipairs(parts) do
         if part.unload then
             part.unload(runner)

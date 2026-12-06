@@ -28,16 +28,31 @@ end
 
 local CHANNEL_NAMES = {
     PARTY = "party chat", RAID = "raid chat", RAID_WARNING = "raid warnings", GUILD = "guild chat",
-    OFFICER = "officer chat", INSTANCE_CHAT = "instance chat", BATTLEGROUND = "battleground chat",
+    OFFICER = "officer chat", INSTANCE_CHAT = "instance chat",
     WHISPER = "whispers", SAY = "say", YELL = "yell", EMOTE = "text emotes", CHANNEL = "channels",
 }
 
 C.sends = 0 -- how many times Send sent: tells Actions.lua which step sent chat
 
-local lastSent -- { chatType, at }: what the last direct send was, for a block reported right after
+local lastSent -- { chatType }: the last direct send, until the next frame, for a block reported with it
 
 local function SendFunction()
     return (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+end
+
+local MAX_BYTES = 255 -- what the game sends of one message, as the chat box allows
+
+-- The text cut to what one message holds, not inside a letter of several bytes
+local function Fit(text)
+    if #text <= MAX_BYTES then
+        return text
+    end
+    local cut = MAX_BYTES
+    -- bytes 0x80-0xBF continue a letter: the cut goes before the letter they belong to
+    while cut > 0 and string.byte(text, cut + 1) and string.byte(text, cut + 1) >= 0x80 and string.byte(text, cut + 1) < 0xC0 do
+        cut = cut - 1
+    end
+    return string.sub(text, 1, cut)
 end
 
 -- Sends text without a key press. chatType as the game names it; target for whispers. False
@@ -47,7 +62,15 @@ function C.Send(chatType, text, target)
     if not send then
         return false
     end
-    lastSent = { chatType = chatType, at = GetTime() }
+    text = Fit(text)
+    local sent = { chatType = chatType }
+    lastSent = sent
+    -- A block reported later belongs to something else
+    C_Timer.After(0, function()
+        if lastSent == sent then
+            lastSent = nil
+        end
+    end)
     C.sends = C.sends + 1
     send(text, chatType, nil, target)
     return true

@@ -114,6 +114,8 @@ check("combat: and a condition that does not hold is not taken", macros(before) 
 before = #log
 press("Fav5")
 check("combat: [drawn] as at the start of combat", macros(before) == "/s Armed")
+ns.RunAction("[drawn] /dance | /bow")
+check("combat: steps run by Lua take [drawn] as the runner does", last() == "EMOTE:DANCE")
 
 -- a random group: the sequence shows what the runner picked
 local seen, mismatch = {}, false

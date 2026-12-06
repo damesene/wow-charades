@@ -259,8 +259,8 @@ the enter button opens (gamepad).
 | Macro conditions | Work, evaluated at the press as out of combat |
 | Random variants | Work, picked live |
 | Charades' own conditions (`[drawn]`, `[item:]`) | Frozen at the start of combat |
-| Opening a category (mouse) | On pointing, at the next look (five a second); in the ring under the open arc only after resting |
-| Picking (gamepad) | At the press, exactly at the middle between two places (no hysteresis) |
+| Opening a category (mouse) | As out of combat: followed frame by frame (an auto-hide probe), a quick flick does not open |
+| Picking (gamepad) | As out of combat, with the same hysteresis between two places |
 | Wheel open when combat starts | Goes on in combat (mouse and gamepad) |
 | Recent in the wheel | As it was when combat started |
 | Gamepad sticks | The wheel keeps its stick, the other one works |
@@ -268,6 +268,8 @@ the enter button opens (gamepad).
 | Shortcuts | As today: unprotected windows open, protected ones say so |
 | Menu window, quick menu | Protected steps after combat (as today) |
 | Editing, Arrange in wheel, preview | After combat (as today) |
+| The panel's Cancel button | Says to press the Cancel key (the runner cannot hear of the click); without that key it stops only what Lua runs |
+| Using a favorite again | Continues while a step needing a press is left, even during a pause before an emote (the runner has no clock; out of combat it restarts then) |
 
 ## Phases
 
@@ -366,9 +368,11 @@ combat"). CHANGELOG, What's new notes with the restrictions, a short README sect
 - Gamepad pairs (Forever) in combat: the runner could take the plain button (RT) and ask the
   gamepad whether the modifier's button is held, but RT would lose its own binding in combat.
   Worth it only for a button with no binding of its own.
-- A sequence cancelled with the panel's button in combat: the runner cannot hear of it; using
-  the same favorite again continues it. Fixing it needs the panel's button as a secure button
-  placed before combat.
+- The panel's Cancel button in combat now points at the Cancel key. A secure button on the panel
+  would make the whole panel protected (it could not show, hide or move in combat), so not that.
+- Using a favorite again in combat continues instead of restarting when an emote's pause comes
+  first: the runner could count the wheel's 0.2 s pulse as a clock to match out of combat, at
+  the cost of a timing model in snippets. Leave, or build it?
 
 ## Other addons looked at
 

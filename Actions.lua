@@ -29,7 +29,8 @@ local CHAT_TYPES = {
     ["/ra"] = "RAID", ["/raid"] = "RAID",
     ["/rw"] = "RAID_WARNING", ["/raidwarning"] = "RAID_WARNING",
     ["/i"] = "INSTANCE_CHAT", ["/instance"] = "INSTANCE_CHAT",
-    ["/bg"] = "BATTLEGROUND", ["/battleground"] = "BATTLEGROUND",
+    -- Neither client has a battleground chat type any more: it is instance chat
+    ["/bg"] = "INSTANCE_CHAT", ["/battleground"] = "INSTANCE_CHAT",
     ["/w"] = "WHISPER", ["/whisper"] = "WHISPER", ["/t"] = "WHISPER", ["/tell"] = "WHISPER", ["/send"] = "WHISPER",
     ["/r"] = "REPLY", ["/reply"] = "REPLY",
 }
@@ -293,7 +294,14 @@ local function OwnHolds(part, mods)
         return nil
     end
     local holds
-    if name == "mod" then
+    -- In combat as the secure runner has them: their value when combat started (nil: not loaded)
+    local frozen
+    if name ~= "mod" and ns.CombatCore then
+        frozen = ns.CombatCore.Frozen(name .. (arg ~= "" and (":" .. arg) or ""))
+    end
+    if frozen ~= nil then
+        holds = frozen
+    elseif name == "mod" then
         holds = ModifierHolds(arg, mods)
     elseif name == "drawn" then
         holds = WeaponDrawn()
@@ -1340,13 +1348,21 @@ local Advance -- below: runs the steps whose turn has come
 -- The step of the sequence that sent chat last, for chat the game blocks after all (below)
 local lastRun
 
--- Runs a step that needs no press, remembering it when it sent chat
+-- Runs a step that needs no press, remembering it until the next frame when it sent chat (the
+-- game reports a block with the send)
 local function RunStep(step)
     local sends = ns.Channels.sends
-    lastRun = { sequence = sequence, index = sequence.index, step = step }
+    local run = { sequence = sequence, index = sequence.index, step = step }
+    lastRun = run
     ExecuteStep(step.text)
     if ns.Channels.sends == sends then
         lastRun = nil
+    else
+        C_Timer.After(0, function()
+            if lastRun == run then
+                lastRun = nil
+            end
+        end)
     end
 end
 local StepSkipped -- below
@@ -1478,7 +1494,7 @@ end
 local CHANNEL_NAMES = {
     SAY = "Says", YELL = "Yells", EMOTE = "Text emote", PARTY = "Party chat", GUILD = "Guild chat",
     OFFICER = "Officer chat", RAID = "Raid chat", RAID_WARNING = "Raid warning",
-    INSTANCE_CHAT = "Instance chat", BATTLEGROUND = "Battleground chat", WHISPER = "Whispers",
+    INSTANCE_CHAT = "Instance chat", WHISPER = "Whispers",
     REPLY = "Replies to the last whisper",
 }
 

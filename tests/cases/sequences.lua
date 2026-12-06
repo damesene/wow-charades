@@ -804,4 +804,21 @@ local dances = 0
 for i = mark + 1, #log do if log[i] == "EMOTE:DANCE" then dances = dances + 1 end end
 check("channels: not when a step after it ran already", seq.done and dances == 1 and string.find(log[#log], "from now on it waits", 1, true) ~= nil)
 ns.CancelSequence(); ns.Channels.Test("reset")
+-- a block reported frames after a send is not about it
+timers = {}
+ns.RunAction("/bow; /wait 1; /p Late; /wait 5; /dance")
+seq = ns.GetSequence()
+timers[1].fn()
+runNextFrame()
+blockNow(); runNextFrame()
+check("channels: a block reported later does not blame the chat sent before", not ns.Channels.NeedsPress("PARTY") and seq.index == 3)
+ns.CancelSequence(); ns.Channels.Test("reset")
+-- one message holds 255 bytes, cut before a letter of several bytes
+local sentLong
+local oldSend = C_ChatInfo.SendChatMessage
+C_ChatInfo.SendChatMessage = function(m) sentLong = m end
+ns.Channels.Send("PARTY", string.rep("a", 254) .. "\195\169" .. string.rep("b", 10))
+C_ChatInfo.SendChatMessage = oldSend
+runNextFrame()
+check("channels: a long message is cut to what the game sends, whole letters", sentLong == string.rep("a", 254))
 end
