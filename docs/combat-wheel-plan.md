@@ -21,9 +21,14 @@ Done (2026-12-06), not yet tested in game (the maintainer tests everything at on
   also runs every frame, through `loadstring`, on the runner's state. A protected full-screen
   button takes clicks; Escape is bound to the runner while the wheel is open. Tests check every
   item of every category, ring and boxes, against the frames the wheel draws.
+- Phase 7, the gamepad wheel in combat: its button, enter and back point at the runner (enter
+  and back bound by the snippet while the wheel is open); the runner reads the stick with
+  `GetGamePadState` at each press (stick index from `C_GamePad.StickIndexToConfigName`, as
+  ConsolePort does) and applies `Gamepad.lua`'s rules without hysteresis; the wheel on screen runs
+  the same snippet (`_padpoint`) on the stick it reads itself. Gamepad.lua's own button frame
+  stays hidden then, so the buttons reach the bindings.
 
-Known limits of what is done: a sequence started in combat from the menu (or the gamepad wheel) is
-not the runner's, so its chat waits until combat ends; a sequence cancelled with the panel's button (not
+Known limits of what is done: a sequence started in combat from the menu is not the runner's, so its chat waits until combat ends; a sequence cancelled with the panel's button (not
 the Cancel key) in combat is still the runner's, and using its favorite again continues it.
 
 ## Goals

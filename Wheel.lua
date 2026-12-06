@@ -1074,9 +1074,47 @@ function combat.Update()
     end
 end
 
+-- The gamepad wheel in combat: the phase as the secure wheel has it, and what the stick points
+-- at by the secure wheel's rules
+function combat.PadUpdate()
+    local phase, entered = ns.CombatWheel.PadPhase()
+    if phase ~= pad.phase or (phase == "items" and entered ~= openIndex) then
+        if phase == "items" and entered and sources[entered] then
+            pad.ShowPhase("items", entered)
+        else
+            pad.ShowPhase("categories")
+        end
+    end
+    local x, y, length = ns.Gamepad.StickState()
+    ns.GamepadIndicator.Update(wheel.indicator, ns.Gamepad.StickClock(x, y, length, ns.Gamepad.DeadZone()), pad.indicatorRadius)
+    local pointed, selected = ns.CombatWheel.PadDisplay(x, y, length)
+    if pointed and not sources[pointed] then
+        pointed = nil
+    end
+    if pad.phase == "items" then
+        pad.item = selected > 0 and selected <= itemCount and selected or nil
+        SelectItem(pad.item and items[pad.item] or nil)
+    else
+        if pointed ~= pad.pointed then
+            pad.pointed = pointed
+            if pointed then
+                OpenCategory(pointed)
+            else
+                ShowNothingOpen()
+            end
+        end
+        SelectItem(selected == -1 and pointed and nodes[pointed] or nil)
+    end
+    pad.UpdateHint()
+end
+
 local function OnUpdate()
     if combat.on then
-        combat.Update()
+        if pad.on then
+            combat.PadUpdate()
+        else
+            combat.Update()
+        end
         return
     end
     if pad.on then
@@ -2161,7 +2199,7 @@ local function OpenWheel(fromPad)
     hoverNode, lastTime, stillSince = nil, nil, nil
     pad.on, pad.phase, pad.pointed, pad.item, pad.pressed, pad.placeCache = false, "categories", nil, nil, {}, {}
     pad.upSince = nil
-    pad.on = fromPad and ns.Gamepad.StartReading(pad.OnButton) or false
+    pad.on = fromPad and ns.Gamepad.StartReading(pad.OnButton, combat.on) or false
     pad.FadeCategories()
     BuildSources()
     ApplyLayout()
@@ -2368,6 +2406,9 @@ function ns.WheelCombatData()
         data.hub, data.reach = DEAD_ZONE, innerRadius + NODE_HEIGHT
         data.selectFrom = math.max(DEAD_ZONE, innerRadius + NODE_HEIGHT)
     end
+    data.deadZone = ns.Gamepad.DeadZone()
+    data.padReach = IsRing() and Ring.INNER_WIDTH / 2 or 180
+    local padClocks = pad.CategoryClocks()
     for index = 1, #sources do
         local node, source = nodes[index], sources[index]
         if not node:IsShown() then
@@ -2375,7 +2416,7 @@ function ns.WheelCombatData()
         end
         local count = source.direct and 0 or math.min(#source.entries, MAX_ITEMS)
         local entry = { direct = source.direct, slot = node.slot or 0, clock = node.clock or 0, x = node.x, y = node.y,
-            angle = node.angle or 0, count = count, items = {} }
+            angle = node.angle or 0, count = count, items = {}, padClock = padClocks[index] or -1 }
         if IsRing() then
             entry.fan = math.min(count, Ring.BAND_ITEMS) * Ring.ItemWidth(1) / 2
         end
@@ -2392,8 +2433,9 @@ function ns.WheelCombatData()
     return data
 end
 
--- Shows or closes the wheel as the secure wheel in combat has it (CombatWheel.lua)
-function ns.ShowCombatWheel(shown)
+-- Shows or closes the wheel as the secure wheel in combat has it (CombatWheel.lua); fromPad:
+-- opened with the gamepad
+function ns.ShowCombatWheel(shown, fromPad)
     if not wheel or shown == (wheel:IsShown() and combat.on) then
         return
     end
@@ -2401,9 +2443,14 @@ function ns.ShowCombatWheel(shown)
         if wheel:IsShown() then
             CloseWheel(false)
         end
-        OpenWheel(false)
+        -- (before it opens: the gamepad wheel then leaves its buttons to the secure wheel)
         combat.on = true
-        combat.Update()
+        OpenWheel(fromPad)
+        if pad.on then
+            combat.PadUpdate()
+        else
+            combat.Update()
+        end
     else
         CloseWheel(false)
     end

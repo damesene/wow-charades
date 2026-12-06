@@ -140,6 +140,13 @@ local function Restricted(frame)
     if k == "SecureCmdOptionParse" or k:match("^Is%a*KeyDown$") or k == "IsModifiedClick" then
       return function(...) local fn = _G[k]; if fn then return fn(...) end end
     end
+    -- (the game's GetGamePadState is C_GamePad.GetDeviceMappedState of the active gamepad)
+    if k == "GetGamePadState" then
+      return function() return C_GamePad and C_GamePad.GetDeviceMappedState and C_GamePad.GetDeviceMappedState() end
+    end
+    if false then
+      return function(...) local fn = _G[k]; if fn then return fn(...) end end
+    end
   end })
   rawset(frame, "renv", env)
   return env

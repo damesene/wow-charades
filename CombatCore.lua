@@ -384,8 +384,8 @@ self:SetAttribute("type", nil)
 self:SetAttribute("typerelease", nil)
 self:SetAttribute("macrotext", nil)
 if down then
-    if button == "WheelKey" then
-        control:RunAttribute("_wopen")
+    if strsub(button or "", 1, 5) == "Wheel" then
+        control:RunAttribute("_wdown", button)
     end
     return
 end

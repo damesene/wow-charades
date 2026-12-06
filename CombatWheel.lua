@@ -37,7 +37,8 @@ if not head or head == "" then
     return
 end
 local w = newtable()
-local style, hub, reach, selectFrom, openAt, ox, oy, halfW, halfH, itemW, tol, still, count, way, slots, innerW, bands, bandItems, r1, depth, gap, widths = strsplit("\031", head)
+local style, hub, reach, selectFrom, openAt, ox, oy, halfW, halfH, itemW, tol, still, count, way, slots, innerW, bands, bandItems, r1, depth, gap, widths, deadZone, padReach, stick, padKeys = strsplit("\031", head)
+w.deadZone, w.padReach, w.stick, w.padKeys = tonumber(deadZone) or 0.1, tonumber(padReach) or 180, tonumber(stick), padKeys or ""
 w.ring = style == "ring"
 w.hub, w.reach, w.selectFrom = tonumber(hub), tonumber(reach), tonumber(selectFrom)
 w.openAt = tonumber(openAt)
@@ -59,7 +60,8 @@ end
 w.nodes = newtable()
 for i = 1, w.count do
     local node = newtable()
-    local direct, slot, clock, x, y, angle, n, fan, list = strsplit("\031", self:GetAttribute("wnode" .. i) or "")
+    local direct, slot, clock, x, y, angle, n, fan, list, padClock = strsplit("\031", self:GetAttribute("wnode" .. i) or "")
+    node.padClock = tonumber(padClock) or -1
     node.direct, node.slot, node.clock = tonumber(direct) or 0, tonumber(slot) or 0, tonumber(clock) or 0
     node.x, node.y, node.angle = tonumber(x) or 0, tonumber(y) or 0, tonumber(angle) or 0
     node.count, node.fan = tonumber(n) or 0, tonumber(fan) or 0
@@ -205,9 +207,67 @@ end
 SEL = best
 ]=]
 
--- The wheel key goes down: the wheel opens at the cursor
-local OPEN_WHEEL = [=[
-if self:GetAttribute("wstate") == "open" then
+-- The gamepad wheel: where the stick (x, y up, length 0..1) points. In the categories (PHASE
+-- "categories") POINTED is the category nearest to its direction, within reach (SEL -1 when it
+-- is one action); in a category's items (PHASE "items", PADOPEN) SEL is the nearest item around
+-- the circle. The rules of Gamepad.lua's PickNearest, without its hysteresis: secure code looks
+-- only at the press and has no memory of the moment before.
+local PAD_POINT = [=[
+local x, y, len = ...
+POINTED, SEL = nil, 0
+local w = WHEEL
+if not w or not len or len <= w.deadZone then
+    return
+end
+local clock = math.deg(math.atan2(x, y)) % 360
+if PHASE == "items" then
+    local count = PADOPEN and w.nodes[PADOPEN] and w.nodes[PADOPEN].count or 0
+    local best, bestAway = 0, nil
+    for k = 1, count do
+        local away = math.abs(clock - (k - 1) * 360 / count) % 360
+        if away > 180 then
+            away = 360 - away
+        end
+        if not bestAway or away < bestAway then
+            best, bestAway = k, away
+        end
+    end
+    SEL = best
+    return
+end
+local best, bestAway = nil, nil
+for i = 1, w.count do
+    local center = w.nodes[i].padClock
+    if center >= 0 then
+        local away = math.abs(clock - center) % 360
+        if away > 180 then
+            away = 360 - away
+        end
+        if not bestAway or away < bestAway then
+            best, bestAway = i, away
+        end
+    end
+end
+if best and bestAway <= w.padReach then
+    POINTED = best
+    if w.nodes[best].direct > 0 then
+        SEL = -1
+    end
+end
+]=]
+
+-- A press of one of the wheel's buttons: the wheel key or the gamepad's wheel button opens the
+-- wheel (at the cursor for the mouse; for the gamepad its enter and back buttons are bound to
+-- the runner while it is open); enter and back count only when pressed while it is open
+local DOWN = [=[
+local button = ...
+if button == "WheelPadEnter" or button == "WheelPadBack" then
+    if self:GetAttribute("wstate") == "open" then
+        PRESSED[button] = 1
+    end
+    return
+end
+if (button ~= "WheelKey" and button ~= "WheelPad") or self:GetAttribute("wstate") == "open" then
     return
 end
 if WSERIAL ~= self:GetAttribute("wserial") then
@@ -216,20 +276,93 @@ end
 if not WHEEL then
     return
 end
-local anchor = self:GetFrameRef("wanchor")
-anchor:ClearAllPoints()
-anchor:SetPoint("CENTER", "$cursor", -(WHEEL.offsetX or 0), -(WHEEL.offsetY or 0))
-OPEN, SEL, STILLX, STILLY = WHEEL.openAt, 0, nil, nil
-self:GetFrameRef("wcatcher"):Show()
+PRESSED = newtable()
+OPEN, SEL, POINTED, STILLX, STILLY = WHEEL.openAt, 0, nil, nil, nil
+if button == "WheelPad" then
+    MODE = "pad"
+    PHASE, PADOPEN = "categories", nil
+    if WHEEL.openAt then
+        PHASE, PADOPEN = "items", WHEEL.openAt
+    end
+    for key, which in gmatch(WHEEL.padKeys, "([^;=]+)=([^;]+)") do
+        self:SetBindingClick(true, key, self, which)
+    end
+    self:SetAttribute("wphase", PHASE)
+    self:SetAttribute("wpadopen", PADOPEN or 0)
+else
+    MODE = "mouse"
+    local anchor = self:GetFrameRef("wanchor")
+    anchor:ClearAllPoints()
+    anchor:SetPoint("CENTER", "$cursor", -(WHEEL.offsetX or 0), -(WHEEL.offsetY or 0))
+    self:GetFrameRef("wcatcher"):Show()
+end
 self:SetBindingClick(true, "ESCAPE", self, "WheelEscape")
 self:SetAttribute("wopen", OPEN or 0)
+self:SetAttribute("wmode", MODE)
 self:SetAttribute("wstate", "open")
+]=]
+
+-- The gamepad's stick now, through the pad rules
+local PAD_SAMPLE = [=[
+local state = GetGamePadState()
+local stick = state and state.sticks and WHEEL.stick and state.sticks[WHEEL.stick]
+if stick then
+    self:RunAttribute("_padpoint", stick.x, stick.y, stick.len)
+else
+    POINTED, SEL = nil, 0
+end
+]=]
+
+-- A gamepad button let go while the wheel is open: the plan id of what it uses, or nil. The
+-- rules of Gamepad.lua's Plan: letting go of the wheel button uses what is pointed at (with
+-- click-to-confirm it only closes); enter enters the category pointed at, or uses the item or
+-- the category of one action; back goes back to the categories.
+local PAD_RELEASE = [=[
+local button = ...
+if (button == "WheelPadEnter" or button == "WheelPadBack") and not PRESSED[button] then
+    return nil
+end
+PRESSED[button] = nil
+self:RunAttribute("_padsample")
+local items = PHASE == "items"
+local id = nil
+if items and SEL > 0 then
+    id = WHEEL.nodes[PADOPEN].items[SEL].plan
+elseif not items and SEL == -1 then
+    id = WHEEL.nodes[POINTED].direct
+end
+if id == 0 then
+    id = nil
+end
+if button == "WheelPad" then
+    if self:GetAttribute("wconfirm") then
+        id = nil
+    end
+    self:RunAttribute("_wclose")
+    return id
+end
+if button == "WheelPadEnter" then
+    if id then
+        self:RunAttribute("_wclose")
+        return id
+    end
+    if items then
+        PHASE, PADOPEN = "categories", nil
+    elseif POINTED then
+        PHASE, PADOPEN = "items", POINTED
+    end
+elseif items then
+    PHASE, PADOPEN = "categories", nil
+end
+self:SetAttribute("wphase", PHASE)
+self:SetAttribute("wpadopen", PADOPEN or 0)
+return nil
 ]=]
 
 -- A look at the cursor (still: from the clock, so resting counts)
 local SAMPLE = [=[
 local still = ...
-if self:GetAttribute("wstate") ~= "open" or not WHEEL then
+if self:GetAttribute("wstate") ~= "open" or not WHEEL or MODE ~= "mouse" then
     return
 end
 local fx, fy = self:GetFrameRef("wanchor"):GetMousePosition()
@@ -250,6 +383,11 @@ self:SetAttribute("wopen", OPEN or 0)
 local CLOSE_WHEEL = [=[
 self:GetFrameRef("wcatcher"):Hide()
 self:ClearBinding("ESCAPE")
+if MODE == "pad" and WHEEL then
+    for key in gmatch(WHEEL.padKeys, "([^;=]+)=") do
+        self:ClearBinding(key)
+    end
+end
 self:SetAttribute("wstate", "closed")
 ]=]
 
@@ -264,6 +402,15 @@ if self:GetAttribute("wstate") ~= "open" then
 end
 if button == "WheelEscape" then
     self:RunAttribute("_wclose")
+    return nil
+end
+if MODE == "pad" then
+    if button == "WheelPad" or button == "WheelPadEnter" or button == "WheelPadBack" then
+        return self:RunAttribute("_padrelease", button)
+    end
+    return nil
+end
+if button ~= "WheelKey" and button ~= "WheelClick" and button ~= "WheelRight" then
     return nil
 end
 if button == "WheelRight" then
@@ -318,7 +465,10 @@ else
 end
 ]=]
 
-W.SNIPPETS = { _wparse = PARSE, _point = POINT, _wopen = OPEN_WHEEL, _wsample = SAMPLE, _wclose = CLOSE_WHEEL, _wrelease = RELEASE }
+W.SNIPPETS = {
+    _wparse = PARSE, _point = POINT, _padpoint = PAD_POINT, _wdown = DOWN, _wsample = SAMPLE, _padsample = PAD_SAMPLE,
+    _wclose = CLOSE_WHEEL, _wrelease = RELEASE, _padrelease = PAD_RELEASE,
+}
 W.PULSE = PULSE
 
 -- What the wheel shows: the same snippet, run here on the secure wheel's state -----------------
@@ -338,32 +488,62 @@ function reader:GetAttribute(name)
     return CharadesCombatRunner and CharadesCombatRunner:GetAttribute(name)
 end
 
--- The open category and the selection (as "_point" leaves them) for this cursor offset
-function W.Display(dx, dy)
+-- The snippets' environment here, with the wheel's layout as the runner has it now
+local function Prepare()
     local runner = CharadesCombatRunner
     if not runner then
-        return nil, 0
+        return nil
     end
     if not display.env then
         display.env = { newtable = function() return {} end, math = math, strsplit = strsplit, gmatch = string.gmatch, tonumber = tonumber }
         display.point = Compile(POINT, display.env)
+        display.padPoint = Compile(PAD_POINT, display.env)
         display.parse = Compile(PARSE, display.env)
     end
-    local env = display.env
-    if env.WSERIAL ~= runner:GetAttribute("wserial") then
+    if display.env.WSERIAL ~= runner:GetAttribute("wserial") then
         display.parse(reader)
     end
+    return display.env
+end
+
+-- The open category and the selection (as "_point" leaves them) for this cursor offset
+function W.Display(dx, dy)
+    local env = Prepare()
+    if not env then
+        return nil, 0
+    end
+    local runner = CharadesCombatRunner
     local open = tonumber(runner:GetAttribute("wopen")) or 0
     env.OPEN, env.SEL = open > 0 and open or nil, 0
     display.point(reader, dx, dy, nil)
     return env.OPEN, env.SEL
 end
 
+-- The gamepad wheel's phase as the secure wheel has it: "categories" or "items", and the
+-- category entered
+function W.PadPhase()
+    local runner = CharadesCombatRunner
+    local entered = runner and tonumber(runner:GetAttribute("wpadopen")) or 0
+    return runner and runner:GetAttribute("wphase") or "categories", entered > 0 and entered or nil
+end
+
+-- What the stick (x, y, length) points at, as "_padpoint" decides it: the category pointed at
+-- and the selection
+function W.PadDisplay(x, y, length)
+    local env = Prepare()
+    if not env then
+        return nil, 0
+    end
+    env.PHASE, env.PADOPEN = W.PadPhase()
+    display.padPoint(reader, x, y, length)
+    return env.POINTED, env.SEL
+end
+
 -- Loading when combat starts ----------------------------------------------------------------------
 
 local anchor, catcher, pulse
 local recent -- Recent as it was when combat started, while the secure wheel has it
-local keys = {} -- the wheel's keys bound to the runner
+local keys = {} -- the wheel's keys bound to the runner: key -> button
 
 -- Recent as the wheel shows it in combat; nil out of combat
 function W.Recent()
@@ -374,13 +554,25 @@ local function Number(value)
     return string.format("%.3f", value or 0)
 end
 
--- The keyboard keys of the wheel (a gamepad button opens the gamepad wheel, which works in
--- combat as before)
+-- The gamepad's enter and back keys while the wheel is open, as "key=WheelPadEnter;..."
+local function PadKeys()
+    local list = {}
+    for _, entry in ipairs(ns.Gamepad.WheelButtonKeys()) do
+        table.insert(list, entry[1] .. "=" .. (entry[2] == "enter" and "WheelPadEnter" or "WheelPadBack"))
+    end
+    return table.concat(list, ";")
+end
+
+-- The wheel's keys and what they click on the runner: a keyboard key opens the wheel for the
+-- mouse, a gamepad button for the stick (when the client can tell the runner where it points)
 local function WheelKeys()
     local list = {}
+    local padWorks = ns.Gamepad.StickIndex() ~= nil
     for _, key in ipairs({ GetBindingKey("CHARADES_WHEEL") }) do
         if not ns.Gamepad.PadButton(key) then
-            table.insert(list, key)
+            list[key] = "WheelKey"
+        elseif padWorks then
+            list[key] = "WheelPad"
         end
     end
     return list
@@ -392,7 +584,7 @@ local function Load(add, runner)
     recent = nil
     runner:SetAttribute("wheel", nil)
     runner:SetAttribute("wstate", "closed")
-    if #keys == 0 or not anchor then
+    if not next(keys) or not anchor then
         return
     end
     recent = {}
@@ -414,6 +606,7 @@ local function Load(add, runner)
         Number(data.itemWidth), Number(data.tolerance), Number(data.stillReach), #data.nodes,
         Number(data.wayFrom), data.slots or 0, Number(data.innerWidth), data.bands or 0, data.bandItems or 0,
         Number(data.bandRadius1), Number(data.bandDepth), Number(data.bandGap), table.concat(widths, ","),
+        Number(data.deadZone), Number(data.padReach), ns.Gamepad.StickIndex() or 0, PadKeys(),
     }, FIELD))
     for index, node in ipairs(data.nodes) do
         local items = {}
@@ -422,7 +615,7 @@ local function Load(add, runner)
         end
         runner:SetAttribute("wnode" .. index, table.concat({
             node.direct and add(node.direct) or 0, node.slot, Number(node.clock), Number(node.x), Number(node.y),
-            Number(node.angle), node.count, Number(node.fan), table.concat(items, ";"),
+            Number(node.angle), node.count, Number(node.fan), table.concat(items, ";"), Number(node.padClock),
         }, FIELD))
     end
     runner:SetAttribute("wsize", SIZE)
@@ -437,8 +630,8 @@ local function Bind(runner)
     end
     anchor:Show()
     RegisterStateDriver(pulse, "pulse", "1")
-    for _, key in ipairs(keys) do
-        SetOverrideBindingClick(runner, true, key, runner:GetName(), "WheelKey")
+    for key, button in pairs(keys) do
+        SetOverrideBindingClick(runner, true, key, runner:GetName(), button)
     end
 end
 
@@ -459,7 +652,7 @@ end
 
 -- After a press: the wheel shows open or closed as the secure wheel has it
 local function Sync(runner)
-    ns.ShowCombatWheel(runner:GetAttribute("wstate") == "open")
+    ns.ShowCombatWheel(runner:GetAttribute("wstate") == "open", runner:GetAttribute("wmode") == "pad")
 end
 
 local function Create(runner)

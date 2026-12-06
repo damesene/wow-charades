@@ -719,9 +719,10 @@ function G.IsSupported()
     return blocker ~= nil
 end
 
--- The wheel opened with the gamepad: read the stick; in combat also take the buttons.
+-- The wheel opened with the gamepad: read the stick; in combat also take the buttons, unless
+-- secureButtons (the secure wheel in combat has them bound to itself, CombatWheel.lua).
 -- handler(kind) gets "enter", "back" and (in combat) "release".
-function G.StartReading(handler)
+function G.StartReading(handler, secureButtons)
     if not blocker or not G.IsActive() then
         return false
     end
@@ -745,7 +746,7 @@ function G.StartReading(handler)
         dispatcher:Hide()
         blocker:Show()
     end
-    if InCombatLockdown() then
+    if InCombatLockdown() and not secureButtons then
         buttons:Show()
     end
     -- Pairs bound before the wheel opened give way to the wheel's own buttons (GamepadPairs.lua)
@@ -783,10 +784,10 @@ end
 -- while the wheel is open, and the game then sees CTRL-PAD1 rather than PAD1: enter and back
 -- are bound with the wheel's modifiers too. The bindings belong to owner and go with
 -- ClearOverrideBindings(owner).
-function G.BindButtons(owner, buttonName)
-    if InCombatLockdown() then
-        return
-    end
+-- The keys of the enter and back buttons while the wheel is open: a list of { key, "enter" or
+-- "back" } (the secure wheel in combat binds them itself, CombatWheel.lua)
+function G.WheelButtonKeys()
+    local list = {}
     local wheelButtons = G.WheelButtons()
     local enter, back = G.EnterButton(), G.BackButton()
     local prefixes = { [""] = true }
@@ -797,12 +798,39 @@ function G.BindButtons(owner, buttonName)
     end
     for prefix in pairs(prefixes) do
         if not wheelButtons[enter] then
-            SetOverrideBindingClick(owner, true, prefix .. enter, buttonName, "PadEnter")
+            table.insert(list, { prefix .. enter, "enter" })
         end
         if back ~= enter and not wheelButtons[back] then
-            SetOverrideBindingClick(owner, true, prefix .. back, buttonName, "PadBack")
+            table.insert(list, { prefix .. back, "back" })
         end
     end
+    return list
+end
+
+function G.BindButtons(owner, buttonName)
+    if InCombatLockdown() then
+        return
+    end
+    for _, entry in ipairs(G.WheelButtonKeys()) do
+        SetOverrideBindingClick(owner, true, entry[1], buttonName, entry[2] == "enter" and "PadEnter" or "PadBack")
+    end
+end
+
+-- The index of the wheel's stick in the gamepad's state (GetGamePadState().sticks), or nil
+function G.StickIndex()
+    if not (C_GamePad and C_GamePad.StickIndexToConfigName) then
+        return nil
+    end
+    for index = 0, 7 do
+        local name = C_GamePad.StickIndexToConfigName(index)
+        if not name then
+            return nil
+        end
+        if name == G.Stick() then
+            return index + 1
+        end
+    end
+    return nil
 end
 
 -- /charades gamepad: what the game reports, for finding out why something does not work

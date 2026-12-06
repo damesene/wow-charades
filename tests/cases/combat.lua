@@ -305,6 +305,74 @@ check("combat wheel: resting on it opens it", env().OPEN == neighbour.index)
 secureClick(runner, "WheelEscape")
 combatEnd()
 
+-- the gamepad wheel in combat: the runner reads the stick at each press
+local savedPad = C_GamePad
+local padStick = { x = 0, y = 0, len = 0 }
+C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = function() return 1 end,
+  GetDeviceMappedState = function() return { sticks = { { x = 0, y = 0, len = 0 }, padStick }, buttons = {} } end,
+  StickIndexToConfigName = function(i) return ({ [0] = "Left", [1] = "Right" })[i] end }
+ns.db.gamepadStick = "RIGHT"
+for i = 1, 8 do table.remove(ns.data.categories) end
+SetBinding("PADRTRIGGER", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+local dispatcher = ns.Gamepad.frames.dispatcher
+local function stick(clock, length)
+  local r = math.rad(clock or 0)
+  length = clock and (length or 1) or 0
+  padStick.x, padStick.y, padStick.len = math.sin(r) * length, math.cos(r) * length, length
+  dispatcher.scripts.OnGamePadStick(dispatcher, "Right", padStick.x, padStick.y, length)
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+end
+local function keyFor(button) for key, o in pairs(overrides) do if o.name == "CharadesCombatRunner" and o.button == button then return key end end end
+local function padPress(button) secureClick(runner, button) end
+ns.CancelSequence()
+combatStart()
+check("combat pad wheel: the gamepad's wheel button points at the runner", overrides["PADRTRIGGER"] and overrides["PADRTRIGGER"].name == "CharadesCombatRunner"
+  and overrides["PADRTRIGGER"].button == "WheelPad")
+stick(nil)
+secureHalf(runner, "WheelPad", true)
+local enterKey, backKey = keyFor("WheelPadEnter"), keyFor("WheelPadBack")
+check("combat pad wheel: the press opens it on Favorites' items, its enter and back buttons bound", CharadesWheel.shown and env().MODE == "pad"
+  and env().PHASE == "items" and env().PADOPEN == 1 and enterKey ~= nil and backKey ~= nil and not catcherC.shown)
+padPress("WheelPadBack")
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat pad wheel: back goes to the categories, on screen too", env().PHASE == "categories" and #frames("item") == 0)
+local nodes = frames("node")
+-- in the ring a direction with no category in reach points at none
+stick((nodes[1].clock + nodes[2].clock) / 2)
+padPress("WheelPadEnter")
+check("combat pad wheel: between categories nothing is pointed at", env().PHASE == "categories" and CharadesWheel.center.text == "")
+stick(nodes[2].clock)
+check("combat pad wheel: the stick points at a category on screen as the runner will take it", CharadesWheel.center.text == "Talk")
+padPress("WheelPadEnter")
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat pad wheel: enter enters it", env().PHASE == "items" and env().PADOPEN == 2 and #frames("item") == 3)
+stick(120)
+check("combat pad wheel: the stick picks an item around the circle", CharadesWheel.center.text == "Bye")
+local before = #log
+secureHalf(runner, "WheelPad", false)
+check("combat pad wheel: letting go uses it, its chat with the press", macros(before) == "/y Bye" and not CharadesWheel.shown
+  and keyFor("WheelPadEnter") == nil and overrides["ESCAPE"] == nil)
+-- a category of one action: enter uses it
+stick(nil)
+secureHalf(runner, "WheelPad", true)
+padPress("WheelPadBack")
+stick(nodes[3].clock)
+check("combat pad wheel: a category of one action is selected itself", CharadesWheel.center.text == "Cheer")
+padPress("WheelPadEnter")
+check("combat pad wheel: enter uses it", last() == "EMOTE:CHEER" and not CharadesWheel.shown)
+secureHalf(runner, "WheelPad", false)
+check("combat pad wheel: the wheel button's release after it does nothing", not CharadesWheel.shown)
+-- enter pressed before the wheel opened does not count
+stick(nil)
+secureHalf(runner, "WheelPadEnter", true)
+secureHalf(runner, "WheelPad", true)
+secureHalf(runner, "WheelPadEnter", false)
+check("combat pad wheel: an enter pressed before it opened does not count", CharadesWheel.shown and env().PHASE == "items")
+secureClick(runner, "WheelEscape")
+combatEnd()
+SetBinding("PADRTRIGGER"); ns.UpdateSecureKeys()
+C_GamePad = savedPad
+
 -- out of combat everything is as before
 check("combat wheel: out of combat the wheel key clicks the secure catcher again", overrides["F11"] and overrides["F11"].name == "CharadesSecureWheel")
 SetBinding("F11"); ns.UpdateSecureKeys()
