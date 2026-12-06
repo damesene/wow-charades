@@ -549,20 +549,23 @@ function Core.Load()
     runner:SetAttribute("stateserial", (runner:GetAttribute("stateserial") or 0) + 1)
     -- The keys: every favorite (so the runner knows each use), Continue and Cancel. Priority
     -- bindings, above the out-of-combat ones of Secure.lua.
+    -- "ownkeys" lists them, for the wheel to give back the keys it takes while open.
     ClearOverrideBindings(runner)
-    for index = 1, ns.FAVORITE_BINDINGS do
-        if ns.data.favorites[index] then
-            for _, key in ipairs(KeysOf("CHARADES_FAV" .. index)) do
-                SetOverrideBindingClick(runner, true, key, RUNNER, "Fav" .. index)
-            end
+    local own = {}
+    local function Bind(binding, button)
+        for _, key in ipairs(KeysOf(binding)) do
+            SetOverrideBindingClick(runner, true, key, RUNNER, button)
+            table.insert(own, key .. "=" .. button)
         end
     end
-    for _, key in ipairs(KeysOf("CHARADES_CONTINUE")) do
-        SetOverrideBindingClick(runner, true, key, RUNNER, "Continue")
+    for index = 1, ns.FAVORITE_BINDINGS do
+        if ns.data.favorites[index] then
+            Bind("CHARADES_FAV" .. index, "Fav" .. index)
+        end
     end
-    for _, key in ipairs(KeysOf("CHARADES_CANCEL")) do
-        SetOverrideBindingClick(runner, true, key, RUNNER, "Cancel")
-    end
+    Bind("CHARADES_CONTINUE", "Continue")
+    Bind("CHARADES_CANCEL", "Cancel")
+    runner:SetAttribute("ownkeys", table.concat(own, ";"))
     for _, part in ipairs(parts) do
         if part.bind then
             part.bind(runner)

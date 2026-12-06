@@ -429,6 +429,9 @@ secureHalf(CharadesSecureWheel, "WheelPad", false)
 check("combat pad wheel: letting go uses what the stick points at", macros(beforeTake) == "/s Ahoj" and not CharadesWheel.shown)
 combatEnd()
 ns.CancelSequence()
+-- Continue on the gamepad's back button too: the wheel takes the button while open only
+local padBackKey = ns.Gamepad.BackButton()
+SetBinding(padBackKey, "CHARADES_CONTINUE")
 combatStart()
 check("combat pad wheel: the gamepad's wheel button points at the runner", overrides["PADRTRIGGER"] and overrides["PADRTRIGGER"].name == "CharadesCombatRunner"
   and overrides["PADRTRIGGER"].button == "WheelPad")
@@ -465,6 +468,7 @@ local before = #log
 secureHalf(runner, "WheelPad", false)
 check("combat pad wheel: letting go uses what it shows, its chat with the press", macros(before) == "/y Bye" and not CharadesWheel.shown
   and keyFor("WheelPadEnter") == nil and overrides["ESCAPE"] == nil)
+check("combat pad wheel: closing gives the back button back to Continue", overrides[padBackKey] and overrides[padBackKey].button == "Continue")
 -- a category of one action: enter uses it
 stick(nil)
 secureHalf(runner, "WheelPad", true)
@@ -483,7 +487,7 @@ secureHalf(runner, "WheelPadEnter", false)
 check("combat pad wheel: an enter pressed before it opened does not count", CharadesWheel.shown and env().PHASE == "items")
 secureClick(runner, "WheelEscape")
 combatEnd()
-SetBinding("PADRTRIGGER"); ns.UpdateSecureKeys()
+SetBinding("PADRTRIGGER"); SetBinding(padBackKey); ns.UpdateSecureKeys()
 C_GamePad = savedPad
 
 -- out of combat everything is as before

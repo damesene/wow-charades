@@ -131,7 +131,7 @@ local function Restricted(frame)
   if env then return env end
   local base = {
     newtable = function(...) return { ... } end, pairs = pairs, ipairs = ipairs, tinsert = table.insert,
-    gmatch = string.gmatch, strsub = string.sub, strfind = string.find, strmatch = string.match, strsplit = strsplit,
+    gmatch = string.gmatch, strsub = string.sub, strfind = string.find, strmatch = string.match, strlen = string.len, strsplit = strsplit,
     tonumber = tonumber, tostring = tostring, random = math.random, floor = math.floor, math = math,
   }
   env = setmetatable({}, { __index = function(_, k)

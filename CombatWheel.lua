@@ -531,9 +531,18 @@ local probe = self:GetFrameRef("wprobe")
 probe:UnregisterAutoHide()
 probe:Hide()
 self:GetFrameRef("wcatcher"):Hide()
-self:ClearBinding("ESCAPE")
+-- The keys the open wheel took: back to what the runner bound them to (a favorite or Continue
+-- on the gamepad's enter or back button), or to nothing
+local own = ";" .. (self:GetAttribute("ownkeys") or "")
+local taken = "ESCAPE=;"
 if MODE == "pad" and WHEEL then
-    for key in gmatch(WHEEL.padKeys, "([^;=]+)=") do
+    taken = taken .. WHEEL.padKeys
+end
+for key in gmatch(taken, "([^;=]+)=") do
+    local at = strfind(own, ";" .. key .. "=", 1, true)
+    if at then
+        self:SetBindingClick(true, key, self, strmatch(own, "^[^;]*", at + strlen(key) + 2))
+    else
         self:ClearBinding(key)
     end
 end
