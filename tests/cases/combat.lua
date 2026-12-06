@@ -184,6 +184,31 @@ press("Fav10")
 press("Continue")
 check("combat: a picked /wait at the start of a /queue passes the wait for the press on", macros(before) == "/dance")
 press("Cancel")
+-- not beyond its /queue: a top-level "/queue" that picks /wait leaves the next step to run on its own
+combatEnd()
+ns.data.favorites[10] = "/queue [exists] /wait 1 | /s Q; /dance"
+combatStart()
+timers = {}
+before = #log
+press("Fav10")
+fireTimer()
+press("Continue")
+check("combat: a /wait picked by a /queue step does not make the next step wait", macros(before) == "" and last() == "EMOTE:DANCE")
+press("Cancel")
+-- a /queue whose first step has nothing that holds: the next step of the /queue waits instead
+combatEnd()
+ns.data.favorites[10] = "/queue ([exists] /s X; /dance); /s After"
+gameState.exists = nil
+combatStart()
+timers = {}
+before = #log
+press("Fav10")
+local queuedSeq = ns.GetSequence()
+press("Continue")
+check("combat: nothing holding at the start of a /queue passes the wait for the press on", macros(before) == "/dance"
+  and queuedSeq.steps[2].status == "done")
+press("Cancel")
+gameState.exists = true
 mods.shift = nil
 gameState.exists = nil
 timers = {}
@@ -435,7 +460,8 @@ check("combat wheel: staying on it opens it", env().OPEN == many.index)
 glide((many.x + neighbour.x) / 2, (many.y + neighbour.y) / 2)
 glide(neighbour.x, neighbour.y)
 glide(neighbour.x + 1, neighbour.y)
-check("combat wheel: moving on fast, nothing more is seen until the tick", env().OPEN == many.index and CharadesWheel.center.text ~= neighbour.labelText)
+check("combat wheel: moving on fast, the runner sees nothing more until the tick", env().OPEN == many.index)
+check("combat wheel: and the screen shows what a release would use now", CharadesWheel.center.text == neighbour.labelText)
 stateTick(); CharadesWheel.scripts.OnUpdate(CharadesWheel)
 slide(neighbour.x + 1, neighbour.y, many.x, many.y, 20)
 check("combat wheel: after the tick a slow move is followed frame by frame again", env().OPEN == many.index and CharadesWheel.center.text == many.labelText)

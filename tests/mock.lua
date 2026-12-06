@@ -14,7 +14,14 @@ local function Widget(name)
       if k == "SetFrameRef" then rawset(self, "frameref-" .. a[1], a[2]); return end
       if k == "GetName" then return rawget(self, "wname") end
       if k == "GetAttribute" then return (rawget(self, "attrs") or {})[a[1]] end
-      if k == "IsMouseOver" then return rawget(self, "mouseOver") end
+      if k == "IsMouseOver" then
+        -- a frame a snippet put at the cursor: over it while the cursor is within its size
+        local acx, acy = rawget(self, "acx"), rawget(self, "acy")
+        if rawget(self, "mouseOver") == nil and acx then
+          return math.abs(cursor[1] - acx) <= (rawget(self, "w") or 0) / 2 and math.abs(cursor[2] - acy) <= (rawget(self, "h") or 0) / 2
+        end
+        return rawget(self, "mouseOver")
+      end
       if k == "GetFrameLevel" then return 5 end
       if k == "GetFrameStrata" then return "MEDIUM" end
       if k == "GetScript" then return self.scripts[a[1]] end

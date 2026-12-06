@@ -187,10 +187,12 @@ for text in gmatch(ids, "%d+") do
         LEAVES[COUNT] = n
         WAITS[COUNT] = tonumber(wait)
     else
-        local mine = nil
+        local mine, outer = nil, QGROUP_OPEN
         if strfind(node.flags, "q", 1, true) and not QUEUE_OPEN then
             QUEUE_OPEN = 1
             mine = 1
+            -- the leaves of this /queue: its mark passes only among them, as in the sequence
+            QGROUP_OPEN = n
         end
         local v = 0
         if strfind(node.flags, "s", 1, true) then
@@ -203,10 +205,12 @@ for text in gmatch(ids, "%d+") do
             COUNT = COUNT + 1
             LEAVES[COUNT] = n
             QUEUED[COUNT] = QUEUE_OPEN
+            QGROUP[COUNT] = QGROUP_OPEN
             QUEUE_OPEN = nil
         end
         if mine then
             QUEUE_OPEN = nil
+            QGROUP_OPEN = outer
         end
     end
 end
@@ -229,8 +233,8 @@ if not PLAN then
 end
 CURRENT = id
 PICKS, DONE, MODS = newtable(), newtable(), newtable()
-LEAVES, WAITS, QUEUED = newtable(), newtable(), newtable()
-COUNT, QUEUE_OPEN = 0, nil
+LEAVES, WAITS, QUEUED, QGROUP = newtable(), newtable(), newtable(), newtable()
+COUNT, QUEUE_OPEN, QGROUP_OPEN = 0, nil, nil
 MODS.shift = IsShiftKeyDown()
 MODS.ctrl = IsControlKeyDown()
 MODS.alt = IsAltKeyDown()
@@ -283,19 +287,16 @@ for i = 1, COUNT do
         local slot = strfind(node.flags, "p", 1, true) or QUEUED[i]
         local v = self:RunAttribute("_choose", n)
         local var = v > 0 and node.vars[v]
-        if var and var.kind == "w" and not QUEUED[i] then
-            -- A picked "/wait n" is no step: it is the pause before the next one, as in the
-            -- sequence (whatever pause came before it)
-            gap = tonumber(var.payload)
+        if v == 0 or var.kind == "w" then
+            -- No step: nothing holds, or a picked "/wait n", which is the pause before the next
+            -- step, as in the sequence (whatever pause came before it)
+            gap = v > 0 and tonumber(var.payload) or nil
             if slot then
                 PICKS[n] = v
                 DONE[n] = 1
             end
-        elseif v == 0 then
-            gap = nil
-            if slot then
-                DONE[n] = 1
-                PICKS[n] = 0
+            if QUEUED[i] then
+                self:RunAttribute("_passqueue", i)
             end
         else
             local delay = gap or ((running == 0) and 0 or 2)
@@ -318,13 +319,15 @@ end
 return lines, sent
 ]=]
 
--- A "/wait" picked where a "/queue" starts is no step: the step after it waits for the press
--- instead, as in the sequence
+-- Where a "/queue" starts, a "/wait" picked or nothing that holds is no step: the next step of
+-- the same /queue waits for the press instead (none: the mark is gone), as in the sequence
 local PASS_QUEUE = [=[
 local i = ...
 for j = i + 1, COUNT do
     if not WAITS[j] then
-        QUEUED[j] = 1
+        if QGROUP[j] == QGROUP[i] then
+            QUEUED[j] = 1
+        end
         return
     end
 end
@@ -348,9 +351,11 @@ for i = 1, COUNT do
                 local v = self:RunAttribute("_choose", n)
                 DONE[n] = 1
                 PICKS[n] = v
-                if v > 0 and node.vars[v].kind == "w" and QUEUED[i] then
-                    self:RunAttribute("_passqueue", i)
-                elseif v > 0 and node.vars[v].kind ~= "w" then
+                if v == 0 or node.vars[v].kind == "w" then
+                    if QUEUED[i] then
+                        self:RunAttribute("_passqueue", i)
+                    end
+                else
                     found = 1
                     sent = sent .. n .. ","
                     if node.vars[v].payload ~= "" then
@@ -386,6 +391,9 @@ for i = 1, COUNT do
             elseif slot and not DONE[n] then
                 DONE[n] = 1
                 PICKS[n] = 0
+                if QUEUED[i] then
+                    self:RunAttribute("_passqueue", i)
+                end
             end
         end
     end

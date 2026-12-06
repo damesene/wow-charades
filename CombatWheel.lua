@@ -34,16 +34,20 @@ ns.CombatWheel = W
 
 local Core = ns.CombatCore
 local FIELD, SIZE = "\031", 8000 -- the anchor is far bigger than any screen: the cursor is always on it
--- The probe's smallest size: moving the cursor half of it counts as moving (Load makes it bigger)
-local PROBE_SIZE = 4
+-- The probe's size before Load sets it (two quick steps across, see there), and its smallest
+local PROBE_SIZE = 2
 
 -- The fields of the wheel's head (attribute "wheel"), in order: Load writes them and PARSE
--- reads them by these names, so a field is added in one place
+-- reads them by these names, so a field is added here (and converted in PARSE). They become
+-- locals of PARSE: not "w", "head", "b" or another name PARSE uses.
 local HEAD = {
     "style", "hub", "reach", "selectFrom", "openAt", "ox", "oy", "halfW", "halfH", "itemW", "tol", "still",
     "count", "way", "slots", "innerW", "bands", "bandItems", "r1", "depth", "gap", "widths", "deadZone",
     "padReach", "stick", "padKeys", "itemH", "quickStep", "hysteresis",
 }
+
+-- The secure frames (made with the runner, see Create)
+local anchor, catcher, pulse, probe
 
 -- The snippets ----------------------------------------------------------------------------------
 
@@ -526,9 +530,10 @@ local size = self:GetAttribute("wsize")
 local dx, dy = (fx - 0.5) * size, (fy - 0.5) * size
 local rested, quick = nil, nil
 if kind == "move" then
-    -- Far since the last look, in one frame: moving fast. (Moving on that fast, the cursor is
-    -- off the probe before the hover driver looks: nothing more until the next tick.)
-    if LASTX and (dx - LASTX) ^ 2 + (dy - LASTY) ^ 2 > WHEEL.quickStep ^ 2 then
+    -- The probe is a quick step either way from where the last look put it, so the cursor got
+    -- out of it more than a quick step further only by moving fast. (Moving on that fast, it
+    -- is off the new probe before the hover driver looks: nothing more until the next tick.)
+    if LASTX and (dx - LASTX) ^ 2 + (dy - LASTY) ^ 2 > (2 * WHEEL.quickStep) ^ 2 then
         quick = 1
     end
     MOVED = 1
@@ -736,11 +741,14 @@ function W.Display(dx, dy)
     env.OPEN, env.SEL = open, 0
     display.point(reader, dx, dy, nil, nil)
     -- Which category is open is the secure wheel's to say (its timing cannot be copied here):
-    -- until it opens another, nothing of the other is selected
-    if env.OPEN ~= open then
+    -- until it opens another, nothing of the other is selected. Except when it has lost the
+    -- cursor (the probe no longer under it, after a fast move): then what a release would use
+    -- now, which is what this looked at.
+    local lost = probe and probe:IsShown() and not probe:IsMouseOver()
+    if env.OPEN ~= open and not lost then
         return open, 0
     end
-    return open, env.SEL
+    return env.OPEN, env.SEL
 end
 
 -- The gamepad wheel's phase as the secure wheel has it: "categories" or "items", and the
@@ -766,7 +774,6 @@ end
 
 -- Loading when combat starts ----------------------------------------------------------------------
 
-local anchor, catcher, pulse, probe
 local recent -- Recent as it was when combat started, while the secure wheel has it
 local keys = {} -- the wheel's keys bound to the runner: key -> button
 
@@ -841,9 +848,9 @@ local function Load(add, runner)
         fields[index] = assert(head[name], name)
     end
     runner:SetAttribute("wheel", table.concat(fields, FIELD))
-    -- Half the quick step across: a move is seen once the cursor goes half that far, and the
-    -- probe is lost only when it goes on at half the quick speed or more
-    local probeSize = math.max(PROBE_SIZE, data.quickStep or 0)
+    -- Two quick steps across: a move is seen once the cursor goes a quick step, and the probe is
+    -- lost only when the cursor goes on faster than a quick step a frame (the quick speed)
+    local probeSize = math.max(PROBE_SIZE, 2 * (data.quickStep or 0))
     probe:SetSize(probeSize, probeSize)
     for index, node in ipairs(data.nodes) do
         local items = {}
