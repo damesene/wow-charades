@@ -1336,6 +1336,19 @@ local function Refresh()
 end
 
 local Advance -- below: runs the steps whose turn has come
+
+-- The step of the sequence that sent chat last, for chat the game blocks after all (below)
+local lastRun
+
+-- Runs a step that needs no press, remembering it when it sent chat
+local function RunStep(step)
+    local sends = ns.Channels.sends
+    lastRun = { sequence = sequence, index = sequence.index, step = step }
+    ExecuteStep(step.text)
+    if ns.Channels.sends == sends then
+        lastRun = nil
+    end
+end
 local StepSkipped -- below
 
 -- While a sequence with conditions runs, its preview follows what changes in the game
@@ -1835,7 +1848,7 @@ function Advance()
                 break
             else
                 Commit(sequence.run, step)
-                ExecuteStep(step.text)
+                RunStep(step)
                 StepDone(step)
             end
         end
@@ -1853,6 +1866,41 @@ function ns.CancelSequence()
     sequence = nil
     ticker:Hide()
     Changed()
+end
+
+-- The game refused chat Charades sent directly (Channels.lua): its step waits for Continue at
+-- once, so the text is not lost. Looked at the next frame, as the game may report the block
+-- while the step still runs. Only while nothing after the step has run, and not while the secure
+-- runner follows the sequence in combat: its plan, made when combat started, counts the step
+-- as one without a press. done(true) when the step waits again.
+function ns.Channels.OnBlocked(done)
+    local last = lastRun
+    lastRun = nil
+    if not last then
+        done(false)
+        return
+    end
+    C_Timer.After(0, function()
+        if sequence ~= last.sequence or sequence.run.combat or sequence.index ~= last.index + 1
+            or sequence.steps[last.index] ~= last.step then
+            done(false)
+            return
+        end
+        if sequence.timer then
+            sequence.timer:Cancel()
+            sequence.timer = nil
+        end
+        -- Back to the step: its variant stays decided, and as its chat type now needs a press it
+        -- waits for one (Expand)
+        sequence.index = last.index
+        sequence.sent = math.min(sequence.sent or 0, last.index - 1)
+        sequence.done, sequence.finishedAt = nil, nil
+        sequence.waited, sequence.due = 0, true
+        last.step.status = nil
+        ticker:SetShown(sequence.run.conditional)
+        Advance()
+        done(true)
+    end)
 end
 
 -- clicked: a secure click started it and sent the chat text of the steps at the very start
@@ -1895,7 +1943,7 @@ function ns.ContinueSequence(sent)
     end
     Commit(sequence.run, step)
     if not step.protected then
-        ExecuteStep(step.text)
+        RunStep(step)
     end
     StepDone(step)
     Advance()
@@ -2027,7 +2075,7 @@ function ns.FollowCombatContinue(action, decided, sent)
             if step.skipped or NeedsYou(step) then
                 StepSkipped(step, "early")
             else
-                ExecuteStep(step.text)
+                RunStep(step)
                 StepDone(step)
             end
         end

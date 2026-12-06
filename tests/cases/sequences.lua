@@ -757,4 +757,51 @@ check("channels: a blocked channel is remembered", ns.db.blockedChannels and ns.
 check("channels: and its text waits for a press", ns.SecureMacroFor("/g hi") == "/g hi")
 ns.Channels.Test("reset")
 check("channels: chattest reset forgets it", not ns.Channels.NeedsPress("GUILD"))
+runNextFrame()
+
+-- a step the game blocks waits for Continue at once, whether the block comes during the send or after
+local function blockNow()
+  for _, frame in ipairs(all) do
+    if rawget(frame, "events") and frame.events.ADDON_ACTION_BLOCKED then frame.scripts.OnEvent(frame, "ADDON_ACTION_BLOCKED", "Charades", "SendChatMessage()") end
+  end
+end
+for _, during in ipairs({ false, true }) do
+  local how = during and " (blocked during the send)" or " (blocked after it)"
+  timers = {}
+  local oldSend = C_ChatInfo.SendChatMessage
+  if during then C_ChatInfo.SendChatMessage = function(m, t) oldSend(m, t); blockNow() end end
+  ns.RunAction("/bow; /wait 1; /g Ready; /wave")
+  local seq = ns.GetSequence()
+  timers[1].fn()
+  C_ChatInfo.SendChatMessage = oldSend
+  if not during then blockNow() end
+  check("channels: a blocked step is not shown waiting before the game is heard" .. how, seq.steps[2].status == "done")
+  runNextFrame()
+  check("channels: a blocked step waits for Continue at once" .. how, seq.index == 2 and seq.steps[2].status == "ready" and seq.steps[2].protected
+    and timers[#timers].cancelled and string.find(log[#log], "press Continue to send it", 1, true) ~= nil)
+  check("channels: Continue sends it with the press" .. how, ns.ContinueMacro() == "/g Ready")
+  ns.RunAction(seq.action, ns.CONTINUED)
+  check("channels: and the sequence goes on" .. how, seq.steps[2].status == "done" and seq.steps[3].status == "waiting")
+  timers[#timers].fn()
+  check("channels: to its end" .. how, last() == "EMOTE:WAVE" and seq.done)
+  ns.Channels.Test("reset")
+end
+-- the last step of a sequence too, and not when something after it ran already
+timers = {}
+ns.RunAction("/bow; /wait 1; /g Bye")
+local seq = ns.GetSequence()
+timers[1].fn()
+blockNow(); runNextFrame()
+check("channels: a blocked last step brings the finished sequence back", not seq.done and seq.steps[2].status == "ready")
+ns.CancelSequence(); ns.Channels.Test("reset")
+timers = {}
+local mark = #log
+ns.RunAction("/bow; /wait 1; /g One; /wait 0; /dance")
+seq = ns.GetSequence()
+timers[1].fn()
+blockNow(); runNextFrame()
+local dances = 0
+for i = mark + 1, #log do if log[i] == "EMOTE:DANCE" then dances = dances + 1 end end
+check("channels: not when a step after it ran already", seq.done and dances == 1 and string.find(log[#log], "from now on it waits", 1, true) ~= nil)
+ns.CancelSequence(); ns.Channels.Test("reset")
 end
