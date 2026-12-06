@@ -170,12 +170,15 @@ local function HandleSlashCommand(input)
         for _, line in ipairs(ns.Gamepad.Describe()) do
             ns.Print(line)
         end
+    elseif command == "chattest" or string.find(command, "^chattest%s") then
+        -- Which chat types this client sends without a key press (Channels.lua)
+        ns.Channels.Test(string.match(strtrim(input or ""), "^%S+%s*(.-)$"))
     elseif command == "export" then
         ns.ShowExport()
     elseif command == "import" then
         ns.ShowImport()
     elseif command == "help" then
-        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades wheel (arrange the wheel), /charades actions (how to write actions), /charades anim <number> (an animation on the model there), /charades open <window> (map, bags, ...), /charades whatsnew, /charades gamepad (what the game reports about the gamepad), /charades minimap, /charades autohide")
+        ns.Print("/charades (menu), /charades options, /charades export, /charades import, /charades wheel (arrange the wheel), /charades actions (how to write actions), /charades anim <number> (an animation on the model there), /charades open <window> (map, bags, ...), /charades whatsnew, /charades gamepad (what the game reports about the gamepad), /charades chattest (which chat goes out without a key press), /charades minimap, /charades autohide")
     else
         Charades_Toggle()
     end

@@ -735,3 +735,26 @@ check("import 1.2: cut before escaping, not after", long12Back == ns.EscapeNewCo
 
 SecureCmdOptionParse = oldParse; GetSheathState = nil; IsEquippedItem = nil
 end
+
+do
+-- Chat the game sends without a key press goes out on its own after its pause (Channels.lua)
+timers = {}
+ns.RunAction("/bow; /wait 1; /p Ready; /w Thrall Meet me; /s Hello")
+check("channels: party chat after a pause does not wait for you", ns.GetSequence().steps[2].status == "waiting" and not ns.GetSequence().steps[2].protected)
+timers[1].fn()
+check("channels: it is sent directly when its turn comes", IndexOfList(log, "PARTY:Ready") ~= nil)
+timers[2].fn()
+check("channels: a whisper goes to its target directly", IndexOfList(log, "WHISPER:Meet me") ~= nil)
+timers[3].fn()
+check("channels: say still waits for a key press", ns.GetSequence().steps[4].status == "ready")
+ns.CancelSequence()
+-- a channel the game blocks all the same waits for a press from then on
+ns.Channels.Send("GUILD", "x")
+for _, frame in ipairs(all) do
+  if rawget(frame, "events") and frame.events.ADDON_ACTION_BLOCKED then frame.scripts.OnEvent(frame, "ADDON_ACTION_BLOCKED", "Charades", "SendChatMessage()") end
+end
+check("channels: a blocked channel is remembered", ns.db.blockedChannels and ns.db.blockedChannels.GUILD and ns.Channels.NeedsPress("GUILD"))
+check("channels: and its text waits for a press", ns.SecureMacroFor("/g hi") == "/g hi")
+ns.Channels.Test("reset")
+check("channels: chattest reset forgets it", not ns.Channels.NeedsPress("GUILD"))
+end

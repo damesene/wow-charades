@@ -38,6 +38,13 @@ local function IsChatCommand(command)
     return CHAT_TYPES[command] ~= nil or string.match(command, "^/%d$") ~= nil
 end
 
+-- The chat type a chat command sends ("/p" -> "PARTY"; numbered channels -> "CHANNEL"; a reply
+-- is a whisper)
+local function ChatTypeOf(command)
+    local chatType = CHAT_TYPES[command] or (string.match(command, "^/%d$") and "CHANNEL") or nil
+    return chatType == "REPLY" and "WHISPER" or chatType
+end
+
 local emoteList
 local emoteByCommand
 
@@ -914,7 +921,8 @@ local function NeedsSecure(step)
     end
     local command = string.lower(string.match(step, "^(%S+)"))
     if IsChatCommand(command) then
-        return true
+        -- Only the chat types the game sends from a key press (Channels.lua)
+        return ns.Channels.NeedsPress(ChatTypeOf(command))
     end
     return (ListHasCommand(SecureCmdList, command))
 end
@@ -980,6 +988,26 @@ local function ExecuteStep(step)
     if token then
         DoEmote(token)
         return
+    end
+
+    -- Chat the game sends without a key press goes out directly: the chat box would carry our
+    -- taint into the game's own chat code
+    if IsChatCommand(command) then
+        if rest == "" then
+            return
+        end
+        local chatType, target = ChatTypeOf(command), nil
+        if CHAT_TYPES[command] == "WHISPER" then
+            target, rest = string.match(rest, "^(%S+)%s*(.-)$")
+        elseif CHAT_TYPES[command] == "REPLY" then
+            target = ChatEdit_GetLastTellTarget and ChatEdit_GetLastTellTarget() or nil
+        end
+        if target and target ~= "" and rest ~= "" and ns.Channels.Send(chatType, rest, target) then
+            return
+        end
+        if not target and chatType ~= "WHISPER" and ns.Channels.Send(chatType, rest) then
+            return
+        end
     end
 
     if SendViaChatBox(step) then
