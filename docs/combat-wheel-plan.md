@@ -276,7 +276,7 @@ the enter button opens (gamepad).
 | Recent in the wheel | As it was when combat started |
 | Gamepad sticks | The wheel keeps its stick, the other one works |
 | Gamepad pairs made by Charades (Forever) | Work from up to one tick (0.2 s, or the Gamepad page's pace) after the modifier's button is pressed; the other order (the pair's button first) does not open the wheel |
-| Shortcuts | As today: unprotected windows open, protected ones say so |
+| Shortcuts | As today: unprotected windows open, protected ones say so (tried in WoW Forever: the runner's `/click` on the game's button opens Character in combat, but the window then runs tainted, so the game blocks its gamepad bindings and later secret-value comparisons; left out) |
 | Menu window, quick menu | Protected steps after combat (as today) |
 | Editing, Arrange in wheel, preview | After combat (as today) |
 | The panel's Cancel button | Says to press the Cancel key (the runner cannot hear of the click); without that key it stops only what Lua runs |

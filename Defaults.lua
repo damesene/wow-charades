@@ -119,6 +119,8 @@ ns.DefaultCategories = {
             { label = "Achievements", action = "/charades open achievements", icon = "inv_misc_head_dragon_01" },
             { label = "Collections", action = "/charades open collections", icon = "ability_mount_ridinghorse" },
             { label = "Stopwatch", action = "/charades open stopwatch", icon = "inv_misc_pocketwatch_01" },
+            -- (the game reloads only from a key press or click: the action's press sends it)
+            { label = "Reload", action = "/reload", icon = "spell_nature_wispsplode" },
         },
     },
 }
