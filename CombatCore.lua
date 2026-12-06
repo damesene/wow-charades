@@ -644,6 +644,20 @@ local function Create()
     end
 end
 
+-- Another button acts for the runner when prefix (a snippet run first) lets it: prefix ends
+-- with a plain return for a click the button handles itself
+function Core.Forward(button, prefix)
+    if not runner or InCombatLockdown() then
+        return
+    end
+    SecureHandlerWrapScript(button, "OnClick", runner, prefix .. CLICK)
+    button:HookScript("PostClick", function(_, mouseButton, down)
+        if InCombatLockdown() then
+            OnPostClick(nil, mouseButton, down)
+        end
+    end)
+end
+
 function Core.AddPart(part)
     table.insert(parts, part)
     if runner then

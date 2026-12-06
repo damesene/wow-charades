@@ -739,7 +739,9 @@ function G.StartReading(handler, secureButtons)
         end
     end
     reading, holdUntil, onButton = true, nil, handler
-    if UseTwins() then
+    -- (the secure wheel's buttons mean combat, also when it takes over the wheel as combat
+    -- starts, a moment before the game counts it)
+    if UseTwins() or secureButtons then
         blocker:Hide()
         dispatcher:Show()
     else

@@ -305,6 +305,24 @@ for _, style in ipairs({ "RING", "BOXES" }) do
 end
 ns.SetWheelStyle("RING")
 
+-- combat starting while the wheel is open with the mouse: the key's release may come to the
+-- out-of-combat wheel button that got its press; it acts for the runner then
+cursor = { 500, 400 }
+secureHalf(CharadesSecureWheel, "WheelKey", true)
+combatStart()
+do
+  local talk = frames("node")[2]
+  move(talk.x, talk.y)
+  local hi = frames("item")[1]
+  move(hi.x, hi.y)
+  local before = #log
+  secureHalf(CharadesSecureWheel, "WheelKey", false)
+  check("combat wheel: taken over, the release at the old button uses the item", macros(before) == "/s Hi there" and not CharadesWheel.shown
+    and runner:GetAttribute("wstate") == "closed")
+end
+combatEnd()
+ns.CancelSequence()
+
 -- the ring: on the way to an item over a neighbour, the neighbour opens only when the cursor rests
 -- (a full ring, so the categories are next to each other)
 for i = 1, 8 do table.insert(ns.data.categories, { title = "Extra" .. i, items = { { label = "E" .. i, action = "/e" .. i } } }) end
@@ -360,6 +378,21 @@ local function stick(clock, length)
 end
 local function keyFor(button) for key, o in pairs(overrides) do if o.name == "CharadesCombatRunner" and o.button == button then return key end end end
 local function padPress(button) secureClick(runner, button) end
+ns.CancelSequence()
+-- combat starting while the gamepad wheel is open: the secure wheel takes it over, in its phase
+stick(nil)
+secureHalf(CharadesSecureWheel, "WheelPad", true)
+check("combat pad wheel: (open from the gamepad before combat)", CharadesWheel.shown and ns.Gamepad.IsReading())
+combatStart()
+check("combat pad wheel: combat starting takes it over", CharadesWheel.shown and ns.Gamepad.IsReading() and runner:GetAttribute("wstate") == "open"
+  and runner:GetAttribute("wmode") == "pad" and keyFor("WheelPadBack") ~= nil and not ns.Gamepad.frames.blocker.shown
+  and ns.Gamepad.frames.dispatcher.shown)
+stick(120)
+local beforeTake = #log
+-- (the release of the button pressed before combat may come to the button that got the press)
+secureHalf(CharadesSecureWheel, "WheelPad", false)
+check("combat pad wheel: letting go uses what the stick points at", macros(beforeTake) == "/s Ahoj" and not CharadesWheel.shown)
+combatEnd()
 ns.CancelSequence()
 combatStart()
 check("combat pad wheel: the gamepad's wheel button points at the runner", overrides["PADRTRIGGER"] and overrides["PADRTRIGGER"].name == "CharadesCombatRunner"

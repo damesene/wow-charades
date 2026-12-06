@@ -414,6 +414,10 @@ OPEN = tonumber(self:GetAttribute("wopen"))
 if OPEN == 0 then
     OPEN = nil
 end
+PHASE, PADOPEN, PREV = self:GetAttribute("wphase"), tonumber(self:GetAttribute("wpadopen")), nil
+if PADOPEN == 0 then
+    PADOPEN = nil
+end
 SEL, POINTED, STILLX, STILLY, LASTX, LASTY, MOVED = 0, nil, nil, nil, nil, nil, nil
 if MODE == "mouse" then
     self:RunAttribute("_warm")
@@ -807,14 +811,21 @@ local function Load(add, runner)
     -- Combat started while the wheel was open with the mouse: the secure wheel goes on with it
     local taken = data.taken
     if taken then
-        anchor:ClearAllPoints()
-        anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)
-        runner:SetAttribute("wmode", "mouse")
-        runner:SetAttribute("wopen", taken.open or 0)
+        if taken.pad then
+            runner:SetAttribute("wmode", "pad")
+            runner:SetAttribute("wphase", taken.phase)
+            runner:SetAttribute("wpadopen", taken.open or 0)
+            runner:SetAttribute("wpadprev", 0)
+        else
+            anchor:ClearAllPoints()
+            anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)
+            runner:SetAttribute("wmode", "mouse")
+            runner:SetAttribute("wopen", taken.open or 0)
+        end
         runner:SetAttribute("wstate", "open")
         runner:SetAttribute("wtaken", (runner:GetAttribute("wtaken") or 0) + 1)
     end
-    W.taken = taken ~= nil
+    W.taken = taken
     runner:SetAttribute("wsize", SIZE)
     runner:SetAttribute("wconfirm", ns.db.wheelConfirmClick and true or nil)
     runner:SetAttribute("wrightcancels", ns.db.wheelRightClickCancels and true or nil)
@@ -831,7 +842,13 @@ local function Bind(runner)
         SetOverrideBindingClick(runner, true, key, runner:GetName(), button)
     end
     if W.taken then
-        catcher:Show()
+        if W.taken.pad then
+            for _, entry in ipairs(ns.Gamepad.WheelButtonKeys()) do
+                SetOverrideBindingClick(runner, true, entry[1], runner:GetName(), entry[2] == "enter" and "WheelPadEnter" or "WheelPadBack")
+            end
+        else
+            catcher:Show()
+        end
         SetOverrideBindingClick(runner, true, "ESCAPE", runner:GetName(), "WheelEscape")
     end
 end
@@ -886,6 +903,26 @@ local function Create(runner)
     runner:SetFrameRef("wanchor", anchor)
     runner:SetFrameRef("wcatcher", catcher)
     return catcher, CATCHER_PREFIX
+end
+
+-- The out-of-combat wheel button (Wheel.lua's CharadesSecureWheel): when combat starts while
+-- its key is held, the key's release may still go to it rather than to the runner; while the
+-- secure wheel is open it acts for the runner then
+local FORWARD = [=[
+if control:GetAttribute("wstate") ~= "open" then
+    return
+end
+if button == "PadEnter" then
+    button = "WheelPadEnter"
+elseif button == "PadBack" then
+    button = "WheelPadBack"
+elseif button ~= "WheelKey" and button ~= "WheelPad" then
+    return
+end
+]=]
+
+function W.Forward(button)
+    Core.Forward(button, FORWARD)
 end
 
 Core.AddPart({ snippets = W.SNIPPETS, create = Create, load = Load, bind = Bind, unload = Unload, sync = Sync })

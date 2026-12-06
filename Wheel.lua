@@ -2383,9 +2383,13 @@ function ns.WheelCombatData()
         return nil
     end
     local taken
-    if wheel:IsShown() and not (arranging or previewing or pad.on or combat.on) then
+    if wheel:IsShown() and not (arranging or previewing or combat.on) then
         local x, y = wheel:GetCenter()
-        taken = { x = x, y = y, open = openIndex }
+        taken = { x = x, y = y, open = openIndex, pad = pad.on or nil }
+        if pad.on then
+            taken.phase = pad.phase
+            taken.open = pad.phase == "items" and openIndex or nil
+        end
     end
     if wheel:IsShown() then
         CloseWheel(false)
@@ -2447,7 +2451,16 @@ function ns.WheelCombatData()
     if data.openAt then
         data.offsetX, data.offsetY = nodes[1].x, nodes[1].y
     end
-    if taken then
+    if taken and taken.pad then
+        -- The gamepad wheel opens again for the secure wheel, in the phase it was in
+        data.taken = taken
+        combat.on = true
+        OpenWheel(true)
+        if not pad.on then
+            CloseWheel(false)
+            data.taken = nil
+        end
+    elseif taken then
         -- Open again where it was, as the secure wheel's (the same layout: nothing changed)
         data.taken = taken
         combat.on = true
@@ -2714,6 +2727,8 @@ function ns.CreateWheel()
         Charades_Wheel(down and "down" or "up", true)
     end)
     padButton:Hide()
+    -- Combat starting while its key is held: the key's release may still come here
+    ns.CombatWheel.Forward(secureCatcher)
     secureCatcher:SetAllPoints(UIParent)
     secureCatcher:SetFrameStrata("FULLSCREEN_DIALOG")
     secureCatcher:SetFrameLevel(100)

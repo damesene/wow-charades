@@ -27,10 +27,10 @@ Done (2026-12-06), not yet tested in game (the maintainer tests everything at on
   ConsolePort does) and applies `Gamepad.lua`'s rules without hysteresis; the wheel on screen runs
   the same snippet (`_padpoint`) on the stick it reads itself. Gamepad.lua's own button frame
   stays hidden then, so the buttons reach the bindings.
-- Combat starting with the wheel open with the mouse: the secure wheel takes it over where it is
-  (the anchor placed by Lua before lockdown, the state read by the snippets from attributes). With
-  the gamepad it still closes: its stick reading would have to switch to the twins in the same
-  moment, which is not done yet.
+- Combat starting with the wheel open: the secure wheel takes it over where it is (mouse: the
+  anchor placed by Lua before lockdown; gamepad: mode, phase and open category as attributes, the
+  stick reading moved to the twins). The release of the key pressed before combat may come to the
+  out-of-combat wheel button: a wrapper on that button (`Core.Forward`) passes it to the runner.
 
 Known limits of what is done: a sequence started in combat from the menu is not the runner's, so its chat waits until combat ends; a sequence cancelled with the panel's button (not
 the Cancel key) in combat is still the runner's, and using its favorite again continues it.
@@ -261,7 +261,7 @@ the enter button opens (gamepad).
 | Charades' own conditions (`[drawn]`, `[item:]`) | Frozen at the start of combat |
 | Opening a category (mouse) | On pointing, at the next look (five a second); in the ring under the open arc only after resting |
 | Picking (gamepad) | At the press, exactly at the middle between two places (no hysteresis) |
-| Wheel open when combat starts | Mouse: goes on in combat; gamepad: closes |
+| Wheel open when combat starts | Goes on in combat (mouse and gamepad) |
 | Recent in the wheel | As it was when combat started |
 | Gamepad sticks | The wheel keeps its stick, the other one works |
 | Gamepad pairs made by Charades (Forever) | Do nothing (the plain button keeps its binding); see Decisions |
