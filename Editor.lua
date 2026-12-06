@@ -639,6 +639,16 @@ function ns.RefreshEditor()
 
 end
 
+-- Whether our code may open or close the game's options window. With the gamepad UI on (WoW
+-- Forever's "Enable Gamepad UI"), the options opened or closed by our code run tainted, and
+-- the game then blocks its gamepad action bars until a reload (SetPreferredGamepadInteractTarget
+-- when the window closes): there only the player opens and closes it.
+function ns.CanOpenOptions()
+    return not (InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled())
+end
+
+ns.OPTIONS_PATH = "Options (Esc) > AddOns > Charades"
+
 -- Opens the Charades page in Options > AddOns
 function ns.OpenEditor()
     if not ns.settingsCategory then
@@ -646,6 +656,10 @@ function ns.OpenEditor()
     end
     if InCombatLockdown() then
         ns.Print("options cannot be opened in combat.")
+        return
+    end
+    if not ns.CanOpenOptions() then
+        ns.Print("with the gamepad UI on, open the options yourself: " .. ns.OPTIONS_PATH .. ".")
         return
     end
     if ns.panel then

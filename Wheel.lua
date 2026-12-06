@@ -2339,6 +2339,11 @@ function ns.ArrangeWheel()
         CloseWheel(false)
     end
     local options = OptionsWindow()
+    if options and options:IsShown() and not ns.CanOpenOptions() then
+        ns.Print("with the gamepad UI on, close the options first, then arrange from the wheel (hold "
+            .. (ns.db.wheelModifier or "SHIFT") .. " in it).")
+        return
+    end
     if options and options:IsShown() then
         restoreOptions = true
         if HideUIPanel then
