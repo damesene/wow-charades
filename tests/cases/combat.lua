@@ -382,7 +382,7 @@ ns.CancelSequence()
 do
   combatStart()
   local late = CreateFrame("Button", "CharadesTestLateForward", UIParent, "SecureActionButtonTemplate")
-  ns.CombatCore.Forward(late, "return\n")
+  ns.CombatCore.Forward(late, "if button == \"Nothing\" then return end\n")
   local inCombatWrapped = rawget(late, "wrapClick") ~= nil
   combatEnd()
   check("combat: a button to act for the runner given in combat is wrapped after combat", not inCombatWrapped and rawget(late, "wrapClick") ~= nil)
