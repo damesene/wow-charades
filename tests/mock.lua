@@ -81,6 +81,7 @@ C_ChatInfo = { SendChatMessage = function(m, t) table.insert(log, t .. ":" .. m)
 cursor = { 500, 400 }
 GetCursorPosition = function() return cursor[1], cursor[2] end
 strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+GetFramerate = function() return 60 end
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) table.insert(log, "PRINT:" .. m) end }
 SlashCmdList = {}; SecureCmdList = { CAST = function() end }; SLASH_CAST1 = "/cast"
 StaticPopupDialogs = {}; YES = "Yes"; NO = "No"; CLOSE = "Close"
@@ -193,7 +194,7 @@ local function Handle(frame)
   end
   function handle:ClearBinding(key) if overrides[key] and overrides[key].owner == frame then overrides[key] = nil end end
   function handle:IsShown() return frame.shown end
-  function handle:RegisterAutoHide(ttl) autoHide[frame] = { x = rawget(frame, "acx"), y = rawget(frame, "acy") } end
+  function handle:RegisterAutoHide(ttl) autoHide[frame] = { x = rawget(frame, "acx"), y = rawget(frame, "acy"), state = "new" } end
   function handle:UnregisterAutoHide() autoHide[frame] = nil end
   rawset(frame, "rhandle", handle)
   return handle
@@ -211,17 +212,25 @@ SecureHandlerWrapScript = function(frame, script, header, preBody)
   end
 end
 -- The game's auto-hide (SecureHoverDriver.lua): every frame, a registered frame the cursor
--- left is hidden. autoHideFrame() is one such frame.
+-- left is hidden; one the cursor was not on at its first look waits for the cursor to enter
+-- it first. autoHideFrame() is one such frame.
 autoHide = {}
 function UnregisterAutoHide(frame) autoHide[frame] = nil end
 function autoHideFrame()
+  local hide = {}
   for frame, at in pairs(autoHide) do
     local w, h = rawget(frame, "w") or 0, rawget(frame, "h") or 0
-    if at.x and (math.abs(cursor[1] - at.x) > w / 2 or math.abs(cursor[2] - at.y) > h / 2) then
+    local over = at.x and math.abs(cursor[1] - at.x) <= w / 2 and math.abs(cursor[2] - at.y) <= h / 2
+    if over then
+      at.state = true
+    elseif at.state == "new" then
+      at.state = false
+    elseif at.state == true then
       autoHide[frame] = nil
-      frame:Hide()
+      table.insert(hide, frame)
     end
   end
+  for _, frame in ipairs(hide) do frame:Hide() end
 end
 -- State drivers: the game sets each one's value every 0.2 seconds when it changed and the
 -- frame's "_onstate-<name>" snippet runs; stateTick() is one such moment

@@ -10,22 +10,40 @@ local _, ns = ...
 --     only when the cursor rests on it (on its way to an item it would switch by mistake)
 --   - the middle closes it; a flick out of the middle opens the category in that direction
 --   - past the categories, the item pointed at is the selected one
--- The secure code looks at the cursor five times a second (a state driver of the game's, the
--- only clock secure code has) and on every press. The wheel the player sees runs the very same
--- snippet ("_point") on the state the secure wheel has, every frame, so what it shows as selected
--- is what the release uses.
+-- The secure code looks at the cursor whenever it moves: a tiny protected frame ("probe") sits
+-- on the cursor and the game's hover driver hides it when the cursor leaves it, which runs a
+-- snippet that looks and puts it back. Moving faster than the quick speed loses the probe (the
+-- driver waits for the cursor to enter a frame first), which is the quick-flick rule; a state
+-- driver of the game's (the only clock secure code has) looks five times a second as well and
+-- puts the probe back. The wheel the player sees runs the very same snippet ("_point") on the
+-- state the secure wheel has, every frame, for the selection; which category is open it takes
+-- from the secure wheel, so what it shows is what the release uses.
 --
 -- What the secure wheel needs of the screen: an invisible protected frame ("anchor") it puts
 -- centred on the wheel when the wheel opens (at the cursor, as Wheel.lua opens it); the cursor's
 -- place on it (GetMousePosition) is the offset from the wheel's middle. A protected full-screen
 -- button takes the mouse clicks while the wheel is open, and Escape closes it.
+--
+-- The runner's attributes the Lua side reads (Wheel.lua through the functions below, and
+-- CombatCore.lua): "wstate" (open/closed), "wmode" (mouse/pad), "wopen" (the open category, 0
+-- none), "wphase" and "wpadopen" (gamepad), "wpadprev" (the gamepad's last pick), "wtaken" (a
+-- wheel taken over at combat start), "ownkeys" (CombatCore's key=button list).
 
 local W = {}
 ns.CombatWheel = W
 
 local Core = ns.CombatCore
 local FIELD, SIZE = "\031", 8000 -- the anchor is far bigger than any screen: the cursor is always on it
-local PROBE_SIZE = 4 -- moving the cursor this far (in either direction, half of it) counts as moving
+-- The probe's smallest size: moving the cursor half of it counts as moving (Load makes it bigger)
+local PROBE_SIZE = 4
+
+-- The fields of the wheel's head (attribute "wheel"), in order: Load writes them and PARSE
+-- reads them by these names, so a field is added in one place
+local HEAD = {
+    "style", "hub", "reach", "selectFrom", "openAt", "ox", "oy", "halfW", "halfH", "itemW", "tol", "still",
+    "count", "way", "slots", "innerW", "bands", "bandItems", "r1", "depth", "gap", "widths", "deadZone",
+    "padReach", "stick", "padKeys", "itemH", "quickStep", "hysteresis",
+}
 
 -- The snippets ----------------------------------------------------------------------------------
 
@@ -38,7 +56,7 @@ if not head or head == "" then
     return
 end
 local w = newtable()
-local style, hub, reach, selectFrom, openAt, ox, oy, halfW, halfH, itemW, tol, still, count, way, slots, innerW, bands, bandItems, r1, depth, gap, widths, deadZone, padReach, stick, padKeys, itemH, quickStep, hysteresis = strsplit("\031", head)
+local ]=] .. table.concat(HEAD, ", ") .. [=[ = strsplit("\031", head)
 w.itemH = tonumber(itemH) or 0
 w.quickStep, w.hysteresis = tonumber(quickStep) or 12, tonumber(hysteresis) or 0
 w.deadZone, w.padReach, w.stick, w.padKeys = tonumber(deadZone) or 0.1, tonumber(padReach) or 180, tonumber(stick), padKeys or ""
@@ -508,7 +526,8 @@ local size = self:GetAttribute("wsize")
 local dx, dy = (fx - 0.5) * size, (fy - 0.5) * size
 local rested, quick = nil, nil
 if kind == "move" then
-    -- Far since the last look, in one frame: moving fast
+    -- Far since the last look, in one frame: moving fast. (Moving on that fast, the cursor is
+    -- off the probe before the hover driver looks: nothing more until the next tick.)
     if LASTX and (dx - LASTX) ^ 2 + (dy - LASTY) ^ 2 > WHEEL.quickStep ^ 2 then
         quick = 1
     end
@@ -522,7 +541,9 @@ elseif kind == "tick" then
 end
 LASTX, LASTY = dx, dy
 self:RunAttribute("_point", dx, dy, rested, quick)
-self:SetAttribute("wopen", OPEN or 0)
+if (OPEN or 0) ~= self:GetAttribute("wopen") then
+    self:SetAttribute("wopen", OPEN or 0)
+end
 ]=]
 
 local CLOSE_WHEEL = [=[
@@ -637,9 +658,9 @@ if MODE == "pad" then
     return
 end
 self:RunAttribute("_wsample", "tick")
-if not self:GetFrameRef("wprobe"):IsShown() then
-    self:RunAttribute("_warm")
-end
+-- Always put back: a probe the cursor was not over when it was placed never hides (the hover
+-- driver waits for the cursor to enter it first)
+self:RunAttribute("_warm")
 ]=]
 
 -- The probe was hidden: the cursor moved (or the wheel closed)
@@ -702,18 +723,24 @@ local function Prepare()
     return display.env
 end
 
--- The open category and the selection (as "_point" leaves them) for this cursor offset; quick:
--- the cursor moves fast
-function W.Display(dx, dy, quick)
+-- The open category (the secure wheel's) and the selection in it for this cursor offset, as
+-- "_point" leaves them
+function W.Display(dx, dy)
     local env = Prepare()
     if not env then
         return nil, 0
     end
     local runner = CharadesCombatRunner
     local open = tonumber(runner:GetAttribute("wopen")) or 0
-    env.OPEN, env.SEL = open > 0 and open or nil, 0
-    display.point(reader, dx, dy, nil, quick)
-    return env.OPEN, env.SEL
+    open = open > 0 and open or nil
+    env.OPEN, env.SEL = open, 0
+    display.point(reader, dx, dy, nil, nil)
+    -- Which category is open is the secure wheel's to say (its timing cannot be copied here):
+    -- until it opens another, nothing of the other is selected
+    if env.OPEN ~= open then
+        return open, 0
+    end
+    return open, env.SEL
 end
 
 -- The gamepad wheel's phase as the secure wheel has it: "categories" or "items", and the
@@ -799,14 +826,25 @@ local function Load(add, runner)
     for band, width in ipairs(data.itemWidths or {}) do
         widths[band] = Number(width)
     end
-    runner:SetAttribute("wheel", table.concat({
-        data.ring and "ring" or "boxes", Number(data.hub), Number(data.reach), Number(data.selectFrom),
-        data.openAt or 0, Number(data.offsetX), Number(data.offsetY), Number(data.nodeHalfWidth), Number(data.nodeHalfHeight),
-        Number(data.itemWidth), Number(data.tolerance), Number(data.stillReach), #data.nodes,
-        Number(data.wayFrom), data.slots or 0, Number(data.innerWidth), data.bands or 0, data.bandItems or 0,
-        Number(data.bandRadius1), Number(data.bandDepth), Number(data.bandGap), table.concat(widths, ","),
-        Number(data.deadZone), Number(data.padReach), ns.Gamepad.StickIndex() or 0, PadKeys(), Number(data.itemHeight), Number(data.quickStep), Number(data.hysteresis),
-    }, FIELD))
+    local head = {
+        style = data.ring and "ring" or "boxes", hub = Number(data.hub), reach = Number(data.reach),
+        selectFrom = Number(data.selectFrom), openAt = data.openAt or 0, ox = Number(data.offsetX), oy = Number(data.offsetY),
+        halfW = Number(data.nodeHalfWidth), halfH = Number(data.nodeHalfHeight), itemW = Number(data.itemWidth),
+        tol = Number(data.tolerance), still = Number(data.stillReach), count = #data.nodes, way = Number(data.wayFrom),
+        slots = data.slots or 0, innerW = Number(data.innerWidth), bands = data.bands or 0, bandItems = data.bandItems or 0,
+        r1 = Number(data.bandRadius1), depth = Number(data.bandDepth), gap = Number(data.bandGap), widths = table.concat(widths, ","),
+        deadZone = Number(data.deadZone), padReach = Number(data.padReach), stick = ns.Gamepad.StickIndex() or 0,
+        padKeys = PadKeys(), itemH = Number(data.itemHeight), quickStep = Number(data.quickStep), hysteresis = Number(data.hysteresis),
+    }
+    local fields = {}
+    for index, name in ipairs(HEAD) do
+        fields[index] = assert(head[name], name)
+    end
+    runner:SetAttribute("wheel", table.concat(fields, FIELD))
+    -- Half the quick step across: a move is seen once the cursor goes half that far, and the
+    -- probe is lost only when it goes on at half the quick speed or more
+    local probeSize = math.max(PROBE_SIZE, data.quickStep or 0)
+    probe:SetSize(probeSize, probeSize)
     for index, node in ipairs(data.nodes) do
         local items = {}
         for k, item in ipairs(node.items) do
@@ -869,13 +907,14 @@ local function Unload(runner)
     if pulse then
         UnregisterStateDriver(pulse, "pulse")
     end
+    -- Closed first: the probe's OnHide would otherwise look at the cursor and put it back
+    runner:SetAttribute("wstate", "closed")
     if anchor then
         anchor:Hide()
         catcher:Hide()
         UnregisterAutoHide(probe)
         probe:Hide()
     end
-    runner:SetAttribute("wstate", "closed")
     ns.ShowCombatWheel(false)
 end
 

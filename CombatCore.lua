@@ -282,40 +282,52 @@ for i = 1, COUNT do
         local node = PLAN.nodes[n]
         local slot = strfind(node.flags, "p", 1, true) or QUEUED[i]
         local v = self:RunAttribute("_choose", n)
-        local delay = gap or ((running == 0) and 0 or 2)
-        gap = nil
-        if v == 0 then
+        local var = v > 0 and node.vars[v]
+        if var and var.kind == "w" and not QUEUED[i] then
+            -- A picked "/wait n" is no step: it is the pause before the next one, as in the
+            -- sequence (whatever pause came before it)
+            gap = tonumber(var.payload)
+            if slot then
+                PICKS[n] = v
+                DONE[n] = 1
+            end
+        elseif v == 0 then
+            gap = nil
             if slot then
                 DONE[n] = 1
                 PICKS[n] = 0
             end
         else
-            local var = node.vars[v]
+            local delay = gap or ((running == 0) and 0 or 2)
+            gap = nil
             if delay > 0 or QUEUED[i] or var.kind == "q" then
                 return lines, sent
             end
-            if var.kind == "w" then
-                -- a picked "/wait n" is the pause before the next step, as in the sequence
-                gap = tonumber(var.payload)
-                if slot then
-                    PICKS[n] = v
-                    DONE[n] = 1
-                end
-            else
-                running = running + 1
-                if slot then
-                    PICKS[n] = v
-                    DONE[n] = 1
-                    sent = sent .. n .. ","
-                    if var.payload ~= "" then
-                        lines = lines .. var.payload .. "\n"
-                    end
+            running = running + 1
+            if slot then
+                PICKS[n] = v
+                DONE[n] = 1
+                sent = sent .. n .. ","
+                if var.payload ~= "" then
+                    lines = lines .. var.payload .. "\n"
                 end
             end
         end
     end
 end
 return lines, sent
+]=]
+
+-- A "/wait" picked where a "/queue" starts is no step: the step after it waits for the press
+-- instead, as in the sequence
+local PASS_QUEUE = [=[
+local i = ...
+for j = i + 1, COUNT do
+    if not WAITS[j] then
+        QUEUED[j] = 1
+        return
+    end
+end
 ]=]
 
 -- Continue: the next step that needs a press and was not sent (those whose conditions do not
@@ -336,7 +348,9 @@ for i = 1, COUNT do
                 local v = self:RunAttribute("_choose", n)
                 DONE[n] = 1
                 PICKS[n] = v
-                if v > 0 and node.vars[v].kind ~= "w" then
+                if v > 0 and node.vars[v].kind == "w" and QUEUED[i] then
+                    self:RunAttribute("_passqueue", i)
+                elseif v > 0 and node.vars[v].kind ~= "w" then
                     found = 1
                     sent = sent .. n .. ","
                     if node.vars[v].payload ~= "" then
@@ -350,6 +364,9 @@ for i = 1, COUNT do
             local v = self:RunAttribute("_choose", n)
             if v > 0 and node.vars[v].kind == "w" then
                 gap = tonumber(node.vars[v].payload)
+                if QUEUED[i] then
+                    self:RunAttribute("_passqueue", i)
+                end
                 if slot and not DONE[n] then
                     DONE[n] = 1
                     PICKS[n] = v
@@ -449,7 +466,7 @@ control:SetAttribute("report", kind .. "\031" .. (CURRENT or "") .. "\031" .. pi
 
 Core.SNIPPETS = {
     _parse = PARSE, _mod = MOD, _holds = HOLDS, _choose = CHOOSE, _walk = WALK, _begin = BEGIN,
-    _restore = RESTORE, _start = START, _continue = CONTINUE, _remains = REMAINS,
+    _restore = RESTORE, _start = START, _continue = CONTINUE, _remains = REMAINS, _passqueue = PASS_QUEUE,
 }
 Core.CLICK = CLICK
 
@@ -565,11 +582,11 @@ function Core.Load()
     -- bindings, above the out-of-combat ones of Secure.lua.
     -- "ownkeys" lists them, for the wheel to give back the keys it takes while open.
     ClearOverrideBindings(runner)
-    local own = {}
+    local ownKeys = {}
     local function Bind(binding, button)
         for _, key in ipairs(KeysOf(binding)) do
             SetOverrideBindingClick(runner, true, key, RUNNER, button)
-            table.insert(own, key .. "=" .. button)
+            table.insert(ownKeys, key .. "=" .. button)
         end
     end
     for index = 1, ns.FAVORITE_BINDINGS do
@@ -579,7 +596,7 @@ function Core.Load()
     end
     Bind("CHARADES_CONTINUE", "Continue")
     Bind("CHARADES_CANCEL", "Cancel")
-    runner:SetAttribute("ownkeys", table.concat(own, ";"))
+    runner:SetAttribute("ownkeys", table.concat(ownKeys, ";"))
     for _, part in ipairs(parts) do
         if part.bind then
             part.bind(runner)
@@ -668,7 +685,28 @@ local function CreatePart(part)
     end
 end
 
+-- Buttons that act for the runner (Core.Forward): { button, prefix, done }
+local forwards = {}
+
+local function ApplyForwards()
+    if not runner or InCombatLockdown() then
+        return
+    end
+    for _, forward in ipairs(forwards) do
+        if not forward.done then
+            forward.done = true
+            SecureHandlerWrapScript(forward.button, "OnClick", runner, forward.prefix .. CLICK)
+            forward.button:HookScript("PostClick", function(_, mouseButton, down)
+                if InCombatLockdown() then
+                    OnPostClick(nil, mouseButton, down)
+                end
+            end)
+        end
+    end
+end
+
 local function Create()
+    ApplyForwards()
     if runner or InCombatLockdown() or not SecureHandlerWrapScript then
         return
     end
@@ -684,20 +722,15 @@ local function Create()
     for _, part in ipairs(parts) do
         CreatePart(part)
     end
+    ApplyForwards()
 end
 
 -- Another button acts for the runner when prefix (a snippet run first) lets it: prefix ends
--- with a plain return for a click the button handles itself
+-- with a plain return for a click the button handles itself. Done when the runner is made
+-- (after combat, should the button come during a /reload in combat).
 function Core.Forward(button, prefix)
-    if not runner or InCombatLockdown() then
-        return
-    end
-    SecureHandlerWrapScript(button, "OnClick", runner, prefix .. CLICK)
-    button:HookScript("PostClick", function(_, mouseButton, down)
-        if InCombatLockdown() then
-            OnPostClick(nil, mouseButton, down)
-        end
-    end)
+    table.insert(forwards, { button = button, prefix = prefix })
+    ApplyForwards()
 end
 
 function Core.AddPart(part)

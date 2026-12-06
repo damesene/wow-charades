@@ -46,9 +46,10 @@ ns.data.favorites = {
   "/queue /dance",
   "[exists] /queue [mod:shift] /s Both | /s Other",
   "[exists] /wait 3 | Hello; /s After",
+  "Hi; [exists] /wait 0 | /s Hello; /s Bye",
 }
 for i = 1, 8 do SetBinding("F" .. i, "CHARADES_FAV" .. i) end
-SetBinding("F11", "CHARADES_FAV9")
+SetBinding("F11", "CHARADES_FAV9"); SetBinding("NUMPAD1", "CHARADES_FAV10")
 SetBinding("F9", "CHARADES_CONTINUE"); SetBinding("F10", "CHARADES_CANCEL")
 ns.UpdateSecureKeys()
 GetSheathState = function() return 2 end
@@ -166,6 +167,23 @@ seq = ns.GetSequence()
 check("combat: a /wait picked among chat says nothing and holds the next chat", macros(before) == "" and seq.steps[1].text == "/s After")
 press("Continue")
 check("combat: and Continue sends the chat after it", macros(before) == "/s After" and seq.done)
+-- a "/wait 0" picked after a sent step: the step after it goes with the same press
+press("Cancel")
+timers = {}
+before = #log
+press("Fav10")
+check("combat: a picked /wait 0 lets the next chat go with the press", macros(before) == "/s Hi\n/s Bye")
+press("Cancel")
+-- a "/wait" picked where a /queue starts: the step after it waits for the press
+combatEnd()
+ns.data.favorites[10] = "/queue ([exists] /wait 1 | /s Q; /dance); /s After"
+combatStart()
+timers = {}
+before = #log
+press("Fav10")
+press("Continue")
+check("combat: a picked /wait at the start of a /queue passes the wait for the press on", macros(before) == "/dance")
+press("Cancel")
 mods.shift = nil
 gameState.exists = nil
 timers = {}
@@ -360,6 +378,26 @@ end
 combatEnd()
 ns.CancelSequence()
 
+-- a button that should act for the runner but comes in combat (a /reload in combat) is wrapped after it
+do
+  combatStart()
+  local late = CreateFrame("Button", "CharadesTestLateForward", UIParent, "SecureActionButtonTemplate")
+  ns.CombatCore.Forward(late, "return\n")
+  local inCombatWrapped = rawget(late, "wrapClick") ~= nil
+  combatEnd()
+  check("combat: a button to act for the runner given in combat is wrapped after combat", not inCombatWrapped and rawget(late, "wrapClick") ~= nil)
+end
+
+-- combat ending with the wheel open: it closes, and its probe stays off
+combatStart()
+cursor = { 500, 400 }
+secureHalf(runner, "WheelKey", true)
+check("combat wheel: (open, the probe on the cursor)", CharadesCombatWheelProbe.shown)
+combatEnd()
+check("combat wheel: combat ending closes it and stops the probe", not CharadesWheel.shown and not CharadesCombatWheelProbe.shown
+  and autoHide[CharadesCombatWheelProbe] == nil)
+ns.CancelSequence()
+
 -- the ring: on the way to an item over a neighbour, the neighbour opens only when the cursor rests
 -- (a full ring, so the categories are next to each other)
 for i = 1, 8 do table.insert(ns.data.categories, { title = "Extra" .. i, items = { { label = "E" .. i, action = "/e" .. i } } }) end
@@ -392,6 +430,17 @@ glide(many.x, many.y)
 check("combat wheel: a quick flick onto a category does not open it", env().OPEN == neighbour.index)
 stateTick(); CharadesWheel.scripts.OnUpdate(CharadesWheel)
 check("combat wheel: staying on it opens it", env().OPEN == many.index)
+-- moving on fast loses the probe (the game's hover driver waits for the cursor to enter it);
+-- the screen shows only what the secure wheel has open, and the next tick finds the cursor again
+glide((many.x + neighbour.x) / 2, (many.y + neighbour.y) / 2)
+glide(neighbour.x, neighbour.y)
+glide(neighbour.x + 1, neighbour.y)
+check("combat wheel: moving on fast, nothing more is seen until the tick", env().OPEN == many.index and CharadesWheel.center.text ~= neighbour.labelText)
+stateTick(); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+slide(neighbour.x + 1, neighbour.y, many.x, many.y, 20)
+check("combat wheel: after the tick a slow move is followed frame by frame again", env().OPEN == many.index and CharadesWheel.center.text == many.labelText)
+slide(many.x, many.y, neighbour.x, neighbour.y, 20)
+check("combat wheel: and opens what it reaches", env().OPEN == neighbour.index)
 secureClick(runner, "WheelEscape")
 check("combat wheel: closed, the probe stops", not CharadesCombatWheelProbe.shown and autoHide[CharadesCombatWheelProbe] == nil)
 combatEnd()

@@ -1058,11 +1058,7 @@ end
 -- the cursor is now (CombatWheel.lua)
 function combat.Update()
     local dx, dy = CursorOffset()
-    -- Moving fast: as the secure wheel sees it, one frame at a time
-    local now = GetTime()
-    local quick = lastTime ~= nil and now > lastTime and (dx - lastX) ^ 2 + (dy - lastY) ^ 2 > (SWITCH_SPEED * (now - lastTime)) ^ 2
-    lastX, lastY, lastTime = dx, dy, now
-    local open, selected = ns.CombatWheel.Display(dx, dy, quick)
+    local open, selected = ns.CombatWheel.Display(dx, dy)
     if open ~= openIndex then
         if open and sources[open] then
             OpenCategory(open)
@@ -2410,8 +2406,8 @@ function ns.WheelCombatData()
         tolerance = FAN_SELECT_TOLERANCE,
         stillReach = RING_STILL_REACH,
         -- Out of combat a category opens unless the cursor moves faster than SWITCH_SPEED; the
-        -- secure wheel sees the cursor once a frame, so that is this far in a frame at 60 fps
-        quickStep = SWITCH_SPEED / 60,
+        -- secure wheel follows the cursor frame by frame, so that is this far in a frame
+        quickStep = SWITCH_SPEED / math.max(GetFramerate and GetFramerate() or 60, 30),
         hysteresis = ns.Gamepad.HYSTERESIS,
     }
     if IsRing() then

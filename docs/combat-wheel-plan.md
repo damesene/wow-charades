@@ -259,7 +259,7 @@ the enter button opens (gamepad).
 | Macro conditions | Work, evaluated at the press as out of combat |
 | Random variants | Work, picked live |
 | Charades' own conditions (`[drawn]`, `[item:]`) | Frozen at the start of combat |
-| Opening a category (mouse) | As out of combat: followed frame by frame (an auto-hide probe), a quick flick does not open |
+| Opening a category (mouse) | Followed frame by frame (an auto-hide probe the size of a quick step); a quick flick does not open; after a fast move the probe is found again at the next tick (up to 0.2 s); the screen shows the open category as the runner has it |
 | Picking (gamepad) | As out of combat, with the same hysteresis between two places |
 | Wheel open when combat starts | Goes on in combat (mouse and gamepad) |
 | Recent in the wheel | As it was when combat started |
