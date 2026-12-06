@@ -165,6 +165,12 @@ local function HandleSlashCommand(input)
         ns.Gamepad.SetDebug(not ns.Gamepad.debug)
         ns.Print(ns.Gamepad.debug and "gamepad debug on: the wheel's buttons and clicks show in chat (/charades gamepad debug again to stop)."
             or "gamepad debug off.")
+    elseif command == "gamepad twins" then
+        -- The combat way of keeping the wheel's stick from the camera and the character, tried
+        -- out of combat (Gamepad.lua, Twins)
+        ns.Gamepad.twinsForced = not ns.Gamepad.twinsForced
+        ns.Print(ns.Gamepad.twinsForced and "gamepad: the wheel keeps its stick the combat way now, out of combat too (/charades gamepad twins again to stop)."
+            or "gamepad: out of combat the wheel keeps its stick the usual way again.")
     elseif command == "gamepad" then
         -- What the game reports about the gamepad, for finding out why the wheel does not follow it
         for _, line in ipairs(ns.Gamepad.Describe()) do

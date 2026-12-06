@@ -7,8 +7,9 @@ local _, ns = ...
 -- makes of it: the camera for the right stick, walking for the left), so it does not move the
 -- camera or the character too (the game acts on stick events no frame took); the other stick
 -- goes on, so you can walk while choosing. In combat that frame cannot change what it passes
--- on, and it keeps both. After the wheel closes, the wheel's stick stays taken until it is back
--- in the middle, or the camera would jump with the stick still pushed.
+-- on; there two other frames keep just the wheel's stick another way (Twins below), so the other
+-- stick still walks in combat. After the wheel closes, the wheel's stick stays taken until it is
+-- back in the middle, or the camera would jump with the stick still pushed.
 --
 -- Out of combat the enter and back buttons are override bindings that click the wheel's secure
 -- button (a click can send chat text). In combat bindings cannot change: a frame shown with the
@@ -468,8 +469,9 @@ end
 
 -- Frames -----------------------------------------------------------------------------------
 
-local blocker -- takes the stick events
+local blocker -- takes the stick events (out of combat)
 local buttons -- in combat: takes the gamepad buttons while the wheel is open
+local dispatcher, swallow -- in combat: the sticks by their twins (see Twins below)
 local reading = false -- the wheel is open and reads the stick
 local holdUntil -- after the wheel closed: take the sticks until then, or until the stick rests
 local stickX, stickY, stickLength = 0, 0, 0
@@ -495,8 +497,9 @@ function G.KeepsStick(stick, wheelStick)
     return kept[stick] == true
 end
 
-local function OnStick(self, stick, x, y, length)
-    PassOn(self, not G.KeepsStick(stick, G.Stick()))
+-- The wheel's stick moved: where it points; after the wheel closed, a stick back at rest frees
+-- the sticks again
+local function ReadStick(stick, x, y, length)
     if stick ~= G.Stick() then
         return
     end
@@ -504,6 +507,79 @@ local function OnStick(self, stick, x, y, length)
     if not reading and stickLength <= G.DeadZone() then
         holdUntil = nil
         blocker:Hide()
+        if dispatcher then
+            dispatcher:Hide()
+        end
+    end
+end
+
+local function OnStick(self, stick, x, y, length)
+    PassOn(self, not G.KeepsStick(stick, G.Stick()))
+    ReadStick(stick, x, y, length)
+end
+
+-- Twins ------------------------------------------------------------------------------------
+-- In combat a frame cannot change whether it passes input on, so the blocker would keep both
+-- sticks and the buttons. ConsolePort's way instead (ConsolePort/Controller/Radial.lua, its
+-- authors' observation, not documented): for each stick the game first sends a raw event
+-- (Left, Right, Gyro) and then its twin (Movement, Camera, Look), and only acts on the twin. A
+-- frame that keeps input (its flag set once, at load) is shown on the raw event of the wheel's
+-- stick and hidden as soon as the twin has reached it: it takes just that twin. Showing and
+-- hiding work in combat. The other stick, and the buttons, reach the game.
+
+local TWIN = { Left = "Movement", Right = "Camera", Gyro = "Look" }
+local RAW_ORDER = { "Left", "Right", "Gyro" }
+-- The raw sticks whose twins the wheel's stick keeps (the gyro turns the camera too)
+local KEPT_RAW = { Right = { Right = true, Gyro = true }, Left = { Left = true } }
+local seen, pending, armed = {}, {}, nil
+
+function G.KeptRaw()
+    return KEPT_RAW[G.Stick()] or KEPT_RAW.Right
+end
+
+-- Take the twin of raw stick now: show the swallow frame, unless a twin of another stick still
+-- has to pass first (twins come in the raw order); then wait for that one
+local function Take(stick)
+    pending[TWIN[stick]] = true
+    local waitFor
+    local kept = G.KeptRaw()
+    for _, raw in ipairs(RAW_ORDER) do
+        if raw == stick then
+            break
+        end
+        if seen[raw] and not kept[raw] then
+            waitFor = TWIN[raw]
+        end
+    end
+    if waitFor then
+        armed = waitFor
+    else
+        swallow:Show()
+    end
+end
+
+local function OnDispatch(_, stick, x, y, length)
+    if TWIN[stick] then
+        seen[stick] = true
+        if G.KeptRaw()[stick] and (length or 0) > 0 then
+            Take(stick)
+        end
+        ReadStick(stick, x, y, length)
+    elseif stick == armed then
+        -- The twin we waited for has passed: the next one is ours
+        armed = nil
+        swallow:Show()
+    end
+end
+
+local function OnSwallow(self, stick, ...)
+    if TWIN[stick] then
+        -- (a raw event while it is shown: the dispatcher's, it would not get it now)
+        return OnDispatch(self, stick, ...)
+    end
+    pending[stick] = nil
+    if not next(pending) then
+        self:Hide()
     end
 end
 
@@ -532,6 +608,32 @@ local function CreateFrames()
     if not frame.EnableGamePadStick then
         return -- a client without gamepad support
     end
+    -- In combat: sees every stick event and passes it on; the swallow frame above it takes the
+    -- twins of the wheel's stick (Twins above). Their flags are set here, once.
+    dispatcher = CreateFrame("Frame", nil, UIParent)
+    dispatcher:SetPropagateKeyboardInput(true)
+    dispatcher:EnableGamePadStick(true)
+    dispatcher:SetScript("OnGamePadStick", OnDispatch)
+    dispatcher:SetScript("OnUpdate", function(self)
+        -- The end of a frame: the next one starts afresh
+        wipe(seen)
+        armed = nil
+        if swallow:IsShown() then
+            wipe(pending)
+            swallow:Hide()
+        end
+        if not reading and holdUntil and GetTime() >= holdUntil then
+            holdUntil = nil
+            self:Hide()
+        end
+    end)
+    dispatcher:Hide()
+    swallow = CreateFrame("Frame", nil, UIParent)
+    swallow:SetFrameStrata("TOOLTIP")
+    swallow:SetPropagateKeyboardInput(false)
+    swallow:EnableGamePadStick(true)
+    swallow:SetScript("OnGamePadStick", OnSwallow)
+    swallow:Hide()
     blocker = frame
     -- Above everything, so it gets the stick events first; showing and hiding works in combat
     blocker:SetFrameStrata("TOOLTIP")
@@ -592,6 +694,15 @@ local function CreateFrames()
     watcher:SetScript("OnGamePadButtonUp", function(_, button) G.Debug("button up " .. tostring(button)) end)
     watcher:Hide()
     G.watcher = watcher
+    G.frames = { blocker = blocker, buttons = buttons, dispatcher = dispatcher, swallow = swallow }
+end
+
+-- "/charades gamepad twins": the combat way of keeping the sticks out of combat too, to try it
+G.twinsForced = false
+
+-- Whether the sticks are kept by their twins now (in combat, or when tried out of combat)
+local function UseTwins()
+    return InCombatLockdown() or G.twinsForced
 end
 
 function G.SetDebug(on)
@@ -608,9 +719,10 @@ function G.IsSupported()
     return blocker ~= nil
 end
 
--- The wheel opened with the gamepad: read the stick; in combat also take the buttons.
+-- The wheel opened with the gamepad: read the stick; in combat also take the buttons, unless
+-- secureButtons (the secure wheel in combat has them bound to itself, CombatWheel.lua).
 -- handler(kind) gets "enter", "back" and (in combat) "release".
-function G.StartReading(handler)
+function G.StartReading(handler, secureButtons)
     if not blocker or not G.IsActive() then
         return false
     end
@@ -627,8 +739,16 @@ function G.StartReading(handler)
         end
     end
     reading, holdUntil, onButton = true, nil, handler
-    blocker:Show()
-    if InCombatLockdown() then
+    -- (the secure wheel's buttons mean combat, also when it takes over the wheel as combat
+    -- starts, a moment before the game counts it)
+    if UseTwins() or secureButtons then
+        blocker:Hide()
+        dispatcher:Show()
+    else
+        dispatcher:Hide()
+        blocker:Show()
+    end
+    if InCombatLockdown() and not secureButtons then
         buttons:Show()
     end
     -- Pairs bound before the wheel opened give way to the wheel's own buttons (GamepadPairs.lua)
@@ -648,6 +768,7 @@ function G.StopReading()
         holdUntil = GetTime() + HOLD_TIMEOUT
     else
         blocker:Hide()
+        dispatcher:Hide()
     end
 end
 
@@ -665,10 +786,10 @@ end
 -- while the wheel is open, and the game then sees CTRL-PAD1 rather than PAD1: enter and back
 -- are bound with the wheel's modifiers too. The bindings belong to owner and go with
 -- ClearOverrideBindings(owner).
-function G.BindButtons(owner, buttonName)
-    if InCombatLockdown() then
-        return
-    end
+-- The keys of the enter and back buttons while the wheel is open: a list of { key, "enter" or
+-- "back" } (the secure wheel in combat binds them itself, CombatWheel.lua)
+function G.WheelButtonKeys()
+    local list = {}
     local wheelButtons = G.WheelButtons()
     local enter, back = G.EnterButton(), G.BackButton()
     local prefixes = { [""] = true }
@@ -679,12 +800,39 @@ function G.BindButtons(owner, buttonName)
     end
     for prefix in pairs(prefixes) do
         if not wheelButtons[enter] then
-            SetOverrideBindingClick(owner, true, prefix .. enter, buttonName, "PadEnter")
+            table.insert(list, { prefix .. enter, "enter" })
         end
         if back ~= enter and not wheelButtons[back] then
-            SetOverrideBindingClick(owner, true, prefix .. back, buttonName, "PadBack")
+            table.insert(list, { prefix .. back, "back" })
         end
     end
+    return list
+end
+
+function G.BindButtons(owner, buttonName)
+    if InCombatLockdown() then
+        return
+    end
+    for _, entry in ipairs(G.WheelButtonKeys()) do
+        SetOverrideBindingClick(owner, true, entry[1], buttonName, entry[2] == "enter" and "PadEnter" or "PadBack")
+    end
+end
+
+-- The index of the wheel's stick in the gamepad's state (GetGamePadState().sticks), or nil
+function G.StickIndex()
+    if not (C_GamePad and C_GamePad.StickIndexToConfigName) then
+        return nil
+    end
+    for index = 0, 7 do
+        local name = C_GamePad.StickIndexToConfigName(index)
+        if not name then
+            return nil
+        end
+        if name == G.Stick() then
+            return index + 1
+        end
+    end
+    return nil
 end
 
 -- /charades gamepad: what the game reports, for finding out why something does not work

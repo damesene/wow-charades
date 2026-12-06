@@ -72,6 +72,9 @@ local RefreshRing -- below: draws the ring wheel from what is open and selected
 -- The gamepad helpers below live on this table too (pad.Update, ...): Wheel.lua is near the
 -- limit of top-level locals
 local pad = { on = false, phase = "categories", PREVIEW_ALPHA = 0.45, pressed = {}, placeCache = {} }
+-- The wheel in combat, drawn from what the secure wheel decides (CombatWheel.lua). on: the wheel
+-- open now is that one.
+local combat = { on = false }
 
 -- The ring unless Boxes was chosen (also for a value the addon does not know)
 local function IsRing()
@@ -527,7 +530,8 @@ local function BuildSources()
     end
 
     local recent
-    local recentActions = ns.RecentActions()
+    -- In combat Recent stays as it was when combat started: the secure wheel knows only those
+    local recentActions = (ns.CombatWheel and ns.CombatWheel.Recent()) or ns.RecentActions()
     if #recentActions > 0 then
         recent = { title = "Recent", icon = ns.RECENT_ICON, style = "recent", entries = {} }
         for _, action in ipairs(recentActions) do
@@ -592,6 +596,34 @@ local function NodeActive(node)
     return node.index == openIndex and not (source and source.direct)
 end
 
+-- Where the items of category index go for the mouse (count of them): angle, radius and, in the
+-- ring, their arc and place. Also what the secure wheel in combat picks from (CombatWheel.lua).
+function combat.MouseSlots(index, count)
+    local slots = {}
+    if IsRing() then
+        -- Arcs of up to 8 sectors centred over the category, one further out for each 8 more
+        local center = nodes[index].clock
+        for k = 1, count do
+            local band, place, clock = Ring.ItemPlace(center, count, k)
+            slots[k] = { angle = Ring.ClockToMath(clock), radius = Ring.BandMiddle(band), clock = clock, band = band, place = place }
+        end
+        return slots
+    end
+    -- With Recent at the top, Favorites fans to the left and Recent to the right (Recent alone
+    -- at the top fans out straight)
+    local source = sources[index]
+    local side
+    if sources[1].style == "favorite" and sources[#sources].style == "recent" then
+        if source.style == "favorite" then
+            side = "left"
+        elseif source.style == "recent" then
+            side = "right"
+        end
+    end
+    -- Measured from the open node, which is further out than the ring for Favorites and Recent
+    return PlaceFan(count, nodes[index], innerRadius, side)
+end
+
 local function OpenCategory(index)
     openIndex = index
     selectedItem = nil
@@ -603,16 +635,6 @@ local function OpenCategory(index)
     -- A category of one action shows no items: the category itself is the action
     local count = source.direct and 0 or math.min(#source.entries, MAX_ITEMS)
 
-    -- With Recent at the top, Favorites fans to the left and Recent to the right (Recent alone
-    -- at the top fans out straight)
-    local side
-    if sources[1].style == "favorite" and sources[#sources].style == "recent" then
-        if source.style == "favorite" then
-            side = "left"
-        elseif source.style == "recent" then
-            side = "right"
-        end
-    end
     local slots = {}
     outerRadius = innerRadius
     if pad.on then
@@ -629,20 +651,13 @@ local function OpenCategory(index)
             slots[k] = { angle = place.angle, radius = place.radius, clock = place.clock, band = band, place = k, circle = true }
             outerRadius = math.max(outerRadius, band and innerRadius or place.radius)
         end
-    elseif IsRing() then
-        -- Arcs of up to 8 sectors centred over the category, one further out for each 8 more
-        local center = nodes[index].clock
-        for k = 1, count do
-            local band, place, clock = Ring.ItemPlace(center, count, k)
-            slots[k] = { angle = Ring.ClockToMath(clock), radius = Ring.BandMiddle(band), clock = clock, band = band, place = place }
-        end
-        outerRadius = innerRadius
     else
-        -- Measured from the open node, which is further out than the ring for Favorites and Recent
-        slots = PlaceFan(count, nodes[index], innerRadius, side)
+        slots = combat.MouseSlots(index, count)
         outerRadius = innerRadius
         for _, slot in ipairs(slots) do
-            outerRadius = math.max(outerRadius, slot.radius)
+            if not IsRing() then
+                outerRadius = math.max(outerRadius, slot.radius)
+            end
         end
     end
 
@@ -1039,7 +1054,70 @@ function pad.UpdateHint()
     end
 end
 
+-- The wheel in combat: open category and selection as the secure wheel decides them, for where
+-- the cursor is now (CombatWheel.lua)
+function combat.Update()
+    local dx, dy = CursorOffset()
+    local open, selected = ns.CombatWheel.Display(dx, dy)
+    if open ~= openIndex then
+        if open and sources[open] then
+            OpenCategory(open)
+        else
+            ShowNothingOpen()
+        end
+    end
+    if selected == -1 and openIndex then
+        SelectItem(nodes[openIndex])
+    elseif selected and selected > 0 and selected <= itemCount then
+        SelectItem(items[selected])
+    else
+        SelectItem(nil)
+    end
+end
+
+-- The gamepad wheel in combat: the phase as the secure wheel has it, and what the stick points
+-- at by the secure wheel's rules
+function combat.PadUpdate()
+    local phase, entered = ns.CombatWheel.PadPhase()
+    if phase ~= pad.phase or (phase == "items" and entered ~= openIndex) then
+        if phase == "items" and entered and sources[entered] then
+            pad.ShowPhase("items", entered)
+        else
+            pad.ShowPhase("categories")
+        end
+    end
+    local x, y, length = ns.Gamepad.StickState()
+    ns.GamepadIndicator.Update(wheel.indicator, ns.Gamepad.StickClock(x, y, length, ns.Gamepad.DeadZone()), pad.indicatorRadius)
+    local pointed, selected = ns.CombatWheel.PadDisplay(x, y, length)
+    if pointed and not sources[pointed] then
+        pointed = nil
+    end
+    if pad.phase == "items" then
+        pad.item = selected > 0 and selected <= itemCount and selected or nil
+        SelectItem(pad.item and items[pad.item] or nil)
+    else
+        if pointed ~= pad.pointed then
+            pad.pointed = pointed
+            if pointed then
+                OpenCategory(pointed)
+            else
+                ShowNothingOpen()
+            end
+        end
+        SelectItem(selected == -1 and pointed and nodes[pointed] or nil)
+    end
+    pad.UpdateHint()
+end
+
 local function OnUpdate()
+    if combat.on then
+        if pad.on then
+            combat.PadUpdate()
+        else
+            combat.Update()
+        end
+        return
+    end
     if pad.on then
         if pad.CheckRelease() then
             return
@@ -2122,7 +2200,7 @@ local function OpenWheel(fromPad)
     hoverNode, lastTime, stillSince = nil, nil, nil
     pad.on, pad.phase, pad.pointed, pad.item, pad.pressed, pad.placeCache = false, "categories", nil, nil, {}, {}
     pad.upSince = nil
-    pad.on = fromPad and ns.Gamepad.StartReading(pad.OnButton) or false
+    pad.on = fromPad and ns.Gamepad.StartReading(pad.OnButton, combat.on) or false
     pad.FadeCategories()
     BuildSources()
     ApplyLayout()
@@ -2292,6 +2370,131 @@ function ns.ResetWheelArrangement()
     ResetArrangement()
 end
 
+-- The wheel as the secure wheel in combat needs it (CombatWheel.lua): the layout of a wheel
+-- opened now, with the mouse. Positions in the wheel's units, from its middle. When the wheel
+-- is open with the mouse (combat starts while you choose), data.taken says where it is and what
+-- is open, and the wheel stays open for the secure wheel to take over.
+function ns.WheelCombatData()
+    if not wheel or not ns.data then
+        return nil
+    end
+    local taken
+    if wheel:IsShown() and not (arranging or previewing or combat.on) then
+        local x, y = wheel:GetCenter()
+        taken = { x = x, y = y, open = openIndex, pad = pad.on or nil }
+        if pad.on then
+            taken.phase = pad.phase
+            taken.open = pad.phase == "items" and openIndex or nil
+        end
+    end
+    if wheel:IsShown() then
+        CloseWheel(false)
+    end
+    ApplyWheelStyle()
+    arranging = false
+    pad.on = false
+    BuildSources()
+    ApplyLayout()
+    local data = {
+        ring = IsRing(),
+        nodes = {},
+        openAt = (OpensOnFavorites() and layout.hasFavorites) and 1 or nil,
+        nodeHalfWidth = NODE_WIDTH / 2 + NODE_HOVER_PADDING,
+        nodeHalfHeight = NODE_HEIGHT / 2 + NODE_HOVER_PADDING,
+        itemWidth = ITEM_WIDTH,
+        itemHeight = ITEM_HEIGHT,
+        tolerance = FAN_SELECT_TOLERANCE,
+        stillReach = RING_STILL_REACH,
+        -- Out of combat a category opens unless the cursor moves faster than SWITCH_SPEED; the
+        -- secure wheel follows the cursor frame by frame, so that is this far in a frame
+        quickStep = SWITCH_SPEED / math.max(GetFramerate and GetFramerate() or 60, 30),
+        hysteresis = ns.Gamepad.HYSTERESIS,
+    }
+    if IsRing() then
+        data.hub, data.reach, data.selectFrom = Ring.HUB_RADIUS, Ring.ITEM_REACH, Ring.ITEM_REACH
+        data.wayFrom = Ring.INNER_RADIUS1 + RING_ON_THE_WAY * (Ring.INNER_RADIUS2 - Ring.INNER_RADIUS1)
+        data.slots, data.innerWidth, data.bands, data.bandItems = Ring.INNER_SLOTS, Ring.INNER_WIDTH, Ring.BANDS, Ring.BAND_ITEMS
+        data.bandRadius1, data.bandDepth, data.bandGap = Ring.BAND_RADIUS1, Ring.BAND_DEPTH, Ring.BAND_GAP
+        data.itemWidths = {}
+        for band = 1, Ring.BANDS do
+            data.itemWidths[band] = Ring.ItemWidth(band)
+        end
+    else
+        data.hub, data.reach = DEAD_ZONE, innerRadius + NODE_HEIGHT
+        data.selectFrom = math.max(DEAD_ZONE, innerRadius + NODE_HEIGHT)
+    end
+    data.deadZone = ns.Gamepad.DeadZone()
+    data.padReach = IsRing() and Ring.INNER_WIDTH / 2 or 180
+    local padClocks = pad.CategoryClocks()
+    for index = 1, #sources do
+        local node, source = nodes[index], sources[index]
+        if not node:IsShown() then
+            break
+        end
+        local count = source.direct and 0 or math.min(#source.entries, MAX_ITEMS)
+        local entry = { direct = source.direct, slot = node.slot or 0, clock = node.clock or 0, x = node.x, y = node.y,
+            angle = node.angle or 0, count = count, items = {}, padClock = padClocks[index] or -1 }
+        if IsRing() then
+            entry.fan = math.min(count, Ring.BAND_ITEMS) * Ring.ItemWidth(1) / 2
+        end
+        for k, slot in ipairs(combat.MouseSlots(index, count)) do
+            local radians = math.rad(slot.angle)
+            entry.items[k] = { action = source.entries[k].action, x = math.cos(radians) * slot.radius,
+                y = math.sin(radians) * slot.radius, angle = slot.angle }
+        end
+        table.insert(data.nodes, entry)
+    end
+    if data.openAt then
+        data.offsetX, data.offsetY = nodes[1].x, nodes[1].y
+    end
+    if taken and taken.pad then
+        -- The gamepad wheel opens again for the secure wheel, in the phase it was in
+        data.taken = taken
+        combat.on = true
+        OpenWheel(true)
+        if not pad.on then
+            CloseWheel(false)
+            data.taken = nil
+        end
+    elseif taken then
+        -- Open again where it was, as the secure wheel's (the same layout: nothing changed)
+        data.taken = taken
+        combat.on = true
+        wheel:ClearAllPoints()
+        wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)
+        ShowNothingOpen()
+        if taken.open then
+            OpenCategory(taken.open)
+        end
+        catcher:Show()
+        wheel:Show()
+    end
+    return data
+end
+
+-- Shows or closes the wheel as the secure wheel in combat has it (CombatWheel.lua); fromPad:
+-- opened with the gamepad
+function ns.ShowCombatWheel(shown, fromPad)
+    if not wheel or shown == (wheel:IsShown() and combat.on) then
+        return
+    end
+    if shown then
+        if wheel:IsShown() then
+            CloseWheel(false)
+        end
+        -- (before it opens: the gamepad wheel then leaves its buttons to the secure wheel)
+        combat.on = true
+        OpenWheel(fromPad)
+        if pad.on then
+            combat.PadUpdate()
+        else
+            combat.Update()
+        end
+    else
+        CloseWheel(false)
+    end
+end
+
 -- Called from the key binding with keystate "down" or "up". Out of combat the wheel key clicks
 -- the secure catcher instead (Secure.lua), so this binding only runs in combat.
 -- fromPad: the gamepad's wheel button (in combat it clicks CharadesWheelPad, set up in Secure.lua)
@@ -2331,6 +2534,7 @@ function ns.CreateWheel()
     wheel:SetScript("OnHide", function()
         ns.Gamepad.StopReading()
         pad.on = false
+        combat.on = false
         pad.FadeCategories()
         -- (the preview and Arrange in wheel show the wheel without OpenWheel)
         wheel.hint:Hide()
@@ -2519,14 +2723,19 @@ function ns.CreateWheel()
         Charades_Wheel(down and "down" or "up", true)
     end)
     padButton:Hide()
+    -- Combat starting while its key is held: the key's release may still come here
+    ns.CombatWheel.Forward(secureCatcher)
     secureCatcher:SetAllPoints(UIParent)
     secureCatcher:SetFrameStrata("FULLSCREEN_DIALOG")
     secureCatcher:SetFrameLevel(100)
     secureCatcher:Hide()
-    -- In combat the wheel works without it, from its normal binding. A wheel that is open when
-    -- combat starts closes: the release of its key would not reach it any more.
+    -- In combat the secure wheel takes over (CombatWheel.lua). A wheel open when combat starts
+    -- closes, unless the secure wheel took it over.
     ns.OnCombatStart(function()
-        CloseWheel(false)
+        -- (unless the secure wheel took it over, CombatWheel.lua)
+        if not combat.on then
+            CloseWheel(false)
+        end
         ReleaseSecureCatcher()
     end)
 

@@ -52,9 +52,9 @@ check("gamepad: none in use, letting go closes as the wheel key", not CharadesWh
 C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = function() return 1 end }
 local blocker, padButtons
 for _, w in ipairs(all) do
-  if w.scripts.OnGamePadStick then blocker = w end
   if w.scripts.OnGamePadButtonUp and w ~= G.watcher and w ~= rawget(_G, "CharadesKeyCatcher") and w ~= rawget(_G, "CharadesPadCatcher") and w ~= rawget(_G, "CharadesPadPairs") then padButtons = w end
 end
+blocker = G.frames.blocker
 local function stick(clock, length, name)
   local r = math.rad(clock)
   blocker.scripts.OnGamePadStick(blocker, name or "Right", math.sin(r) * (length or 1), math.cos(r) * (length or 1), length or 1)
@@ -843,3 +843,48 @@ C_GamePad = savedPad
 
 SetBinding("PADRTRIGGER"); ns.UpdateSecureKeys()
 ns.data.categories, ns.data.favorites = savedCategories, savedFavorites
+
+do
+-- In combat the sticks are kept by their twins: a frame shown between a stick's raw event and
+-- its twin takes just that twin (Gamepad.lua, Twins)
+local G = ns.Gamepad
+local d, sw = G.frames.dispatcher, G.frames.swallow
+-- an event reaches the swallow frame when it is shown (it keeps it), else the dispatcher (passed on)
+local function deliver(name, length)
+  if sw.shown then sw.scripts.OnGamePadStick(sw, name, 0, length or 1, length or 1); return "kept" end
+  d.scripts.OnGamePadStick(d, name, 0, length or 1, length or 1); return "passed"
+end
+local function frameEnd() d.scripts.OnUpdate(d) end
+sw:Hide(); frameEnd()
+check("twins: the raw event of the wheel's stick passes", deliver("Right") == "passed")
+check("twins: its twin is kept", deliver("Camera") == "kept" and not sw.shown)
+frameEnd()
+deliver("Left"); deliver("Right")
+check("twins: with the other stick moving first, its twin passes", deliver("Movement") == "passed")
+check("twins: and then the wheel's twin is kept", deliver("Camera") == "kept")
+frameEnd()
+check("twins: the gyro turns the camera, kept with the right stick", deliver("Gyro") == "passed" and deliver("Look") == "kept")
+frameEnd()
+check("twins: the other stick alone passes", deliver("Left") == "passed" and deliver("Movement") == "passed")
+frameEnd()
+ns.db.gamepadStick = "LEFT"
+deliver("Left")
+check("twins: the left stick as the wheel's: its twin is kept", deliver("Movement") == "kept")
+check("twins: and the right one walks the camera", deliver("Right") == "passed" and deliver("Camera") == "passed")
+frameEnd()
+ns.db.gamepadStick = nil
+local savedPad = C_GamePad
+C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = function() return 1 end }
+inCombat = true
+G.StartReading(function() end)
+check("twins: in combat the wheel reads by the twins, not the blocker", d.shown and not G.frames.blocker.shown)
+G.StopReading()
+check("twins: closed, the dispatcher goes", not d.shown)
+inCombat = false
+G.twinsForced = true
+G.StartReading(function() end)
+check("twins: /charades gamepad twins uses them out of combat too", d.shown and not G.frames.blocker.shown)
+G.StopReading()
+G.twinsForced = false
+C_GamePad = savedPad
+end

@@ -1,0 +1,754 @@
+-- The secure runner in combat (CombatPlan.lua, CombatCore.lua): favorites, Continue and Cancel
+-- decided by restricted snippets, the sequence following what they report
+
+do
+local runner = CharadesCombatRunner
+local secureEvents
+for _, w in ipairs(all) do if rawget(w, "events") and w.events.PLAYER_REGEN_DISABLED then secureEvents = secureEvents or w end end
+local function combatStart() secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED"); inCombat = true end
+local function combatEnd() inCombat = false; secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED") end
+local function press(button) secureClick(runner, button) end
+local function macros(from)
+  local out = {}
+  for i = from + 1, #log do local line = log[i]:match("^MACRO:(.*)$"); if line then table.insert(out, line) end end
+  return table.concat(out, "\n")
+end
+local function fireTimer() local t = timers[#timers]; timers[#timers] = nil; t.fn() end
+-- macro conditions as the game would answer them: every term must be true in gameState
+local gameState = {}
+local oldParse = SecureCmdOptionParse
+SecureCmdOptionParse = function(text)
+  local inside, rest = text:match("^%[(.-)%]%s*(.*)$")
+  if not inside then return text end
+  for term in (inside .. ","):gmatch("([^,]*),") do
+    if term ~= "" and not gameState[term] then return nil end
+  end
+  return rest
+end
+
+check("combat: the runner exists and every snippet is one the game accepts", runner ~= nil and pcall(function()
+  for _, body in pairs(ns.CombatCore.SNIPPETS) do compileSnippet(body, "self, ...") end
+  for _, body in pairs(ns.CombatWheel.SNIPPETS) do compileSnippet(body, "self, ...") end
+  compileSnippet(ns.CombatCore.CLICK, "self, button, down")
+  compileSnippet(ns.CombatWheel.PULSE, "self, stateid, newstate")
+  compileSnippet(ns.CombatWheel.PROBE_HIDDEN, "self")
+end))
+
+ns.CancelSequence()
+local savedFavorites = ns.data.favorites
+ns.data.favorites = {
+  "Hi; /e waves; /dance",
+  "/bow; Hello there; /wait 0; /y Loud; /wave; Bye",
+  "[mod:shift] /s Shifted | /s Plain",
+  "/bow; [exists] /s There | /s Nobody",
+  "[drawn] /s Armed | /s Calm",
+  "(/roar; Grr) | (/wave; Ahoy)",
+  "/queue /dance",
+  "[exists] /queue [mod:shift] /s Both | /s Other",
+  "[exists] /wait 3 | Hello; /s After",
+  "Hi; [exists] /wait 0 | /s Hello; /s Bye",
+}
+for i = 1, 8 do SetBinding("F" .. i, "CHARADES_FAV" .. i) end
+SetBinding("F11", "CHARADES_FAV9"); SetBinding("NUMPAD1", "CHARADES_FAV10")
+SetBinding("F9", "CHARADES_CONTINUE"); SetBinding("F10", "CHARADES_CANCEL")
+ns.UpdateSecureKeys()
+GetSheathState = function() return 2 end
+combatStart()
+GetSheathState = function() return 1 end
+check("combat: favorites, Continue and Cancel point at the runner", overrides["F1"].name == "CharadesCombatRunner" and overrides["F1"].button == "Fav1"
+  and overrides["F9"].button == "Continue" and overrides["F10"].button == "Cancel" and overrides["F7"].button == "Fav7")
+
+-- chat at the start goes with the press; later chat waits for Continue
+timers = {}
+local before = #log
+press("Fav1")
+local seq = ns.GetSequence()
+check("combat: chat at the start is sent by the press", macros(before) == "/s Hi" and seq.steps[1].status == "done")
+check("combat: chat after a pause waits", seq.steps[2].status == "waiting" and seq.steps[2].protected)
+fireTimer()
+check("combat: and then waits for the Continue key", seq.steps[2].status == "ready" and seq.steps[2].note == "press F9")
+before = #log
+press("Continue")
+check("combat: Continue sends it", macros(before) == "/e waves" and seq.steps[2].status == "done")
+fireTimer()
+check("combat: the emote after it runs on its own", last() == "EMOTE:DANCE" and seq.done)
+
+-- Continue before the pause ends; steps without a pause between go together
+timers = {}
+press("Fav2")
+seq = ns.GetSequence()
+check("combat: an emote at the start runs", last() == "EMOTE:BOW" and seq.action == ns.data.favorites[2])
+before = #log
+press("Continue")
+check("combat: Continue early sends the next chat, and the chat right after it", macros(before) == "/s Hello there\n/y Loud")
+check("combat: the sequence marks both sent", seq.steps[2].status == "done" and seq.steps[3].status == "done")
+fireTimer()
+check("combat: the emote after them runs after its pause", last() == "EMOTE:WAVE")
+fireTimer()
+check("combat: the last chat waits", seq.steps[5].status == "ready")
+before = #log
+press("Fav2")
+check("combat: using the action again continues it", macros(before) == "/s Bye" and seq.done)
+
+-- conditions: modifiers when the action started, macro conditions at the press
+mods.shift = true
+before = #log
+press("Fav3")
+check("combat: [mod:shift] with Shift held", macros(before) == "/s Shifted" and ns.GetSequence().steps[1].text == "/s Shifted")
+mods.shift = nil
+before = #log
+press("Fav3")
+check("combat: and without", macros(before) == "/s Plain")
+timers = {}
+press("Fav4")
+seq = ns.GetSequence()
+gameState.exists = true
+before = #log
+press("Continue")
+check("combat: macro conditions are asked at the press that sends", macros(before) == "/s There" and seq.steps[2].text == "/s There")
+gameState.exists = nil
+press("Fav4")
+before = #log
+press("Continue")
+check("combat: and a condition that does not hold is not taken", macros(before) == "/s Nobody")
+-- Charades' own conditions keep the value they had when combat started
+before = #log
+press("Fav5")
+check("combat: [drawn] as at the start of combat", macros(before) == "/s Armed")
+ns.RunAction("[drawn] /dance | /bow")
+check("combat: steps run by Lua take [drawn] as the runner does", last() == "EMOTE:DANCE")
+
+-- a random group: the sequence shows what the runner picked
+local seen, mismatch = {}, false
+for _ = 1, 30 do
+  timers = {}
+  press("Cancel")
+  press("Fav6")
+  seq = ns.GetSequence()
+  local emote = last()
+  before = #log
+  press("Continue")
+  local sent = macros(before)
+  seen[sent] = true
+  if not ((emote == "EMOTE:ROAR" and sent == "/s Grr") or (emote == "EMOTE:WAVE" and sent == "/s Ahoy")) or "/s " .. seq.steps[2].text ~= sent then mismatch = true end
+end
+check("combat: a random group is picked by the runner and followed", not mismatch and seen["/s Grr"] and seen["/s Ahoy"])
+press("Cancel")
+check("combat: Cancel ends the sequence", ns.GetSequence() == nil)
+-- the panel's Cancel button: the runner cannot hear of it, so it points at the Cancel key
+timers = {}
+press("Fav2")
+ns.CancelSequenceByClick()
+check("combat: the panel's Cancel asks for the Cancel key and stops nothing", ns.GetSequence() ~= nil and last():find("press F10", 1, true) ~= nil)
+press("Cancel")
+
+-- /queue: the press runs it through the macro
+before = #log
+press("Fav7")
+check("combat: a queued step waits", macros(before) == "" and ns.GetSequence().steps[1].status == "ready")
+press("Continue")
+check("combat: Continue runs it", macros(before) == "/dance" and ns.GetSequence().done)
+-- two condition lists ("[a] /queue [b]"): both must hold, as out of combat
+gameState.exists = true
+before = #log
+press("Fav8")
+press("Continue")
+check("combat: with two condition lists one holding is not enough", macros(before) == "/s Other")
+mods.shift = true
+before = #log
+press("Fav8")
+press("Continue")
+check("combat: and both holding takes it", macros(before) == "/s Both")
+-- a step with chat or a pause: the pause picked is not said aloud, it is the pause before the next
+timers = {}
+before = #log
+press("Fav9")
+seq = ns.GetSequence()
+check("combat: a /wait picked among chat says nothing and holds the next chat", macros(before) == "" and seq.steps[1].text == "/s After")
+press("Continue")
+check("combat: and Continue sends the chat after it", macros(before) == "/s After" and seq.done)
+-- a "/wait 0" picked after a sent step: the step after it goes with the same press
+press("Cancel")
+timers = {}
+before = #log
+press("Fav10")
+check("combat: a picked /wait 0 lets the next chat go with the press", macros(before) == "/s Hi\n/s Bye")
+press("Cancel")
+-- a "/wait" picked where a /queue starts: the step after it waits for the press
+combatEnd()
+ns.data.favorites[10] = "/queue ([exists] /wait 1 | /s Q; /dance); /s After"
+combatStart()
+timers = {}
+before = #log
+press("Fav10")
+press("Continue")
+check("combat: a picked /wait at the start of a /queue passes the wait for the press on", macros(before) == "/dance")
+press("Cancel")
+-- not beyond its /queue: a top-level "/queue" that picks /wait leaves the next step to run on its own
+combatEnd()
+ns.data.favorites[10] = "/queue [exists] /wait 1 | /s Q; /dance"
+combatStart()
+timers = {}
+before = #log
+press("Fav10")
+fireTimer()
+press("Continue")
+check("combat: a /wait picked by a /queue step does not make the next step wait", macros(before) == "" and last() == "EMOTE:DANCE")
+press("Cancel")
+-- a /queue whose first step has nothing that holds: the next step of the /queue waits instead
+combatEnd()
+ns.data.favorites[10] = "/queue ([exists] /s X; /dance); /s After"
+gameState.exists = nil
+combatStart()
+timers = {}
+before = #log
+press("Fav10")
+local queuedSeq = ns.GetSequence()
+press("Continue")
+check("combat: nothing holding at the start of a /queue passes the wait for the press on", macros(before) == "/dance"
+  and queuedSeq.steps[2].status == "done")
+press("Cancel")
+-- a /queue step after a pause is decided at its own press, not at the start
+combatEnd()
+ns.data.favorites[10] = "/bow; /queue [exists] /wait 1 | /s Q; /dance"
+combatStart()
+gameState.exists = true
+timers = {}
+before = #log
+press("Fav10")
+gameState.exists = nil
+fireTimer()
+press("Continue")
+check("combat: a /queue step after a pause takes its conditions at its own press", macros(before) == "/s Q")
+press("Cancel")
+-- a step after a pause is decided when its turn comes, as out of combat
+local function favoriteTen(action) combatEnd(); ns.data.favorites[10] = action; combatStart(); timers = {} end
+favoriteTen("/bow; [exists] /s B; /s C")
+gameState.exists = nil
+before = #log
+press("Fav10")
+gameState.exists = true
+fireTimer()
+press("Continue")
+check("combat: a step with nothing holding at the start press takes its conditions at its turn", macros(before) == "/s B")
+press("Cancel")
+favoriteTen("/wait 1; [exists] /s A; /s B")
+gameState.exists = nil
+before = #log
+press("Fav10")
+check("combat: a step after the first pause does not go with the start press", macros(before) == "")
+press("Cancel")
+favoriteTen("Hi; [exists] /wait 1 | /s A; /s B")
+gameState.exists = true
+before = #log
+press("Fav10")
+gameState.exists = nil
+fireTimer()
+press("Continue")
+check("combat: a /wait after a pause is picked at its turn too", macros(before) == "/s Hi\n/s A")
+press("Cancel")
+favoriteTen("/bow; /s A; [exists] /s B; /s C")
+gameState.exists = nil
+before = #log
+press("Fav10")
+fireTimer()
+press("Continue")
+gameState.exists = true
+fireTimer()
+press("Continue")
+check("combat: and after a Continue, the step after the next pause at its turn", macros(before) == "/s A\n/s B")
+press("Cancel")
+gameState.exists = nil
+-- a /wait after a pause at a Continue press is picked at its turn too
+favoriteTen("/bow; /s A; [exists] /wait 1 | /s X; /s C")
+before = #log
+press("Fav10")
+gameState.exists = true
+press("Continue")
+gameState.exists = nil
+fireTimer()
+press("Continue")
+check("combat: a /wait after a pause at a Continue is picked at its turn too", macros(before) == "/s A\n/s X")
+press("Cancel")
+-- a /wait after a pause that goes with the step after it is decided with it: nothing is left
+favoriteTen("/s A; /wait 1; [exists] /s X | /wait 0; /s C")
+before = #log
+press("Fav10")
+gameState.exists = true
+press("Fav10")
+check("combat: a /wait that went with the step after it leaves nothing for the next press", macros(before) == "/s A\n/s C\n/s A")
+press("Cancel")
+gameState.exists = nil
+favoriteTen("/bow; /s A; /wait 1; [exists] /s X | /wait 0; /s C")
+before = #log
+press("Fav10")
+press("Continue")
+gameState.exists = true
+press("Fav10")
+check("combat: and so at a Continue", macros(before) == "/s A\n/s C" and last() == "EMOTE:BOW")
+press("Cancel")
+gameState.exists = nil
+-- a step the sequence passed over at its turn (nothing held) is not waited for: the key starts anew
+favoriteTen("/s A; /wait 1; [exists] /s X; /dance")
+before = #log
+press("Fav10")
+while #timers > 0 do fireTimer() end
+press("Fav10")
+check("combat: a step passed over at its turn leaves the key to start the action anew", macros(before) == "/s A\n/s A")
+press("Cancel")
+-- and one that takes a /wait (the conditions that hold come first, as in the pick)
+favoriteTen("/s A; /wait 1; [exists] /wait 1 | /s X; /dance")
+gameState.exists = true
+before = #log
+press("Fav10")
+while #timers > 0 do fireTimer() end
+press("Fav10")
+check("combat: a step that took a /wait at its turn leaves the key to start the action anew", macros(before) == "/s A\n/s A")
+press("Cancel")
+gameState.exists = nil
+-- and one decided at the start (a step with groups) keeps what it took
+favoriteTen("/s A; /wait 1; [exists] (/s G1; /s G2) | [help] /s Y | /wait 1; /dance")
+before = #log
+press("Fav10")
+gameState.help = true
+while #timers > 0 do fireTimer() end
+press("Fav10")
+check("combat: a step decided at the start as a /wait leaves the key to start the action anew", macros(before) == "/s A\n/s A")
+press("Cancel")
+gameState.help = nil
+-- a step of random variants, one of them a /wait, still counts as one to come
+favoriteTen("/s A; /wait 1; Hi | /wait 1")
+local counted = true
+for _ = 1, 20 do
+  timers = {}
+  press("Fav10")
+  before = #log
+  press("Fav10")
+  if macros(before):find("/s A", 1, true) then counted = false end
+  press("Cancel")
+end
+check("combat: a step that may still be chat counts as one to come, whatever is picked later", counted)
+
+-- combat starting while a /queue waits: a mark passed on before combat stays passed
+combatEnd()
+timers = {}
+ns.RunAction("/queue ([exists] /s A; /dance); /s After")
+check("combat: (out of combat the /queue's second step waits)", ns.GetSequence().steps[2].status == "ready")
+combatStart()
+before = #log
+press("Continue")
+check("combat: combat starting keeps the /queue's wait on its second step", macros(before) == "/dance")
+press("Cancel")
+mods.shift = nil
+gameState.exists = nil
+timers = {}
+before = #log
+press("Fav9")
+check("combat: the chat picked instead goes with the press", macros(before) == "/s Hello")
+press("Cancel")
+
+-- after combat the keys go back; a sequence running when combat starts goes on with the runner
+combatEnd()
+check("combat: after combat the runner lets the keys go", overrides["F9"] == nil or overrides["F9"].name ~= "CharadesCombatRunner")
+timers = {}
+ns.RunAction("/bow; /wait 1; /s Second; /s Third")
+fireTimer()
+check("combat: out of combat the chat waits", ns.GetSequence().steps[2].status == "ready")
+combatStart()
+before = #log
+press("Continue")
+check("combat: combat starting in the middle, Continue sends the waiting chat", macros(before) == "/s Second" and ns.GetSequence().steps[2].status == "done")
+fireTimer()
+before = #log
+press("Continue")
+check("combat: and the next one", macros(before) == "/s Third" and ns.GetSequence().done)
+combatEnd()
+
+ns.CancelSequence()
+ns.data.favorites = savedFavorites
+for i = 1, 7 do SetBinding("F" .. i) end
+SetBinding("F9"); SetBinding("F10")
+ns.UpdateSecureKeys()
+SecureCmdOptionParse = oldParse; GetSheathState = nil
+end
+
+-- The wheel in combat (CombatWheel.lua): the runner picks from the cursor and the wheel's layout
+do
+local runner = CharadesCombatRunner
+local catcherC = CharadesCombatWheelCatcher
+local secureEvents
+for _, w in ipairs(all) do if rawget(w, "events") and w.events.PLAYER_REGEN_DISABLED then secureEvents = secureEvents or w end end
+local function combatStart() secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED"); inCombat = true end
+local function combatEnd() inCombat = false; secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED") end
+local function macros(from)
+  local out = {}
+  for i = from + 1, #log do local line = log[i]:match("^MACRO:(.*)$"); if line then table.insert(out, line) end end
+  return table.concat(out, "\n")
+end
+local function env() return rawget(runner, "renv") end
+-- the wheel opens centred where the mock's wheel is (GetCenter: 500, 400)
+local function openWheel()
+  local fields = { strsplit("\031", runner:GetAttribute("wheel")) }
+  cursor = { 500 + tonumber(fields[6]), 400 + tonumber(fields[7]) }
+  secureHalf(runner, "WheelKey", true)
+end
+-- the cursor moves there: a frame (the probe tells the runner), then a tick of the clock
+local function glide(x, y)
+  cursor = { 500 + x, 400 + y }
+  autoHideFrame()
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+end
+local function move(x, y)
+  glide(x, y)
+  stateTick()
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+end
+local function frames(kind)
+  local list = {}
+  for _, w in ipairs(all) do
+    if rawget(w, "parent") == CharadesWheel and w.shown and rawget(w, "angle") then
+      if kind == "node" and rawget(w, "index") then list[rawget(w, "index")] = w end
+      if kind == "item" and not rawget(w, "index") and rawget(w, "listIndex") then list[rawget(w, "listIndex")] = w end
+    end
+  end
+  return list
+end
+
+local savedCategories, savedFavorites, savedRecent = ns.data.categories, ns.data.favorites, ns.db.showRecent
+ns.db.showRecent = false
+ns.data.favorites = { "/bow", "Ahoj" }
+ns.data.categories = {
+  { title = "Talk", items = { { label = "Hi", action = "Hi there" }, { label = "Bye", action = "/y Bye" }, { label = "Wave", action = "/wave" } } },
+  { title = "Cheer", items = { { label = "Cheer", action = "/cheer" } } },
+  { title = "Many", items = {} },
+}
+for i = 1, 11 do table.insert(ns.data.categories[3].items, { label = "M" .. i, action = "/s M" .. i }) end
+SetBinding("F11", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+
+for _, style in ipairs({ "RING", "BOXES" }) do
+  local tag = " (" .. style .. ")"
+  ns.SetWheelStyle(style)
+  ns.CancelSequence()
+  combatStart()
+  check("combat wheel: the wheel key points at the runner, the clock runs" .. tag, overrides["F11"] and overrides["F11"].name == "CharadesCombatRunner"
+    and overrides["F11"].button == "WheelKey" and stateDriverCount() == 1 and runner:GetAttribute("wheel") ~= nil)
+  openWheel()
+  check("combat wheel: the press opens it, with Favorites open" .. tag, CharadesWheel.shown and catcherC.shown and env().OPEN == 1
+    and overrides["ESCAPE"] and overrides["ESCAPE"].button == "WheelEscape")
+  -- every item of every category: pointing at it selects it in the runner and in the wheel shown
+  local mismatch = {}
+  local nodes = frames("node")
+  for index = 1, #nodes do
+    move(nodes[index].x, nodes[index].y)
+    if env().OPEN ~= index then table.insert(mismatch, "node " .. index) end
+    for k, item in pairs(frames("item")) do
+      move(item.x, item.y)
+      if env().OPEN ~= index or env().SEL ~= k or CharadesWheel.center.text ~= item.labelText then
+        table.insert(mismatch, index .. ":" .. k .. " " .. tostring(env().OPEN) .. "/" .. tostring(env().SEL))
+      end
+      -- back over the category, so the next item is reached from it
+      move(nodes[index].x, nodes[index].y)
+    end
+  end
+  check("combat wheel: every item pointed at is the one selected, in the runner and on screen" .. tag, #mismatch == 0, table.concat(mismatch, ", "))
+  -- pointing far away from the open category's items selects nothing
+  move(nodes[2].x, nodes[2].y)
+  local first = frames("item")[1]
+  move(-first.x * 3, -first.y * 3)
+  check("combat wheel: pointing away from the items selects nothing" .. tag, env().OPEN == 2 and env().SEL == 0)
+  -- a category of one action is that action
+  move(nodes[3].x, nodes[3].y)
+  check("combat wheel: a category of one action is selected itself" .. tag, env().OPEN == 3 and env().SEL == -1 and CharadesWheel.center.text == "Cheer")
+  -- the middle closes the open category
+  move(0, 0)
+  check("combat wheel: the middle closes it" .. tag, env().OPEN == nil and env().SEL == 0)
+  -- the release uses what is selected: chat goes with it
+  move(nodes[2].x, nodes[2].y)
+  local hi = frames("item")[1]
+  move(hi.x, hi.y)
+  local before = #log
+  secureHalf(runner, "WheelKey", false)
+  check("combat wheel: the release sends the item's chat" .. tag, macros(before) == "/s Hi there" and not CharadesWheel.shown and not catcherC.shown
+    and overrides["ESCAPE"] == nil and ns.GetSequence() and ns.GetSequence().action == "Hi there")
+  -- a click on an item uses it; a click on nothing keeps the wheel open
+  openWheel()
+  move(0, 0)
+  secureClick(catcherC, "LeftButton")
+  check("combat wheel: a click on nothing keeps it open" .. tag, CharadesWheel.shown and catcherC.shown)
+  move(nodes[2].x, nodes[2].y)
+  local bye = frames("item")[2]
+  move(bye.x, bye.y)
+  before = #log
+  secureClick(catcherC, "LeftButton")
+  check("combat wheel: a click on an item uses it" .. tag, macros(before) == "/y Bye" and not CharadesWheel.shown)
+  -- a click next to an item (pointing at it, not on it) does not use it, as out of combat
+  openWheel()
+  move(nodes[2].x, nodes[2].y)
+  bye = frames("item")[2]
+  local offX = style == "BOXES" and 70 or 0
+  local offR = style == "RING" and 60 or 0
+  local length = math.sqrt(bye.x * bye.x + bye.y * bye.y)
+  move(bye.x + offX + bye.x / length * offR, bye.y + bye.y / length * offR)
+  local pointed = env().SEL
+  before = #log
+  secureClick(catcherC, "LeftButton")
+  check("combat wheel: a click next to an item does not use it" .. tag, pointed == 2 and macros(before) == "" and CharadesWheel.shown)
+  secureClick(runner, "WheelEscape")
+  -- Escape closes it without using anything
+  openWheel()
+  move(nodes[2].x, nodes[2].y); move(hi.x, hi.y)
+  before = #log
+  secureClick(runner, "WheelEscape")
+  check("combat wheel: Escape closes it" .. tag, not CharadesWheel.shown and not catcherC.shown and macros(before) == "")
+  -- with click-to-confirm the release only closes it
+  combatEnd()
+  check("combat wheel: after combat the key and the clock go" .. tag, (overrides["F11"] == nil or overrides["F11"].name ~= "CharadesCombatRunner") and stateDriverCount() == 0)
+  ns.db.wheelConfirmClick = true
+  combatStart()
+  openWheel()
+  move(nodes[2].x, nodes[2].y); move(hi.x, hi.y)
+  before = #log
+  secureHalf(runner, "WheelKey", false)
+  check("combat wheel: with click-to-confirm the release only closes it" .. tag, not CharadesWheel.shown and macros(before) == "")
+  ns.db.wheelConfirmClick = nil
+  combatEnd()
+end
+ns.SetWheelStyle("RING")
+
+-- combat starting while the wheel is open with the mouse: the key's release may come to the
+-- out-of-combat wheel button that got its press; it acts for the runner then
+cursor = { 500, 400 }
+secureHalf(CharadesSecureWheel, "WheelKey", true)
+combatStart()
+do
+  local talk = frames("node")[2]
+  move(talk.x, talk.y)
+  local hi = frames("item")[1]
+  move(hi.x, hi.y)
+  local before = #log
+  secureHalf(CharadesSecureWheel, "WheelKey", false)
+  check("combat wheel: taken over, the release at the old button uses the item", macros(before) == "/s Hi there" and not CharadesWheel.shown
+    and runner:GetAttribute("wstate") == "closed")
+end
+combatEnd()
+ns.CancelSequence()
+
+-- a button that should act for the runner but comes in combat (a /reload in combat) is wrapped after it
+do
+  combatStart()
+  local late = CreateFrame("Button", "CharadesTestLateForward", UIParent, "SecureActionButtonTemplate")
+  ns.CombatCore.Forward(late, "if button == \"Nothing\" then return end\n")
+  local inCombatWrapped = rawget(late, "wrapClick") ~= nil
+  combatEnd()
+  check("combat: a button to act for the runner given in combat is wrapped after combat", not inCombatWrapped and rawget(late, "wrapClick") ~= nil)
+end
+
+-- combat ending with the wheel open: it closes, and its probe stays off
+combatStart()
+cursor = { 500, 400 }
+secureHalf(runner, "WheelKey", true)
+check("combat wheel: (open, the probe on the cursor)", CharadesCombatWheelProbe.shown)
+combatEnd()
+check("combat wheel: combat ending closes it and stops the probe", not CharadesWheel.shown and not CharadesCombatWheelProbe.shown
+  and autoHide[CharadesCombatWheelProbe] == nil)
+ns.CancelSequence()
+
+-- the ring: on the way to an item over a neighbour, the neighbour opens only when the cursor rests
+-- (a full ring, so the categories are next to each other)
+for i = 1, 8 do table.insert(ns.data.categories, { title = "Extra" .. i, items = { { label = "E" .. i, action = "/e" .. i } } }) end
+combatStart()
+openWheel()
+local nodes = frames("node")
+local many, neighbour
+for index, node in pairs(nodes) do if node.labelText == "Many" then many = node end end
+for _, node in pairs(nodes) do if (node.clock - many.clock) % 360 == 30 then neighbour = node end end
+move(many.x, many.y)
+-- a point in the outer part of the neighbour's sector, under Many's arc of items
+local radius = ns.WheelRing.INNER_RADIUS2 - 4
+local x, y = radius * math.sin(math.rad(neighbour.clock)), radius * math.cos(math.rad(neighbour.clock))
+move(x, y)
+check("combat wheel: on the way to an item a neighbour does not open", env().OPEN == many.index)
+move(x, y)
+check("combat wheel: resting on it opens it", env().OPEN == neighbour.index)
+-- frame by frame, without the clock: moving slowly onto a category opens it at once; a quick
+-- flick across one does not
+local function slide(fromX, fromY, toX, toY, steps)
+  for i = 1, steps do glide(fromX + (toX - fromX) * i / steps, fromY + (toY - fromY) * i / steps) end
+end
+move(0, 0)
+check("combat wheel: back in the middle nothing is open", env().OPEN == nil)
+move(many.x, many.y)
+slide(many.x, many.y, neighbour.x, neighbour.y, 20)
+check("combat wheel: moving slowly onto a category opens it, frame by frame", env().OPEN == neighbour.index
+  and CharadesWheel.center.text == neighbour.labelText and CharadesCombatWheelProbe.shown)
+glide(many.x, many.y)
+check("combat wheel: a quick flick onto a category does not open it", env().OPEN == neighbour.index)
+stateTick(); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat wheel: staying on it opens it", env().OPEN == many.index)
+-- moving on fast loses the probe (the game's hover driver waits for the cursor to enter it);
+-- the screen shows only what the secure wheel has open, and the next tick finds the cursor again
+glide((many.x + neighbour.x) / 2, (many.y + neighbour.y) / 2)
+glide(neighbour.x, neighbour.y)
+glide(neighbour.x + 1, neighbour.y)
+check("combat wheel: moving on fast, the runner sees nothing more until the tick", env().OPEN == many.index)
+check("combat wheel: and the screen shows what a release would use now", CharadesWheel.center.text == neighbour.labelText)
+stateTick(); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+slide(neighbour.x + 1, neighbour.y, many.x, many.y, 20)
+check("combat wheel: after the tick a slow move is followed frame by frame again", env().OPEN == many.index and CharadesWheel.center.text == many.labelText)
+slide(many.x, many.y, neighbour.x, neighbour.y, 20)
+check("combat wheel: and opens what it reaches", env().OPEN == neighbour.index)
+-- the probe is a square: a slow diagonal move out of it is not quick (a circle would say it is)
+do
+  move(many.x, many.y)
+  local q = 700 / 60
+  local function opens(x, y) return (ns.CombatWheel.Pick(x, y)) end
+  local from, to
+  for t = 0.05, 0.95, 0.01 do
+    local bx, by = many.x + (neighbour.x - many.x) * t, many.y + (neighbour.y - many.y) * t
+    for _, sx in ipairs({ 1, -1 }) do
+      for _, sy in ipairs({ 1, -1 }) do
+        local fx, fy = bx - sx * 0.75 * q, by - sy * 0.75 * q
+        local tx, ty = fx + sx * 1.5 * q, fy + sy * 1.5 * q
+        if not from and opens(fx, fy) == many.index and opens(tx, ty) == neighbour.index then from, to = { fx, fy }, { tx, ty } end
+      end
+    end
+  end
+  check("combat wheel: (a diagonal step from Many onto its neighbour found)", from ~= nil)
+  if from then
+    move(from[1], from[2])
+    glide(from[1], from[2]) -- a frame at rest: the hover driver sees the cursor on the probe
+    check("combat wheel: (on Many)", env().OPEN == many.index)
+    glide(to[1], to[2])
+    check("combat wheel: a slow diagonal move out of the probe is not quick", env().OPEN == neighbour.index)
+  end
+  move(neighbour.x, neighbour.y)
+end
+-- a frame where the screen is drawn before the hover driver looked: it still shows the runner's state
+cursor = { 500 + many.x, 400 + many.y }
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat wheel: before the hover driver looks, the screen keeps to the runner", CharadesWheel.center.text ~= many.labelText, CharadesWheel.center.text)
+glide(many.x, many.y)
+-- a flick right after opening is quick too, as out of combat (its first frame)
+secureClick(runner, "WheelEscape")
+-- (the wheel opens this far from the cursor: its middle where the other checks have it)
+cursor = { 500 + (env().WHEEL.offsetX or 0), 400 + (env().WHEEL.offsetY or 0) }
+secureHalf(runner, "WheelKey", true)
+autoHideFrame() -- a frame: the hover driver sees the cursor on the probe
+local target
+for _, node in ipairs(frames("node")) do
+  if not target and node.index ~= env().OPEN and ns.CombatWheel.Pick(node.x, node.y) == node.index then target = node end
+end
+check("combat wheel: (a category that opens at once found)", target ~= nil)
+if target then
+  glide(target.x, target.y)
+  check("combat wheel: a flick right after opening does not open a category", env().OPEN ~= target.index)
+  stateTick(); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  check("combat wheel: staying there opens it", env().OPEN == target.index)
+end
+secureClick(runner, "WheelEscape")
+check("combat wheel: closed, the probe stops", not CharadesCombatWheelProbe.shown and autoHide[CharadesCombatWheelProbe] == nil)
+combatEnd()
+
+-- the gamepad wheel in combat: the runner reads the stick at each press
+local savedPad = C_GamePad
+local padStick = { x = 0, y = 0, len = 0 }
+C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = function() return 1 end,
+  GetDeviceMappedState = function() return { sticks = { { x = 0, y = 0, len = 0 }, padStick }, buttons = {} } end,
+  StickIndexToConfigName = function(i) return ({ [0] = "Left", [1] = "Right" })[i] end }
+ns.db.gamepadStick = "RIGHT"
+for i = 1, 8 do table.remove(ns.data.categories) end
+SetBinding("PADRTRIGGER", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+local dispatcher = ns.Gamepad.frames.dispatcher
+local function stick(clock, length)
+  local r = math.rad(clock or 0)
+  length = clock and (length or 1) or 0
+  padStick.x, padStick.y, padStick.len = math.sin(r) * length, math.cos(r) * length, length
+  dispatcher.scripts.OnGamePadStick(dispatcher, "Right", padStick.x, padStick.y, length)
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+end
+local function keyFor(button) for key, o in pairs(overrides) do if o.name == "CharadesCombatRunner" and o.button == button then return key end end end
+local function padPress(button) secureClick(runner, button) end
+ns.CancelSequence()
+-- combat starting while the gamepad wheel is open: the secure wheel takes it over, in its phase
+stick(nil)
+secureHalf(CharadesSecureWheel, "WheelPad", true)
+check("combat pad wheel: (open from the gamepad before combat)", CharadesWheel.shown and ns.Gamepad.IsReading())
+combatStart()
+check("combat pad wheel: combat starting takes it over", CharadesWheel.shown and ns.Gamepad.IsReading() and runner:GetAttribute("wstate") == "open"
+  and runner:GetAttribute("wmode") == "pad" and keyFor("WheelPadBack") ~= nil and not ns.Gamepad.frames.blocker.shown
+  and ns.Gamepad.frames.dispatcher.shown)
+stick(120)
+local beforeTake = #log
+-- (the release of the button pressed before combat may come to the button that got the press)
+secureHalf(CharadesSecureWheel, "WheelPad", false)
+check("combat pad wheel: letting go uses what the stick points at", macros(beforeTake) == "/s Ahoj" and not CharadesWheel.shown)
+combatEnd()
+ns.CancelSequence()
+-- Continue on the gamepad's back button too: the wheel takes the button while open only
+local padBackKey = ns.Gamepad.BackButton()
+SetBinding(padBackKey, "CHARADES_CONTINUE")
+combatStart()
+check("combat pad wheel: the gamepad's wheel button points at the runner", overrides["PADRTRIGGER"] and overrides["PADRTRIGGER"].name == "CharadesCombatRunner"
+  and overrides["PADRTRIGGER"].button == "WheelPad")
+stick(nil)
+secureHalf(runner, "WheelPad", true)
+local enterKey, backKey = keyFor("WheelPadEnter"), keyFor("WheelPadBack")
+check("combat pad wheel: the press opens it on Favorites' items, its enter and back buttons bound", CharadesWheel.shown and env().MODE == "pad"
+  and env().PHASE == "items" and env().PADOPEN == 1 and enterKey ~= nil and backKey ~= nil and not catcherC.shown)
+padPress("WheelPadBack")
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat pad wheel: back goes to the categories, on screen too", env().PHASE == "categories" and #frames("item") == 0)
+local nodes = frames("node")
+-- in the ring a direction with no category in reach points at none
+stick((nodes[1].clock + nodes[2].clock) / 2)
+padPress("WheelPadEnter")
+check("combat pad wheel: between categories nothing is pointed at", env().PHASE == "categories" and CharadesWheel.center.text == "")
+stick(nodes[2].clock)
+check("combat pad wheel: the stick points at a category on screen as the runner will take it", CharadesWheel.center.text == "Talk")
+padPress("WheelPadEnter")
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat pad wheel: enter enters it", env().PHASE == "items" and env().PADOPEN == 2 and #frames("item") == 3)
+stick(120)
+check("combat pad wheel: the stick picks an item around the circle", CharadesWheel.center.text == "Bye")
+-- the pick stays until another one is clearly nearer (the clock remembers it)
+stateTick()
+stick(183)
+check("combat pad wheel: just past the middle between two items the pick stays", CharadesWheel.center.text == "Bye")
+stick(190)
+check("combat pad wheel: clearly nearer the next one, it changes", CharadesWheel.center.text == "Wave")
+stick(183)
+stateTick()
+check("combat pad wheel: and back just past the middle, the one before stays", CharadesWheel.center.text == "Bye")
+local before = #log
+secureHalf(runner, "WheelPad", false)
+check("combat pad wheel: letting go uses what it shows, its chat with the press", macros(before) == "/y Bye" and not CharadesWheel.shown
+  and keyFor("WheelPadEnter") == nil and overrides["ESCAPE"] == nil)
+check("combat pad wheel: closing gives the back button back to Continue", overrides[padBackKey] and overrides[padBackKey].button == "Continue")
+-- a category of one action: enter uses it
+stick(nil)
+secureHalf(runner, "WheelPad", true)
+padPress("WheelPadBack")
+stick(nodes[3].clock)
+check("combat pad wheel: a category of one action is selected itself", CharadesWheel.center.text == "Cheer")
+padPress("WheelPadEnter")
+check("combat pad wheel: enter uses it", last() == "EMOTE:CHEER" and not CharadesWheel.shown)
+secureHalf(runner, "WheelPad", false)
+check("combat pad wheel: the wheel button's release after it does nothing", not CharadesWheel.shown)
+-- enter pressed before the wheel opened does not count
+stick(nil)
+secureHalf(runner, "WheelPadEnter", true)
+secureHalf(runner, "WheelPad", true)
+secureHalf(runner, "WheelPadEnter", false)
+check("combat pad wheel: an enter pressed before it opened does not count", CharadesWheel.shown and env().PHASE == "items")
+secureClick(runner, "WheelEscape")
+combatEnd()
+SetBinding("PADRTRIGGER"); SetBinding(padBackKey); ns.UpdateSecureKeys()
+C_GamePad = savedPad
+
+-- out of combat everything is as before
+check("combat wheel: out of combat the wheel key clicks the secure catcher again", overrides["F11"] and overrides["F11"].name == "CharadesSecureWheel")
+SetBinding("F11"); ns.UpdateSecureKeys()
+ns.CancelSequence()
+ns.data.categories, ns.data.favorites, ns.db.showRecent = savedCategories, savedFavorites, savedRecent
+end
+
