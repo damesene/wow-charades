@@ -10,7 +10,7 @@
 
 - **The gamepad wheel in combat keeps only its own stick:** the other stick walks (or turns the camera) while you choose, as out of combat. Before, both sticks stopped in combat. `/charades gamepad twins` uses the same way out of combat, to try it.
 
-- **Gamepad pairs in combat in WoW Forever** (Charades makes them there, as the game does not act on its gamepad modifiers): in combat a pair works from a moment after you press the modifier's button (up to 0.2 s, and as long after you let it go), and neither button loses its own action (LT and RT still switch the action bars). Press the modifier first: in combat the other order does not open the wheel. *Pairs in combat* on the Gamepad page sets how often Charades looks: every 0.2 s (the game's own pace, by default), 0.1 s (to test: the game then checks the state of every addon and its action bars that often during the combat), or Off.
+- **Gamepad pairs in combat in WoW Forever** (Charades makes them there, as the game does not act on its gamepad modifiers): in combat a pair works from a moment after you press the modifier's button (up to 0.2 s; let go, a button returns to its own action up to 0.4 s later), and neither button loses its own action (LT and RT still switch the action bars). Press the modifier first: in combat the other order does not open the wheel. *Pairs in combat* on the Gamepad page sets how often Charades looks: every 0.2 s (the game's own pace, by default), 0.1 s (to test: the game then checks the state of every addon and its action bars that often during the combat), or Off.
 
 ### Changed
 

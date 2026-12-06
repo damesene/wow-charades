@@ -640,9 +640,10 @@ end
 return id
 ]=]
 
--- The clock: the state driver sets "state-pulse" to 1 five times a second; setting it back to
--- 0 makes the next one a change again. When the game's clock is made faster for the combat
--- (CombatPairs.lua), only every "every"-th tick counts: resting and the hysteresis count ticks.
+-- The clock: the state driver sets "state-pulse" to 1 at each tick of the game's clock (five times
+-- a second unless made faster); setting it back to 0 makes the next one a change again. With a
+-- faster clock (CombatPairs.lua, another addon) only every "every"-th tick counts: resting and the
+-- hysteresis count ticks (W.MatchGamePace). "everyserial" starts the count anew each combat.
 local PULSE = [=[
 if newstate == 1 then
     self:SetAttribute("state-pulse", 0)

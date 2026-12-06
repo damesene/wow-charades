@@ -872,6 +872,14 @@ runner:SetAttribute("_wtick", "WTICKS = (WTICKS or 0) + 1\n" .. wheelTick)
 env().WTICKS = 0
 for _ = 1, 4 do stateTick() end
 check("combat pairs: four ticks of the faster clock are two of the wheel's", env().WTICKS == 2)
+-- a combat ending mid-count: the next one counts anew (its first wheel tick at the second pulse)
+stateTick()
+combatEnd(); combatStart()
+env().WTICKS = 0
+stateTick()
+check("combat pairs: a new combat counts the wheel's ticks anew", env().WTICKS == 0)
+stateTick()
+check("combat pairs: (its first wheel tick at the second pulse)", env().WTICKS == 1)
 runner:SetAttribute("_wtick", wheelTick)
 combatEnd()
 check("combat pairs: after combat the game's pace is back", SecureStateDriverManager:GetAttribute("updatetime") == 0.2)

@@ -379,7 +379,7 @@ function ns.CreateGamepadPage(parentCategory)
             widgets.DropdownRow(RIGHT, -240, "Pairs in combat", 130, paces, ns.CombatPairs.Pace, function(pace)
                 ns.db.gamepadPairsPace = pace
             end, {
-                "In combat Charades cannot bind a pair's button the moment the modifier's button is pressed. It looks at the gamepad at a steady pace instead: the pair works from that long after you press the modifier (and as long after you let it go). Press the modifier first; the other order does not open the wheel in combat.",
+                "In combat Charades cannot bind a pair's button the moment the modifier's button is pressed. It looks at the gamepad at a steady pace instead: the pair works from that long after you press the modifier (and a pair's button just let go keeps the pair up to two such steps). Press the modifier first; the other order does not open the wheel in combat.",
                 "Every 0.2 s is the game's own pace. Every 0.1 s makes the game check the state of every addon (and its own action bars) that often while the combat lasts: a little more work for the game. Not yet tried in game: should the action bars or another addon misbehave in combat, go back to 0.2 s.",
                 "Off: in combat the buttons keep only their own actions.",
                 "Takes effect at the next combat.",

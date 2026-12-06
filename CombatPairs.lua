@@ -18,10 +18,12 @@ local _, ns = ...
 -- was pressed, and a button let go is switched at the second tick that sees it up (a trigger
 -- eased off is up for the gamepad a moment before its binding hears it; GamepadPairs.lua waits
 -- RELEASE_GRACE for the same; the game's clock also ticks at once on some events, an action bar
--- page change for one, so two ticks may be only a frame apart). Besides the runner's keys, a pair may be Charades' menu toggle: it
--- is bound as the game's binding, no runner needed. The Gamepad page may make the game's clock faster for the combat
--- (SecureStateDriverManager's "updatetime"): it counts for every state driver of the game and of
--- other addons, so it is set only for the combat, and what was there before is put back.
+-- page change for one, so two ticks may be only a frame apart). Besides the runner's keys, a
+-- pair may be Charades' menu toggle: it is bound as the game's binding, no runner needed.
+--
+-- The Gamepad page may make the game's clock faster for the combat (SecureStateDriverManager's
+-- "updatetime"): it counts for every state driver of the game and of other addons, so it is set
+-- only for the combat, and what was there before is put back.
 
 local P = {}
 ns.CombatPairs = P
@@ -206,7 +208,7 @@ local function SetPace(pace)
     end
     if pace then
         -- (the pace before the first change is kept: a second one must not take ours for it)
-        local current = previousPace or manager:GetAttribute("updatetime") or P.GAME_PACE
+        local current = previousPace or tonumber(manager:GetAttribute("updatetime")) or P.GAME_PACE
         -- another addon's pace as fast or faster stays
         if pace >= current then
             return false
