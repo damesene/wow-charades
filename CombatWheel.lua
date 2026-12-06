@@ -399,6 +399,8 @@ else
     anchor:SetPoint("CENTER", "$cursor", -(WHEEL.offsetX or 0), -(WHEEL.offsetY or 0))
     self:GetFrameRef("wcatcher"):Show()
     MOVED = nil
+    -- the probe goes on the cursor below, which is this far from the wheel's middle
+    ARMX, ARMY = WHEEL.offsetX or 0, WHEEL.offsetY or 0
 end
 self:SetBindingClick(true, "ESCAPE", self, "WheelEscape")
 self:SetAttribute("wopen", OPEN or 0)
@@ -732,8 +734,6 @@ local function Prepare()
     return display.env
 end
 
--- The open category (the secure wheel's) and the selection in it for this cursor offset, as
--- "_point" leaves them
 local probeWasOff -- the probe was not under the cursor in the frame before
 
 -- Whether the cursor is on the probe. Should the game refuse the question in combat (not seen
@@ -743,27 +743,35 @@ local function ProbeUnderCursor()
     return not ok or over
 end
 
-function W.Display(dx, dy)
+-- What "_point" makes of this cursor offset from the secure wheel's state now, without quick or
+-- rest (as a release looks): the open category and the selection, and the secure wheel's open
+-- category. nil, 0 without a wheel.
+function W.Pick(dx, dy)
     local env = Prepare()
     if not env then
-        return nil, 0
+        return nil, 0, nil
     end
-    local runner = CharadesCombatRunner
-    local open = tonumber(runner:GetAttribute("wopen")) or 0
+    local open = tonumber(CharadesCombatRunner:GetAttribute("wopen")) or 0
     open = open > 0 and open or nil
     env.OPEN, env.SEL = open, 0
     display.point(reader, dx, dy, nil, nil)
+    return env.OPEN, env.SEL, open
+end
+
+-- The open category and the selection the wheel shows for this cursor offset
+function W.Display(dx, dy)
+    local picked, selected, open = W.Pick(dx, dy)
     -- Which category is open is the secure wheel's to say (its timing cannot be copied here):
     -- until it opens another, nothing of the other is selected. Except when it has lost the
     -- cursor (the probe not under it two frames running: one frame is the hover driver not
-    -- having looked yet): then what a release would use now, which is what this looked at.
+    -- having looked yet): then what a release would use now.
     local off = probe ~= nil and probe:IsShown() and not ProbeUnderCursor()
     local lost = off and probeWasOff
     probeWasOff = off
-    if env.OPEN ~= open and not lost then
+    if picked ~= open and not lost then
         return open, 0
     end
-    return env.OPEN, env.SEL
+    return picked, selected
 end
 
 -- The gamepad wheel's phase as the secure wheel has it: "categories" or "items", and the
@@ -925,7 +933,7 @@ end
 -- After combat: the wheel opened in combat closes (the wheel key's release would reach the
 -- wheel of out of combat, which did not open it)
 local function Unload(runner)
-    recent = nil
+    recent, probeWasOff = nil, nil
     if pulse then
         UnregisterStateDriver(pulse, "pulse")
     end

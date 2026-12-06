@@ -221,6 +221,45 @@ fireTimer()
 press("Continue")
 check("combat: a /queue step after a pause takes its conditions at its own press", macros(before) == "/s Q")
 press("Cancel")
+-- a step after a pause is decided when its turn comes, as out of combat
+local function favoriteTen(action) combatEnd(); ns.data.favorites[10] = action; combatStart(); timers = {} end
+favoriteTen("/bow; [exists] /s B; /s C")
+gameState.exists = nil
+before = #log
+press("Fav10")
+gameState.exists = true
+fireTimer()
+press("Continue")
+check("combat: a step with nothing holding at the start press takes its conditions at its turn", macros(before) == "/s B")
+press("Cancel")
+favoriteTen("/wait 1; [exists] /s A; /s B")
+gameState.exists = nil
+before = #log
+press("Fav10")
+check("combat: a step after the first pause does not go with the start press", macros(before) == "")
+press("Cancel")
+favoriteTen("Hi; [exists] /wait 1 | /s A; /s B")
+gameState.exists = true
+before = #log
+press("Fav10")
+gameState.exists = nil
+fireTimer()
+press("Continue")
+check("combat: a /wait after a pause is picked at its turn too", macros(before) == "/s Hi\n/s A")
+press("Cancel")
+favoriteTen("/bow; /s A; [exists] /s B; /s C")
+gameState.exists = nil
+before = #log
+press("Fav10")
+fireTimer()
+press("Continue")
+gameState.exists = true
+fireTimer()
+press("Continue")
+check("combat: and after a Continue, the step after the next pause at its turn", macros(before) == "/s A\n/s B")
+press("Cancel")
+gameState.exists = nil
+
 -- combat starting while a /queue waits: a mark passed on before combat stays passed
 combatEnd()
 timers = {}
@@ -231,8 +270,6 @@ before = #log
 press("Continue")
 check("combat: combat starting keeps the /queue's wait on its second step", macros(before) == "/dance")
 press("Cancel")
-gameState.exists = true
-gameState.exists = true
 mods.shift = nil
 gameState.exists = nil
 timers = {}
@@ -491,11 +528,54 @@ slide(neighbour.x + 1, neighbour.y, many.x, many.y, 20)
 check("combat wheel: after the tick a slow move is followed frame by frame again", env().OPEN == many.index and CharadesWheel.center.text == many.labelText)
 slide(many.x, many.y, neighbour.x, neighbour.y, 20)
 check("combat wheel: and opens what it reaches", env().OPEN == neighbour.index)
+-- the probe is a square: a slow diagonal move out of it is not quick (a circle would say it is)
+do
+  move(many.x, many.y)
+  local q = 700 / 60
+  local function opens(x, y) return (ns.CombatWheel.Pick(x, y)) end
+  local from, to
+  for t = 0.05, 0.95, 0.01 do
+    local bx, by = many.x + (neighbour.x - many.x) * t, many.y + (neighbour.y - many.y) * t
+    for _, sx in ipairs({ 1, -1 }) do
+      for _, sy in ipairs({ 1, -1 }) do
+        local fx, fy = bx - sx * 0.75 * q, by - sy * 0.75 * q
+        local tx, ty = fx + sx * 1.5 * q, fy + sy * 1.5 * q
+        if not from and opens(fx, fy) == many.index and opens(tx, ty) == neighbour.index then from, to = { fx, fy }, { tx, ty } end
+      end
+    end
+  end
+  check("combat wheel: (a diagonal step from Many onto its neighbour found)", from ~= nil)
+  if from then
+    move(from[1], from[2])
+    glide(from[1], from[2]) -- a frame at rest: the hover driver sees the cursor on the probe
+    check("combat wheel: (on Many)", env().OPEN == many.index)
+    glide(to[1], to[2])
+    check("combat wheel: a slow diagonal move out of the probe is not quick", env().OPEN == neighbour.index)
+  end
+  move(neighbour.x, neighbour.y)
+end
 -- a frame where the screen is drawn before the hover driver looked: it still shows the runner's state
 cursor = { 500 + many.x, 400 + many.y }
 CharadesWheel.scripts.OnUpdate(CharadesWheel)
 check("combat wheel: before the hover driver looks, the screen keeps to the runner", CharadesWheel.center.text ~= many.labelText, CharadesWheel.center.text)
 glide(many.x, many.y)
+-- a flick right after opening is quick too, as out of combat (its first frame)
+secureClick(runner, "WheelEscape")
+-- (the wheel opens this far from the cursor: its middle where the other checks have it)
+cursor = { 500 + (env().WHEEL.offsetX or 0), 400 + (env().WHEEL.offsetY or 0) }
+secureHalf(runner, "WheelKey", true)
+autoHideFrame() -- a frame: the hover driver sees the cursor on the probe
+local target
+for _, node in ipairs(frames("node")) do
+  if not target and node.index ~= env().OPEN and ns.CombatWheel.Pick(node.x, node.y) == node.index then target = node end
+end
+check("combat wheel: (a category that opens at once found)", target ~= nil)
+if target then
+  glide(target.x, target.y)
+  check("combat wheel: a flick right after opening does not open a category", env().OPEN ~= target.index)
+  stateTick(); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  check("combat wheel: staying there opens it", env().OPEN == target.index)
+end
 secureClick(runner, "WheelEscape")
 check("combat wheel: closed, the probe stops", not CharadesCombatWheelProbe.shown and autoHide[CharadesCombatWheelProbe] == nil)
 combatEnd()

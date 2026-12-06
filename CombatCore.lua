@@ -323,6 +323,8 @@ end
 local START = [=[
 local lines, sent = "", ""
 local running, gap = 0, nil
+-- Picked "/wait"s after a pause: decided with the step after them, should it go now
+local pend, pendv, npend = newtable(), newtable(), 0
 for i = 1, COUNT do
     if WAITS[i] then
         gap = WAITS[i]
@@ -330,17 +332,33 @@ for i = 1, COUNT do
         local n = LEAVES[i]
         local node = PLAN.nodes[n]
         local delay = gap or ((running == 0) and 0 or 2)
-        -- a /queue step after a pause is decided at its own press, as in the sequence
+        -- A step after a pause is decided when its turn comes, as in the sequence: a /queue
+        -- step or one with nothing holding now stops here
         if QUEUED[i] and delay > 0 then
             return lines, sent
         end
         local v = self:RunAttribute("_choose", n)
-        local none, wait = self:RunAttribute("_nostep", i, v)
-        gap = wait
-        if not none then
-            if delay > 0 or QUEUED[i] or node.vars[v].kind == "q" then
-                return lines, sent
+        if v == 0 and delay > 0 then
+            return lines, sent
+        end
+        local none = v == 0 or node.vars[v].kind == "w"
+        if none and delay > 0 then
+            npend = npend + 1
+            pend[npend], pendv[npend] = i, v
+            gap = tonumber(node.vars[v].payload)
+        elseif not none and (delay > 0 or QUEUED[i] or node.vars[v].kind == "q") then
+            return lines, sent
+        else
+            for k = 1, npend do
+                self:RunAttribute("_nostep", pend[k], pendv[k])
             end
+            npend = 0
+            gap = nil
+        end
+        if none and delay == 0 then
+            local _, wait = self:RunAttribute("_nostep", i, v)
+            gap = wait
+        elseif not none then
             running = running + 1
             if strfind(node.flags, "p", 1, true) then
                 PICKS[n] = v
@@ -361,6 +379,7 @@ return lines, sent
 local CONTINUE = [=[
 local lines, sent = "", ""
 local found, gap = nil, nil
+local pend, pendv, npend = newtable(), newtable(), 0
 for i = 1, COUNT do
     if WAITS[i] then
         gap = WAITS[i]
@@ -383,18 +402,33 @@ for i = 1, COUNT do
                 end
             end
         else
+            -- After the step found, as in START: a step after a pause is decided at its turn
             local delay = gap or 2
             gap = nil
             if QUEUED[i] and delay > 0 then
                 return lines, sent
             end
             local v = self:RunAttribute("_choose", n)
-            local none, wait = self:RunAttribute("_nostep", i, v)
-            if none then
-                gap = wait
-            elseif delay > 0 or QUEUED[i] or node.vars[v].kind == "q" then
+            if v == 0 and delay > 0 then
                 return lines, sent
-            elseif slot and not DONE[n] then
+            end
+            local none = v == 0 or node.vars[v].kind == "w"
+            if none and delay > 0 then
+                npend = npend + 1
+                pend[npend], pendv[npend] = i, v
+                gap = tonumber(node.vars[v].payload)
+            elseif not none and (delay > 0 or QUEUED[i] or node.vars[v].kind == "q") then
+                return lines, sent
+            else
+                for k = 1, npend do
+                    self:RunAttribute("_nostep", pend[k], pendv[k])
+                end
+                npend = 0
+            end
+            if none and delay == 0 then
+                local _, wait = self:RunAttribute("_nostep", i, v)
+                gap = wait
+            elseif not none and slot and not DONE[n] then
                 DONE[n] = 1
                 PICKS[n] = v
                 sent = sent .. n .. ","
