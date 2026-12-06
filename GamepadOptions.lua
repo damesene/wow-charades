@@ -340,7 +340,7 @@ function ns.CreateGamepadPage(parentCategory)
         -- (GamepadPairs.lua), so there the rows mean that
         local forever = ns.Flavor() == "forever"
         widgets.Header(RIGHT, -70, "Game's gamepad modifiers", forever
-            and "WoW Forever does not use it: Charades makes the pairs (not in combat)."
+            and "WoW Forever does not use it: Charades makes the pairs (in combat with a short delay, below)."
             or "The game's own setting: it counts for all of WoW and every character.")
         for index, modifier in ipairs(G.MODIFIERS) do
             local title = G.ModifierTitle(modifier)
@@ -365,6 +365,26 @@ function ns.CreateGamepadPage(parentCategory)
             "Puts Shift, Ctrl and Alt back as they were before the first change here.",
         })
         restoreButton:SetPoint("TOPLEFT", RIGHT + widgets.LABEL_WIDTH + 6, -208)
+
+        -- WoW Forever: the pairs in combat (CombatPairs.lua) and how often the runner looks
+        if forever then
+            local paces = {}
+            for _, pace in ipairs(ns.CombatPairs.PACES) do
+                local text = pace == 0 and "Off" or ("Every " .. pace .. " s")
+                if pace > 0 and pace < ns.CombatPairs.GAME_PACE then
+                    text = text .. " (test)"
+                end
+                table.insert(paces, { key = pace, text = text })
+            end
+            widgets.DropdownRow(RIGHT, -240, "Pairs in combat", 130, paces, ns.CombatPairs.Pace, function(pace)
+                ns.db.gamepadPairsPace = pace
+            end, {
+                "In combat Charades cannot bind a pair's button the moment the modifier's button is pressed. It looks at the gamepad at a steady pace instead: the pair works from that long after you press the modifier (and a pair's button just let go keeps the pair up to two such steps). Press the modifier first; the other order does not open the wheel in combat.",
+                "Every 0.2 s is the game's own pace. Every 0.1 s makes the game check the state of every addon (and its own action bars) that often while the combat lasts: a little more work for the game. Not yet tried in game: should the action bars or another addon misbehave in combat, go back to 0.2 s.",
+                "Off: in combat the buttons keep only their own actions.",
+                "Takes effect at the next combat.",
+            })
+        end
 
         widgets.Check(LEFT, -290, "Button hints under the wheel", function() return ns.db.gamepadHints ~= false end, function(value)
             ns.db.gamepadHints = value

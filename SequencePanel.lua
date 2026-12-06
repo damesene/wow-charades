@@ -137,10 +137,15 @@ local function DrawRow(row, step, current)
         row.icon:Show()
         row.text:SetTextColor(0.55, 0.55, 0.55)
     elseif step.status == "ready" then
-        if step.note then
+        if step.note and ns.StepNoteBlocks(step.note) then
             row.icon:SetTexture(ICONS.blocked)
             row.right:SetText(step.note)
             row.right:SetTextColor(1, 0.35, 0.35)
+        elseif step.note then
+            -- (it waits for you, and the note says how: "press F9")
+            row.icon:SetTexture(ICONS.ready)
+            row.right:SetText(step.note)
+            row.right:SetTextColor(1, 0.82, 0)
         else
             row.icon:SetTexture(ICONS.ready)
             row.right:SetText("Ready")

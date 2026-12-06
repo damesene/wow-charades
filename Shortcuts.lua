@@ -17,7 +17,8 @@ ns.Shortcuts = S
 -- opens, which must exist (some functions are shared, the panels are not). addon: the game's
 -- load on demand addon that brings the function. frames: what the window is, for the combat
 -- check. protected: the game protects it in combat, for when none of its frames is loaded yet
--- (loading it in combat would not work either). allowed: the game's own check whether the
+-- (loading it in combat would not work either); protectedIn: the clients (ns.Flavor) where the
+-- game protects it so (WoW Forever's Character window: its frame does not say so). allowed: the game's own check whether the
 -- window may show (a client may have its functions and data, but not the window on its
 -- servers: there the call does nothing). notIn: clients (ns.Flavor) where the window is not,
 -- though nothing in the game says so (WoW Forever has everything for achievements, but its
@@ -25,15 +26,20 @@ ns.Shortcuts = S
 -- window (the micro menu), tried in order; see S.ClickLine.
 S.WINDOWS = {
     { id = "character", name = "Character", icon = "inv_misc_head_human_01", frames = { "CharacterFrame" },
+        protectedIn = { forever = true },
         clicks = { "CharacterMicroButton" },
         ways = { { call = "ToggleCharacter", args = { "PaperDollFrame" }, needs = "PaperDollFrame" } } },
     { id = "reputation", name = "Reputation", icon = "inv_scroll_08", frames = { "CharacterFrame" },
+        protectedIn = { forever = true },
         ways = { { call = "ToggleCharacter", args = { "ReputationFrame" }, needs = "ReputationFrame" } } },
     { id = "currency", name = "Currency", icon = "inv_misc_coin_01", frames = { "CharacterFrame" },
+        protectedIn = { forever = true },
         ways = { { call = "ToggleCharacter", args = { "TokenFrame" }, needs = "TokenFrame" } } },
     { id = "skills", name = "Skills", icon = "inv_misc_book_11", frames = { "CharacterFrame" },
+        protectedIn = { forever = true },
         ways = { { call = "ToggleCharacter", args = { "SkillFrame" }, needs = "SkillFrame" } } },
     { id = "honor", name = "Honor", icon = "inv_bannerpvp_02", frames = { "CharacterFrame" },
+        protectedIn = { forever = true },
         ways = { { call = "ToggleCharacter", args = { "HonorFrame" }, needs = "HonorFrame" } } },
     { id = "spellbook", name = "Spellbook", icon = "inv_misc_book_09", protected = true,
         frames = { "PlayerSpellsFrame", "SpellBookFrame" },
@@ -49,7 +55,10 @@ S.WINDOWS = {
             { call = "PlayerSpellsUtil.ToggleClassTalentOrSpecFrame" },
             { call = "ToggleTalentFrame" },
         } },
-    { id = "professions", name = "Professions", icon = "trade_blacksmithing", frames = { "ProfessionsBookFrame" },
+    -- (its pages hold the game's secure spell buttons: showing it is protected in combat; WoW
+    -- Forever shows the book as a page of ProfessionsFrame)
+    { id = "professions", name = "Professions", icon = "trade_blacksmithing", protected = true,
+        frames = { "ProfessionsBookFrame", "ProfessionsFrame" },
         clicks = { "ProfessionMicroButton" },
         ways = { { call = "ToggleProfessionsBook" } } },
     { id = "map", name = "Map", icon = "inv_misc_map_01", frames = { "WorldMapFrame" },
@@ -223,6 +232,11 @@ function S.StepFor(id)
     return "/charades open " .. id
 end
 
+-- Whether the table marks the window protected in combat in this client
+local function MarkedProtected(window)
+    return window.protected or (window.protectedIn ~= nil and window.protectedIn[ns.Flavor()] == true)
+end
+
 -- Whether opening the window now would be blocked: in combat, a window the game protects. The
 -- table's mark wins (a frame may be protected only through its secure children, which its own
 -- IsProtected does not tell); for the others a loaded frame that is protected tells for itself.
@@ -230,7 +244,7 @@ function S.BlockedInCombat(window)
     if not InCombatLockdown() then
         return false
     end
-    if window.protected then
+    if MarkedProtected(window) then
         return true
     end
     for _, name in ipairs(window.frames or {}) do
@@ -252,7 +266,7 @@ function S.Describe(step)
     if not WayFor(window) then
         return "unknown", "The " .. window.name .. " window is not in this client"
     end
-    if window.protected then
+    if MarkedProtected(window) then
         return "command", "Opens " .. window.name .. " (not in combat)"
     end
     return "command", "Opens " .. window.name
@@ -326,6 +340,8 @@ end
 -- words. The game names the addon whose code was running.
 local blocked = CreateFrame("Frame")
 blocked:RegisterEvent("ADDON_ACTION_BLOCKED")
+-- (the game's "Interface action failed because of an AddOn")
+blocked:RegisterEvent("ADDON_ACTION_FORBIDDEN")
 blocked:SetScript("OnEvent", function(_, _, addon)
     if addon == addonName and lastOpened and GetTime() - lastOpened.time < 1 then
         ns.Print("the game does not let addons open " .. lastOpened.name

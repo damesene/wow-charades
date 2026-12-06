@@ -1120,12 +1120,21 @@ local REFRESH_INTERVAL = 0.25 -- seconds between looking again at the conditions
 local sequence
 
 -- What a step waiting for a press says in combat: the Continue key sends it when the secure
--- runner follows this sequence (CombatCore.lua), otherwise only the end of combat does
+-- runner follows this sequence (CombatCore.lua), and so does using the same action again (the
+-- runner continues an action it runs), also without that key; otherwise only the end of combat
 local function CombatNote()
-    if sequence and sequence.run.combat and ns.CombatCore and ns.CombatCore.ContinueKey() then
-        return "press " .. ns.CombatCore.ContinueKey()
+    if sequence and sequence.run.combat and ns.CombatCore then
+        local key = ns.CombatCore.ContinueKey()
+        return key and ("press " .. key) or "use it again"
     end
     return "after combat"
+end
+
+-- The notes of a step that waits and that nothing you can do now sends (the panel marks them
+-- as blocked); the others say how to send it
+local BLOCKING_NOTES = { ["after combat"] = true, ["needs a click or key"] = true }
+function ns.StepNoteBlocks(note)
+    return BLOCKING_NOTES[note] == true
 end
 
 local function Changed()

@@ -886,5 +886,38 @@ G.StartReading(function() end)
 check("twins: /charades gamepad twins uses them out of combat too", d.shown and not G.frames.blocker.shown)
 G.StopReading()
 G.twinsForced = false
+
+-- The wheel closed with its stick pushed: the dispatcher stays until the stick rests. The raw
+-- event that says so (still a little pushed, within the dead zone) shows the swallow frame and
+-- hides the dispatcher at once; should no twin follow, the swallow frame must still go at the
+-- end of the frame (it would keep every stick and button from the game), though the hidden
+-- dispatcher's OnUpdate does not run
+inCombat = true
+G.StartReading(function() end)
+d.scripts.OnGamePadStick(d, "Right", 0, 0.8, 0.8)
+G.StopReading()
+check("twins: closed with the stick pushed, the dispatcher stays", d.shown)
+d.scripts.OnGamePadStick(d, "Right", 0, 0.05, 0.05)
+check("twins: the stick at rest hides the dispatcher in the frame that showed the swallow frame", not d.shown and sw.shown)
+-- the end of the frame: only shown frames update
+for _, frame in ipairs({ d, sw }) do
+  if frame.shown and frame.scripts.OnUpdate then frame.scripts.OnUpdate(frame) end
+end
+check("twins: the swallow frame goes on its own at the end of the frame", not sw.shown)
+
+-- The combat frame that takes the wheel's buttons never outlasts the reading
+local b = G.frames.buttons
+G.StartReading(function() end)
+check("twins: in combat the wheel without the secure one takes the buttons", b.shown)
+b:Show() -- (as if the wheel had failed before it could call StopReading)
+G.StopReading(); b:Show()
+b.scripts.OnUpdate(b)
+check("twins: the buttons frame goes when the wheel does not read", not b.shown)
+G.StartReading(function() end)
+b.scripts.OnUpdate(b)
+check("twins: and stays while it reads", b.shown)
+G.StopReading()
+check("twins: /charades gamepad says which frames take the gamepad", table.concat(G.Describe(), "\n"):find("frames shown: none", 1, true) ~= nil)
+inCombat = false
 C_GamePad = savedPad
 end

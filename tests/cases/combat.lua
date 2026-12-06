@@ -67,11 +67,34 @@ check("combat: chat at the start is sent by the press", macros(before) == "/s Hi
 check("combat: chat after a pause waits", seq.steps[2].status == "waiting" and seq.steps[2].protected)
 fireTimer()
 check("combat: and then waits for the Continue key", seq.steps[2].status == "ready" and seq.steps[2].note == "press F9")
+local waitRow = CharadesSequencePanel.rows[2]
+check("combat: the panel shows it waiting for you (not blocked), with the key", waitRow.icon.tex == ns.STEP_WAITS_ICON
+  and waitRow.right.text == "press F9")
 before = #log
 press("Continue")
 check("combat: Continue sends it", macros(before) == "/e waves" and seq.steps[2].status == "done")
 fireTimer()
 check("combat: the emote after it runs on its own", last() == "EMOTE:DANCE" and seq.done)
+
+-- without a Continue key the step says to use the action again, which continues it
+do
+  local realKey = GetBindingKey
+  GetBindingKey = function(binding)
+    if binding == "CHARADES_CONTINUE" then return nil end
+    return realKey(binding)
+  end
+  timers = {}
+  press("Fav1")
+  local again = ns.GetSequence()
+  fireTimer()
+  check("combat: without a Continue key the step says to use the action again", again.steps[2].status == "ready" and again.steps[2].note == "use it again"
+    and CharadesSequencePanel.rows[2].icon.tex == ns.STEP_WAITS_ICON)
+  before = #log
+  press("Fav1")
+  check("combat: and using it again sends it", macros(before) == "/e waves" and again.steps[2].status == "done")
+  fireTimer()
+  GetBindingKey = realKey
+end
 
 -- Continue before the pause ends; steps without a pause between go together
 timers = {}
@@ -743,6 +766,174 @@ check("combat pad wheel: an enter pressed before it opened does not count", Char
 secureClick(runner, "WheelEscape")
 combatEnd()
 SetBinding("PADRTRIGGER"); SetBinding(padBackKey); ns.UpdateSecureKeys()
+
+-- gamepad pairs in combat (WoW Forever, CombatPairs.lua): the runner looks at the gamepad at each
+-- tick and binds a pair's button while the modifier's button is held
+local padButtons = {}
+local padIndex = { PAD1 = 0, PAD3 = 2, PADLSHOULDER = 4, PADLTRIGGER = 6, PADRTRIGGER = 7 }
+C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = function() return 1 end,
+  GetDeviceMappedState = function() return { sticks = { { x = 0, y = 0, len = 0 }, padStick }, buttons = padButtons } end,
+  StickIndexToConfigName = function(i) return ({ [0] = "Left", [1] = "Right" })[i] end,
+  ButtonBindingToIndex = function(button) return padIndex[button] end }
+local function hold(button, down) padButtons[padIndex[button] + 1] = down or nil end
+-- a release counts at the second tick that sees it (a trigger eased off is up a moment early)
+local function ticks() stateTick(); stateTick() end
+local savedShift, savedAlt = cvars.GamePadEmulateShift, cvars.GamePadEmulateAlt
+cvars.GamePadEmulateShift, cvars.GamePadEmulateAlt = "PADLTRIGGER", "PADRTRIGGER"
+SetBinding("SHIFT-PADLSHOULDER", "CHARADES_WHEEL"); SetBinding("SHIFT-PAD1", "CHARADES_CANCEL")
+SetBinding("PADLSHOULDER", "CHARADES_CONTINUE"); SetBinding("ALT-SHIFT-PAD1", "CHARADES_FAV1"); SetBinding("SHIFT-PAD3", "CHARADES_TOGGLE")
+ns.UpdateSecureKeys()
+local function boundTo(key) return overrides[key] and overrides[key].name == "CharadesCombatRunner" and overrides[key].button end
+local drivers = stateDriverCount()
+combatStart()
+check("combat pairs: the runner watches the gamepad (a clock of its own beside the wheel's)", stateDriverCount() == drivers + 2
+  and runner:GetAttribute("ppairs") ~= nil and boundTo("PADLSHOULDER") == "Continue" and not boundTo("PAD1"))
+stateTick()
+check("combat pairs: nothing held, the buttons keep their own bindings", boundTo("PADLSHOULDER") == "Continue" and not boundTo("PAD1")
+  and overrides["PAD3"] == nil)
+hold("PADLTRIGGER", true); stateTick()
+check("combat pairs: with Shift's button held, LB opens the wheel, A does the pair's command, X the menu toggle",
+  boundTo("PADLSHOULDER") == "WheelPad" and boundTo("PAD1") == "Cancel" and overrides["PADLTRIGGER"] == nil
+  and overrides["PAD3"] and overrides["PAD3"].command == "CHARADES_TOGGLE")
+hold("PADRTRIGGER", true); stateTick()
+check("combat pairs: with Alt's button held too, A does the pair of both", boundTo("PAD1") == "Fav1" and boundTo("PADLSHOULDER") == "Continue")
+hold("PADRTRIGGER"); stateTick()
+hold("PADLSHOULDER", true); stick(nil)
+secureHalf(runner, "WheelPad", true)
+check("combat pairs: the pair's press opens the gamepad wheel", CharadesWheel.shown and env().MODE == "pad")
+hold("PADLTRIGGER"); ticks()
+check("combat pairs: Shift let go while the wheel is open: nothing changes", boundTo("PADLSHOULDER") == "WheelPad")
+stick(120)
+local beforePair = #log
+secureHalf(runner, "WheelPad", false); hold("PADLSHOULDER")
+check("combat pairs: letting go of LB uses what the stick points at", macros(beforePair) ~= "" and not CharadesWheel.shown)
+stateTick()
+check("combat pairs: a release just seen keeps the binding a tick", boundTo("PADLSHOULDER") == "WheelPad")
+stateTick()
+check("combat pairs: all let go, LB is Continue again and A has its own binding", boundTo("PADLSHOULDER") == "Continue" and not boundTo("PAD1")
+  and overrides["PAD3"] == nil)
+-- a button already held is not switched over: its release must reach the binding of its press
+hold("PADLSHOULDER", true); hold("PADLTRIGGER", true); stateTick()
+check("combat pairs: LB held before Shift's button keeps its binding (the other order does not open the wheel)",
+  boundTo("PADLSHOULDER") == "Continue" and boundTo("PAD1") == "Cancel" and not CharadesWheel.shown)
+hold("PADLSHOULDER"); ticks()
+check("combat pairs: let go, the pair takes it", boundTo("PADLSHOULDER") == "WheelPad")
+-- the wheel opened by another key gives its buttons back on closing; the pairs are bound again
+secureHalf(runner, "WheelKey", true)
+hold("PADLTRIGGER"); ticks()
+check("combat pairs: while the wheel is open nothing is bound or given back", boundTo("PADLSHOULDER") == "WheelPad")
+secureClick(runner, "WheelEscape")
+hold("PADLTRIGGER", true); stateTick()
+check("combat pairs: after the wheel closes, the pairs follow the buttons again", boundTo("PADLSHOULDER") == "WheelPad" and boundTo("PAD1") == "Cancel")
+-- the wheel opened and closed between two ticks, its back button one of a pair's: bound again
+ns.db.gamepadBack = "PAD1"
+combatEnd(); combatStart()
+stateTick()
+check("combat pairs: (A is the wheel's back button and Cancel with Shift)", boundTo("PAD1") == "Cancel" and keyFor("WheelPadBack") == nil)
+secureHalf(runner, "WheelPad", true)
+check("combat pairs: (the open wheel takes A)", boundTo("PAD1") == "WheelPadBack")
+secureHalf(runner, "WheelPad", false)
+stateTick()
+check("combat pairs: a wheel opened and closed between two ticks leaves the pair bound", boundTo("PAD1") == "Cancel")
+ns.db.gamepadBack = nil
+-- a modifier with a button but in no pair counts too, as out of combat: held as well, no pair
+cvars.GamePadEmulateCtrl = "PADRSHOULDER"; padIndex.PADRSHOULDER = 5
+combatEnd(); combatStart()
+hold("PADLTRIGGER", true); hold("PADRSHOULDER", true); ticks()
+check("combat pairs: with Ctrl's button held too (no pair of it), A does nothing", not boundTo("PAD1") and boundTo("PADLSHOULDER") == "Continue")
+hold("PADRSHOULDER"); ticks()
+check("combat pairs: (Shift's button alone again: the pair)", boundTo("PAD1") == "Cancel")
+hold("PADLTRIGGER"); ticks()
+cvars.GamePadEmulateCtrl = nil; padIndex.PADRSHOULDER = nil
+-- a wheel key that is also a pair's button: let go, it opens the wheel again
+SetBinding("SHIFT-PAD3"); SetBinding("PAD3", "CHARADES_WHEEL"); SetBinding("SHIFT-PAD3", "CHARADES_TOGGLE")
+SetBinding("SHIFT-PADLSHOULDER"); ns.UpdateSecureKeys()
+combatEnd(); combatStart()
+check("combat pairs: (X opens the wheel in combat)", boundTo("PAD3") == "WheelPad")
+hold("PADLTRIGGER", true); stateTick()
+check("combat pairs: (with Shift's button X is the menu toggle)", overrides["PAD3"] and overrides["PAD3"].command == "CHARADES_TOGGLE")
+hold("PADLTRIGGER"); ticks()
+check("combat pairs: Shift let go, X opens the wheel again", boundTo("PAD3") == "WheelPad")
+SetBinding("PAD3"); SetBinding("SHIFT-PAD3", "CHARADES_TOGGLE"); SetBinding("SHIFT-PADLSHOULDER", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+combatEnd(); combatStart()
+-- no gamepad any more: the buttons get their own bindings back
+local savedState = C_GamePad.GetDeviceMappedState
+C_GamePad.GetDeviceMappedState = function() return nil end
+ticks()
+check("combat pairs: no gamepad state, the buttons get their own bindings back", boundTo("PADLSHOULDER") == "Continue" and not boundTo("PAD1"))
+C_GamePad.GetDeviceMappedState = savedState
+hold("PADLTRIGGER")
+-- the same rule as out of combat (GamepadPairs.Wanted), step by step
+local entries = { { prefix = "SHIFT-", button = "PADLSHOULDER", target = "WheelPad" }, { prefix = "SHIFT-", button = "PAD1", target = "Cancel" },
+  { prefix = "ALT-SHIFT-", button = "PAD1", target = "Fav1" } }
+local steps = { { "PADLTRIGGER" }, { "PADLTRIGGER", "PAD1" }, { "PAD1" }, { "PAD1", "PADRTRIGGER", "PADLTRIGGER" }, {},
+  { "PADRTRIGGER", "PADLTRIGGER" }, { "PADRTRIGGER" }, { "PADLSHOULDER" }, { "PADLSHOULDER", "PADLTRIGGER" }, {} }
+local applied, same = {}, true
+for _, step in ipairs(steps) do
+  local held = {}
+  for button in pairs(padIndex) do hold(button) end
+  for _, button in ipairs(step) do held[button] = true; hold(button, true) end
+  ticks()
+  applied = ns.GamepadPairs.Wanted(entries, ns.GamepadPairs.Prefix(held, ns.Gamepad.ModifierButton), held, applied, false)
+  for _, button in ipairs({ "PADLSHOULDER", "PAD1" }) do
+    local own = button == "PADLSHOULDER" and "Continue" or nil
+    if (applied[button] or own) ~= (boundTo(button) or nil) then same = false end
+  end
+end
+check("combat pairs: the runner binds as the pairs out of combat do", same)
+for button in pairs(padIndex) do hold(button) end
+combatEnd()
+check("combat pairs: after combat both clocks stop and the game's pace stays", stateDriverCount() == drivers
+  and SecureStateDriverManager:GetAttribute("updatetime") == nil)
+-- a faster pace for the combat only; the wheel's clock keeps the game's pace
+ns.db.gamepadPairsPace = 0.1
+combatStart()
+check("combat pairs: a faster pace is the game's for the combat, the wheel counts every second tick",
+  SecureStateDriverManager:GetAttribute("updatetime") == 0.1 and CharadesCombatPulse:GetAttribute("every") == 2)
+local wheelTick = runner:GetAttribute("_wtick")
+runner:SetAttribute("_wtick", "WTICKS = (WTICKS or 0) + 1\n" .. wheelTick)
+env().WTICKS = 0
+for _ = 1, 4 do stateTick() end
+check("combat pairs: four ticks of the faster clock are two of the wheel's", env().WTICKS == 2)
+-- a combat ending mid-count: the next one counts anew (its first wheel tick at the second pulse)
+stateTick()
+combatEnd(); combatStart()
+env().WTICKS = 0
+stateTick()
+check("combat pairs: a new combat counts the wheel's ticks anew", env().WTICKS == 0)
+stateTick()
+check("combat pairs: (its first wheel tick at the second pulse)", env().WTICKS == 1)
+runner:SetAttribute("_wtick", wheelTick)
+combatEnd()
+check("combat pairs: after combat the game's pace is back", SecureStateDriverManager:GetAttribute("updatetime") == 0.2)
+-- another addon's pace: a slower one is put back after combat, a faster one stays
+SecureStateDriverManager:SetAttribute("updatetime", 0.15)
+combatStart(); combatEnd()
+check("combat pairs: another addon's slower pace is put back", SecureStateDriverManager:GetAttribute("updatetime") == 0.15)
+SecureStateDriverManager:SetAttribute("updatetime", 0.05)
+combatStart()
+check("combat pairs: another addon's faster pace stays, the wheel still ticks at the game's pace",
+  SecureStateDriverManager:GetAttribute("updatetime") == 0.05 and CharadesCombatPulse:GetAttribute("every") == 4)
+combatEnd()
+SecureStateDriverManager:SetAttribute("updatetime", nil)
+-- off, and retail (the game makes the pairs there): the runner does not watch
+ns.db.gamepadPairsPace = 0
+combatStart()
+hold("PADLTRIGGER", true); ticks()
+check("combat pairs: off, nothing is watched or bound", runner:GetAttribute("ppairs") == nil and stateDriverCount() == drivers + 1
+  and boundTo("PADLSHOULDER") == "Continue")
+combatEnd()
+ns.db.gamepadPairsPace = nil
+GetBuildInfo = function() return "12.0.7", "0", "", 120107 end
+combatStart()
+ticks()
+check("combat pairs: retail does not need them", runner:GetAttribute("ppairs") == nil and boundTo("PADLSHOULDER") == "Continue")
+combatEnd()
+GetBuildInfo = nil
+hold("PADLTRIGGER")
+SetBinding("SHIFT-PADLSHOULDER"); SetBinding("SHIFT-PAD1"); SetBinding("PADLSHOULDER"); SetBinding("ALT-SHIFT-PAD1"); SetBinding("SHIFT-PAD3")
+ns.UpdateSecureKeys()
+cvars.GamePadEmulateShift, cvars.GamePadEmulateAlt = savedShift, savedAlt
 C_GamePad = savedPad
 
 -- out of combat everything is as before

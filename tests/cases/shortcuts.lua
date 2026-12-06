@@ -43,8 +43,17 @@ PlayerSpellsFrame = CreateFrame("Frame", "PlayerSpellsFrame") -- loaded, not pro
 SlashCmdList.CHARADES("open talents")
 check("shortcuts: in combat a window marked protected stays closed even when its frame says no", opened() == nil)
 PlayerSpellsFrame = nil
+SlashCmdList.CHARADES("open professions")
+check("shortcuts: in combat Professions only says so (its book page holds secure spell buttons)",
+    opened() == nil and last():find("does not let addons open Professions in combat", 1, true) ~= nil)
 SlashCmdList.CHARADES("open character")
 check("shortcuts: an unprotected loaded frame opens in combat", opened() == "character:PaperDollFrame")
+-- WoW Forever protects its Character window in combat, though its frame does not say so
+GetBuildInfo = FOREVER
+SlashCmdList.CHARADES("open character")
+check("shortcuts: in combat in WoW Forever the Character window only says so",
+    opened() == nil and last():find("does not let addons open Character in combat", 1, true) ~= nil)
+GetBuildInfo = RETAIL
 inCombat = false
 SlashCmdList.CHARADES("open spellbook")
 check("shortcuts: out of combat a protected window opens", opened() == "spellbook")

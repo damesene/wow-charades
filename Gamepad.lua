@@ -633,6 +633,13 @@ local function CreateFrames()
     swallow:SetPropagateKeyboardInput(false)
     swallow:EnableGamePadStick(true)
     swallow:SetScript("OnGamePadStick", OnSwallow)
+    -- The end of a frame, on its own too: the dispatcher may hide in the same frame that showed
+    -- it (the stick came to rest after the wheel closed), and its OnUpdate then never runs. Left
+    -- shown, this frame would keep every stick and every button from the game.
+    swallow:SetScript("OnUpdate", function(self)
+        wipe(pending)
+        self:Hide()
+    end)
     swallow:Hide()
     blocker = frame
     -- Above everything, so it gets the stick events first; showing and hiding works in combat
@@ -677,6 +684,13 @@ local function CreateFrames()
     end)
     buttons:SetScript("OnGamePadButtonUp", function(_, button)
         CombatButtonUp(button)
+    end)
+    -- It keeps every gamepad button from the game: never longer than the wheel reads (should
+    -- the wheel fail between StartReading and showing, it would never call StopReading)
+    buttons:SetScript("OnUpdate", function(self)
+        if not reading then
+            self:Hide()
+        end
     end)
     buttons:Hide()
 
@@ -884,9 +898,21 @@ function G.Describe()
             table.insert(modifiers, G.ModifierTitle(modifier) .. " " .. (G.ModifierButton(modifier) or "none"))
         end
         Add("game's gamepad modifiers: " .. table.concat(modifiers, ", ")
-            .. (ns.Flavor() == "forever" and " (WoW Forever does not use them: Charades makes the pairs, not in combat)" or ""))
+            .. (ns.Flavor() == "forever" and " (WoW Forever does not use them: Charades makes the pairs; in combat "
+                .. (ns.CombatPairs.Pace() > 0 and ("every " .. ns.CombatPairs.Pace() .. " s") or "off") .. ")" or ""))
     end
     Add("stick: " .. G.Stick() .. ", dead zone " .. math.floor(G.DeadZone() * 100 + 0.5) .. " %")
+    -- When the gamepad does nothing: whether a frame of Charades takes its input now
+    if blocker then
+        local shown = {}
+        for _, name in ipairs({ "blocker", "buttons", "dispatcher", "swallow" }) do
+            if G.frames[name]:IsShown() then
+                table.insert(shown, name)
+            end
+        end
+        Add("wheel reads the gamepad: " .. (reading and "yes" or "no") .. "; frames shown: "
+            .. (#shown > 0 and table.concat(shown, ", ") or "none"))
+    end
     local chosen = ns.db and ns.db.gamepadEnter
     Add("enter: " .. G.ButtonName(G.EnterButton()) .. ((not chosen or chosen == "AUTO") and " (automatic)" or " (chosen)")
         .. ", back: " .. G.ButtonName(G.BackButton()))
