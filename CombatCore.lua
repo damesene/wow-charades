@@ -254,6 +254,8 @@ self:RunAttribute("_begin", id)
 if not CURRENT then
     return
 end
+-- The keys held when the action started, not now
+MODS = newtable()
 for key in gmatch(self:GetAttribute("currentmods") or "", "[^,]+") do
     MODS[key] = 1
 end

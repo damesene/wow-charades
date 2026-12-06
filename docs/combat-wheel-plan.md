@@ -1,8 +1,21 @@
 # Plan: the wheel in combat
 
-Status: plan for later, nothing implemented. Written 2026-12-04, revised 2026-12-06 after a
-review and a study of other addons and of Blizzard's UI source (what changed is listed at the
-end).
+Status: in progress on branch `feature/combat-wheel`. Written 2026-12-04, revised 2026-12-06
+after a review and a study of other addons and of Blizzard's UI source (what changed is listed at
+the end).
+
+Done (2026-12-06), waiting for the first test in game:
+
+- Phase 2, the channel rules (`Channels.lua`, `/charades chattest`).
+- Phase 4 for favorites, the compiler (`CombatPlan.lua`), and phase 5, the runner
+  (`CombatCore.lua`): favorites, Continue and Cancel in combat; tests run the real snippets in a
+  restricted environment in `tests/mock.lua`.
+- The gamepad stick method (phase 7, sticks only), in combat; `/charades gamepad twins` tries it
+  out of combat.
+
+Known limits of what is done: a sequence started in combat from the menu or the wheel is not the
+runner's, so its chat waits until combat ends; a sequence cancelled with the panel's button (not
+the Cancel key) in combat is still the runner's, and using its favorite again continues it.
 
 ## Goals
 
