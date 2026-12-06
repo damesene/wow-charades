@@ -21,7 +21,7 @@ local function Widget(name)
       if k == "SetPropagateKeyboardInput" then rawset(self, "propagate", a[1]); return end
       if k == "RegisterEvent" then rawset(self, "events", rawget(self, "events") or {}); self.events[a[1]] = true; return end
       if k == "Show" then self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end return end
-      if k == "Hide" then self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end return end
+      if k == "Hide" then self.shown = false; if rawget(self, "wrapHide") then self.wrapHide() end if self.scripts.OnHide then self.scripts.OnHide(self) end return end
       if k == "SetShown" then if a[1] then self:Show() else self:Hide() end return end
       if k == "IsShown" then return self.shown end
       if k == "SetMaxLetters" then rawset(self, "maxLetters", a[1]); return end
@@ -192,16 +192,36 @@ local function Handle(frame)
     overrides[key] = { owner = frame, name = type(target) == "table" and target:GetName() or target, button = button }
   end
   function handle:ClearBinding(key) if overrides[key] and overrides[key].owner == frame then overrides[key] = nil end end
+  function handle:IsShown() return frame.shown end
+  function handle:RegisterAutoHide(ttl) autoHide[frame] = { x = rawget(frame, "acx"), y = rawget(frame, "acy") } end
+  function handle:UnregisterAutoHide() autoHide[frame] = nil end
   rawset(frame, "rhandle", handle)
   return handle
 end
 SecureHandlerWrapScript = function(frame, script, header, preBody)
-  assert(script == "OnClick")
-  local fn = compileSnippet(preBody, "self, button, down")
+  assert(script == "OnClick" or script == "OnHide")
+  local fn = compileSnippet(preBody, script == "OnClick" and "self, button, down" or "self")
   local env = Restricted(header)
   rawset(env, "control", Handle(header))
   setfenv(fn, env)
-  rawset(frame, "wrapClick", function(button, down) return fn(Handle(frame), button, down) end)
+  if script == "OnHide" then
+    rawset(frame, "wrapHide", function() return fn(Handle(frame)) end)
+  else
+    rawset(frame, "wrapClick", function(button, down) return fn(Handle(frame), button, down) end)
+  end
+end
+-- The game's auto-hide (SecureHoverDriver.lua): every frame, a registered frame the cursor
+-- left is hidden. autoHideFrame() is one such frame.
+autoHide = {}
+function UnregisterAutoHide(frame) autoHide[frame] = nil end
+function autoHideFrame()
+  for frame, at in pairs(autoHide) do
+    local w, h = rawget(frame, "w") or 0, rawget(frame, "h") or 0
+    if at.x and (math.abs(cursor[1] - at.x) > w / 2 or math.abs(cursor[2] - at.y) > h / 2) then
+      autoHide[frame] = nil
+      frame:Hide()
+    end
+  end
 end
 -- State drivers: the game sets each one's value every 0.2 seconds when it changed and the
 -- frame's "_onstate-<name>" snippet runs; stateTick() is one such moment

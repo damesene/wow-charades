@@ -25,6 +25,7 @@ ns.CombatWheel = W
 
 local Core = ns.CombatCore
 local FIELD, SIZE = "\031", 8000 -- the anchor is far bigger than any screen: the cursor is always on it
+local PROBE_SIZE = 4 -- moving the cursor this far (in either direction, half of it) counts as moving
 
 -- The snippets ----------------------------------------------------------------------------------
 
@@ -37,7 +38,9 @@ if not head or head == "" then
     return
 end
 local w = newtable()
-local style, hub, reach, selectFrom, openAt, ox, oy, halfW, halfH, itemW, tol, still, count, way, slots, innerW, bands, bandItems, r1, depth, gap, widths, deadZone, padReach, stick, padKeys = strsplit("\031", head)
+local style, hub, reach, selectFrom, openAt, ox, oy, halfW, halfH, itemW, tol, still, count, way, slots, innerW, bands, bandItems, r1, depth, gap, widths, deadZone, padReach, stick, padKeys, itemH, quickStep, hysteresis = strsplit("\031", head)
+w.itemH = tonumber(itemH) or 0
+w.quickStep, w.hysteresis = tonumber(quickStep) or 12, tonumber(hysteresis) or 0
 w.deadZone, w.padReach, w.stick, w.padKeys = tonumber(deadZone) or 0.1, tonumber(padReach) or 180, tonumber(stick), padKeys or ""
 w.ring = style == "ring"
 w.hub, w.reach, w.selectFrom = tonumber(hub), tonumber(reach), tonumber(selectFrom)
@@ -80,10 +83,10 @@ WHEEL = w
 ]=]
 
 -- Where the cursor points (dx, dy from the wheel's middle; rested: it has not moved since the
--- last look): updates OPEN (the open category, nil for none) and SEL (0 nothing, -1 the open
+-- last look; quick: it moves fast, on its way past): updates OPEN (the open category, nil for none) and SEL (0 nothing, -1 the open
 -- category itself, which is one action, k its item k). The rules of Wheel.lua's OnUpdate.
 local POINT = [=[
-local dx, dy, rested = ...
+local dx, dy, rested, quick = ...
 local w = WHEEL
 if not w then
     return
@@ -116,7 +119,9 @@ if node then
             local relative = (clock - w.nodes[OPEN].clock + 180) % 360 - 180
             onTheWay = math.abs(relative) <= w.nodes[OPEN].fan
         end
-        if not onTheWay or rested then
+        -- A quick flick across a category does not open it (with nothing open there is
+        -- nothing to keep); under the open arc's items it opens only after resting
+        if rested or (not onTheWay and (not quick or not OPEN)) then
             OPEN = node
         end
     end
@@ -207,37 +212,96 @@ end
 SEL = best
 ]=]
 
+-- What a click at dx, dy is on: the plan id of the item of the open category right under it, or
+-- of a category of one action under it; 0 for nothing. The rules of Wheel.lua's ItemUnderMouse.
+local UNDER = [=[
+local dx, dy = ...
+local w = WHEEL
+local clock = math.deg(math.atan2(dx, dy)) % 360
+local d = math.sqrt(dx * dx + dy * dy)
+local open = OPEN and w.nodes[OPEN]
+if open and open.count > 0 then
+    if w.ring then
+        local count = open.count
+        local bands = math.min(w.bands, math.ceil(count / w.bandItems))
+        local band = bands
+        for b = bands - 1, 1, -1 do
+            if d < w.r1 + (b - 1) * (w.depth + w.gap) + w.depth + w.gap / 2 then
+                band = b
+            end
+        end
+        local last = w.r1 + (band - 1) * (w.depth + w.gap) + w.depth
+        if d >= w.r1 - w.gap and d <= last + 20 then
+            for b = band, 1, -1 do
+                local first = (b - 1) * w.bandItems
+                local inBand = math.min(w.bandItems, count - first)
+                if inBand > 0 then
+                    local relative = (clock - open.clock + 180) % 360 - 180
+                    local place = math.floor(relative / w.widths[b] + (inBand + 1) / 2 + 0.5)
+                    if place >= 1 and place <= inBand then
+                        return open.items[first + place].plan
+                    end
+                end
+            end
+        end
+    else
+        for k = 1, open.count do
+            local item = open.items[k]
+            if math.abs(dx - item.x) <= w.itemW / 2 and math.abs(dy - item.y) <= w.itemH / 2 then
+                return item.plan
+            end
+        end
+    end
+end
+if w.ring then
+    if d >= w.hub and d < w.reach then
+        local slot = math.floor((clock + w.innerW / 2) / w.innerW) % w.slots
+        for i = 1, w.count do
+            if w.nodes[i].slot == slot then
+                return w.nodes[i].direct
+            end
+        end
+    end
+    return 0
+end
+for i = 1, w.count do
+    local n = w.nodes[i]
+    if math.abs(dx - n.x) <= w.halfW and math.abs(dy - n.y) <= w.halfH then
+        return n.direct
+    end
+end
+return 0
+]=]
+
 -- The gamepad wheel: where the stick (x, y up, length 0..1) points. In the categories (PHASE
 -- "categories") POINTED is the category nearest to its direction, within reach (SEL -1 when it
 -- is one action); in a category's items (PHASE "items", PADOPEN) SEL is the nearest item around
--- the circle. The rules of Gamepad.lua's PickNearest, without its hysteresis: secure code looks
--- only at the press and has no memory of the moment before.
+-- the circle. The rules of Gamepad.lua's PickNearest, with its hysteresis: the pick before
+-- (prev, as the clock last left it) stays until another one is clearly nearer.
 local PAD_POINT = [=[
-local x, y, len = ...
+local x, y, len, prev = ...
 POINTED, SEL = nil, 0
 local w = WHEEL
 if not w or not len or len <= w.deadZone then
     return
 end
 local clock = math.deg(math.atan2(x, y)) % 360
-if PHASE == "items" then
-    local count = PADOPEN and w.nodes[PADOPEN] and w.nodes[PADOPEN].count or 0
-    local best, bestAway = 0, nil
-    for k = 1, count do
-        local away = math.abs(clock - (k - 1) * 360 / count) % 360
-        if away > 180 then
-            away = 360 - away
-        end
-        if not bestAway or away < bestAway then
-            best, bestAway = k, away
-        end
-    end
-    SEL = best
-    return
+local items = PHASE == "items"
+local count, reach = 0, w.padReach
+if items then
+    count = PADOPEN and w.nodes[PADOPEN] and w.nodes[PADOPEN].count or 0
+    reach = 180
+else
+    count = w.count
 end
-local best, bestAway = nil, nil
-for i = 1, w.count do
-    local center = w.nodes[i].padClock
+local best, bestAway, prevAway = nil, nil, nil
+for i = 1, count do
+    local center = -1
+    if items then
+        center = (i - 1) * 360 / count
+    else
+        center = w.nodes[i].padClock
+    end
     if center >= 0 then
         local away = math.abs(clock - center) % 360
         if away > 180 then
@@ -246,9 +310,22 @@ for i = 1, w.count do
         if not bestAway or away < bestAway then
             best, bestAway = i, away
         end
+        if i == prev then
+            prevAway = away
+        end
     end
 end
-if best and bestAway <= w.padReach then
+if not best then
+    return
+end
+if prevAway and prev ~= best and prevAway <= reach + w.hysteresis and prevAway - bestAway <= w.hysteresis then
+    best, bestAway = prev, prevAway
+elseif bestAway > reach then
+    return
+end
+if items then
+    SEL = best
+else
     POINTED = best
     if w.nodes[best].direct > 0 then
         SEL = -1
@@ -280,10 +357,11 @@ if not WHEEL then
     return
 end
 PRESSED = newtable()
-OPEN, SEL, POINTED, STILLX, STILLY = WHEEL.openAt, 0, nil, nil, nil
+OPEN, SEL, POINTED, STILLX, STILLY, LASTX, LASTY = WHEEL.openAt, 0, nil, nil, nil, nil, nil
 if button == "WheelPad" then
     MODE = "pad"
-    PHASE, PADOPEN = "categories", nil
+    PHASE, PADOPEN, PREV = "categories", nil, nil
+    self:SetAttribute("wpadprev", 0)
     if WHEEL.openAt then
         PHASE, PADOPEN = "items", WHEEL.openAt
     end
@@ -298,11 +376,27 @@ else
     anchor:ClearAllPoints()
     anchor:SetPoint("CENTER", "$cursor", -(WHEEL.offsetX or 0), -(WHEEL.offsetY or 0))
     self:GetFrameRef("wcatcher"):Show()
+    MOVED = nil
 end
 self:SetBindingClick(true, "ESCAPE", self, "WheelEscape")
 self:SetAttribute("wopen", OPEN or 0)
 self:SetAttribute("wmode", MODE)
 self:SetAttribute("wstate", "open")
+if MODE == "mouse" then
+    self:RunAttribute("_warm")
+end
+]=]
+
+-- The mouse's movement, frame by frame: an invisible protected frame ("probe") a few units
+-- wide sits on the cursor, registered with the game's auto-hide (SecureHoverDriver.lua, which
+-- looks every frame and hides a frame the cursor left). Its hiding is the news that the cursor
+-- moved (its OnHide runs "_wsample" with "move"); it is then put on the cursor again.
+local ARM = [=[
+local probe = self:GetFrameRef("wprobe")
+probe:ClearAllPoints()
+probe:SetPoint("CENTER", "$cursor", 0, 0)
+probe:Show()
+probe:RegisterAutoHide(0)
 ]=]
 
 -- Combat started with the wheel open (Load set "wtaken"): its state, from the attributes
@@ -320,7 +414,10 @@ OPEN = tonumber(self:GetAttribute("wopen"))
 if OPEN == 0 then
     OPEN = nil
 end
-SEL, POINTED, STILLX, STILLY = 0, nil, nil, nil
+SEL, POINTED, STILLX, STILLY, LASTX, LASTY, MOVED = 0, nil, nil, nil, nil, nil, nil
+if MODE == "mouse" then
+    self:RunAttribute("_warm")
+end
 ]=]
 
 -- The gamepad's stick now, through the pad rules
@@ -328,10 +425,16 @@ local PAD_SAMPLE = [=[
 local state = GetGamePadState()
 local stick = state and state.sticks and WHEEL.stick and state.sticks[WHEEL.stick]
 if stick then
-    self:RunAttribute("_padpoint", stick.x, stick.y, stick.len)
+    self:RunAttribute("_padpoint", stick.x, stick.y, stick.len, PREV)
 else
     POINTED, SEL = nil, 0
 end
+if PHASE == "items" then
+    PREV = SEL > 0 and SEL or nil
+else
+    PREV = POINTED
+end
+self:SetAttribute("wpadprev", PREV or 0)
 ]=]
 
 -- A gamepad button let go while the wheel is open: the plan id of what it uses, or nil. The
@@ -375,14 +478,18 @@ if button == "WheelPadEnter" then
 elseif items then
     PHASE, PADOPEN = "categories", nil
 end
+PREV = nil
+self:SetAttribute("wpadprev", 0)
 self:SetAttribute("wphase", PHASE)
 self:SetAttribute("wpadopen", PADOPEN or 0)
 return nil
 ]=]
 
--- A look at the cursor (still: from the clock, so resting counts)
+-- A look at the cursor. kind: "move" (the probe: the cursor moved this frame), "tick" (the
+-- clock, five times a second: resting counts when it did not move since the last tick) or nil
+-- (a press).
 local SAMPLE = [=[
-local still = ...
+local kind = ...
 if WTAKEN ~= self:GetAttribute("wtaken") then
     self:RunAttribute("_wtake")
 end
@@ -395,16 +502,30 @@ if not fx then
 end
 local size = self:GetAttribute("wsize")
 local dx, dy = (fx - 0.5) * size, (fy - 0.5) * size
-local rested = nil
-if still and STILLX and (dx - STILLX) ^ 2 + (dy - STILLY) ^ 2 <= WHEEL.still ^ 2 then
-    rested = 1
+local rested, quick = nil, nil
+if kind == "move" then
+    -- Far since the last look, in one frame: moving fast
+    if LASTX and (dx - LASTX) ^ 2 + (dy - LASTY) ^ 2 > WHEEL.quickStep ^ 2 then
+        quick = 1
+    end
+    MOVED = 1
+elseif kind == "tick" then
+    if not MOVED and STILLX and (dx - STILLX) ^ 2 + (dy - STILLY) ^ 2 <= WHEEL.still ^ 2 then
+        rested = 1
+    end
+    MOVED = nil
+    STILLX, STILLY = dx, dy
 end
-STILLX, STILLY = dx, dy
-self:RunAttribute("_point", dx, dy, rested)
+LASTX, LASTY = dx, dy
+self:RunAttribute("_point", dx, dy, rested, quick)
 self:SetAttribute("wopen", OPEN or 0)
 ]=]
 
 local CLOSE_WHEEL = [=[
+self:SetAttribute("wstate", "closed")
+local probe = self:GetFrameRef("wprobe")
+probe:UnregisterAutoHide()
+probe:Hide()
 self:GetFrameRef("wcatcher"):Hide()
 self:ClearBinding("ESCAPE")
 if MODE == "pad" and WHEEL then
@@ -466,6 +587,14 @@ if button == "WheelKey" then
     self:RunAttribute("_wclose")
     return id
 end
+-- A click uses what is right under it; with click-to-confirm, a click anywhere else the
+-- selected one
+local under = LASTX and self:RunAttribute("_under", LASTX, LASTY) or 0
+if under > 0 then
+    id = under
+elseif not self:GetAttribute("wconfirm") then
+    id = nil
+end
 if id then
     self:RunAttribute("_wclose")
 end
@@ -477,7 +606,34 @@ return id
 local PULSE = [=[
 if newstate == 1 then
     self:SetAttribute("state-pulse", 0)
-    self:GetFrameRef("runner"):RunAttribute("_wsample", 1)
+    self:GetFrameRef("runner"):RunAttribute("_wtick")
+end
+]=]
+
+-- Each tick of the clock: the mouse wheel looks at the cursor (and puts the probe back on it,
+-- should it have lost it); the gamepad wheel at the stick, for the next pick's hysteresis
+local TICK = [=[
+if WTAKEN ~= self:GetAttribute("wtaken") then
+    self:RunAttribute("_wtake")
+end
+if self:GetAttribute("wstate") ~= "open" or not WHEEL then
+    return
+end
+if MODE == "pad" then
+    self:RunAttribute("_padsample")
+    return
+end
+self:RunAttribute("_wsample", "tick")
+if not self:GetFrameRef("wprobe"):IsShown() then
+    self:RunAttribute("_warm")
+end
+]=]
+
+-- The probe was hidden: the cursor moved (or the wheel closed)
+local PROBE_HIDDEN = [=[
+if control:GetAttribute("wstate") == "open" and MODE == "mouse" then
+    control:RunAttribute("_wsample", "move")
+    control:RunAttribute("_warm")
 end
 ]=]
 
@@ -494,9 +650,9 @@ end
 
 W.SNIPPETS = {
     _wparse = PARSE, _point = POINT, _padpoint = PAD_POINT, _wdown = DOWN, _wsample = SAMPLE, _padsample = PAD_SAMPLE,
-    _wclose = CLOSE_WHEEL, _wrelease = RELEASE, _padrelease = PAD_RELEASE, _wtake = TAKE,
+    _wclose = CLOSE_WHEEL, _wrelease = RELEASE, _padrelease = PAD_RELEASE, _wtake = TAKE, _under = UNDER, _warm = ARM, _wtick = TICK,
 }
-W.PULSE = PULSE
+W.PULSE, W.PROBE_HIDDEN = PULSE, PROBE_HIDDEN
 
 -- What the wheel shows: the same snippet, run here on the secure wheel's state -----------------
 
@@ -533,8 +689,9 @@ local function Prepare()
     return display.env
 end
 
--- The open category and the selection (as "_point" leaves them) for this cursor offset
-function W.Display(dx, dy)
+-- The open category and the selection (as "_point" leaves them) for this cursor offset; quick:
+-- the cursor moves fast
+function W.Display(dx, dy, quick)
     local env = Prepare()
     if not env then
         return nil, 0
@@ -542,7 +699,7 @@ function W.Display(dx, dy)
     local runner = CharadesCombatRunner
     local open = tonumber(runner:GetAttribute("wopen")) or 0
     env.OPEN, env.SEL = open > 0 and open or nil, 0
-    display.point(reader, dx, dy, nil)
+    display.point(reader, dx, dy, nil, quick)
     return env.OPEN, env.SEL
 end
 
@@ -562,13 +719,14 @@ function W.PadDisplay(x, y, length)
         return nil, 0
     end
     env.PHASE, env.PADOPEN = W.PadPhase()
-    display.padPoint(reader, x, y, length)
+    local prev = tonumber(CharadesCombatRunner:GetAttribute("wpadprev")) or 0
+    display.padPoint(reader, x, y, length, prev > 0 and prev or nil)
     return env.POINTED, env.SEL
 end
 
 -- Loading when combat starts ----------------------------------------------------------------------
 
-local anchor, catcher, pulse
+local anchor, catcher, pulse, probe
 local recent -- Recent as it was when combat started, while the secure wheel has it
 local keys = {} -- the wheel's keys bound to the runner: key -> button
 
@@ -634,7 +792,7 @@ local function Load(add, runner)
         Number(data.itemWidth), Number(data.tolerance), Number(data.stillReach), #data.nodes,
         Number(data.wayFrom), data.slots or 0, Number(data.innerWidth), data.bands or 0, data.bandItems or 0,
         Number(data.bandRadius1), Number(data.bandDepth), Number(data.bandGap), table.concat(widths, ","),
-        Number(data.deadZone), Number(data.padReach), ns.Gamepad.StickIndex() or 0, PadKeys(),
+        Number(data.deadZone), Number(data.padReach), ns.Gamepad.StickIndex() or 0, PadKeys(), Number(data.itemHeight), Number(data.quickStep), Number(data.hysteresis),
     }, FIELD))
     for index, node in ipairs(data.nodes) do
         local items = {}
@@ -688,6 +846,8 @@ local function Unload(runner)
     if anchor then
         anchor:Hide()
         catcher:Hide()
+        UnregisterAutoHide(probe)
+        probe:Hide()
     end
     runner:SetAttribute("wstate", "closed")
     ns.ShowCombatWheel(false)
@@ -712,6 +872,14 @@ local function Create(runner)
     catcher:RegisterForClicks("AnyUp", "AnyDown")
     catcher:SetAttribute("useOnKeyDown", false)
     catcher:Hide()
+    probe = CreateFrame("Frame", "CharadesCombatWheelProbe", UIParent, "SecureHandlerBaseTemplate")
+    probe:SetSize(PROBE_SIZE, PROBE_SIZE)
+    probe:SetPoint("CENTER")
+    probe:EnableMouse(false)
+    probe:SetAlpha(0)
+    probe:Hide()
+    SecureHandlerWrapScript(probe, "OnHide", runner, PROBE_HIDDEN)
+    runner:SetFrameRef("wprobe", probe)
     pulse = CreateFrame("Frame", "CharadesCombatPulse", UIParent, "SecureHandlerStateTemplate")
     pulse:SetAttribute("_onstate-pulse", PULSE)
     pulse:SetFrameRef("runner", runner)

@@ -31,6 +31,7 @@ check("combat: the runner exists and every snippet is one the game accepts", run
   for _, body in pairs(ns.CombatWheel.SNIPPETS) do compileSnippet(body, "self, ...") end
   compileSnippet(ns.CombatCore.CLICK, "self, button, down")
   compileSnippet(ns.CombatWheel.PULSE, "self, stateid, newstate")
+  compileSnippet(ns.CombatWheel.PROBE_HIDDEN, "self")
 end))
 
 ns.CancelSequence()
@@ -181,8 +182,14 @@ local function openWheel()
   cursor = { 500 + tonumber(fields[6]), 400 + tonumber(fields[7]) }
   secureHalf(runner, "WheelKey", true)
 end
-local function move(x, y)
+-- the cursor moves there: a frame (the probe tells the runner), then a tick of the clock
+local function glide(x, y)
   cursor = { 500 + x, 400 + y }
+  autoHideFrame()
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+end
+local function move(x, y)
+  glide(x, y)
   stateTick()
   CharadesWheel.scripts.OnUpdate(CharadesWheel)
 end
@@ -264,6 +271,19 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   before = #log
   secureClick(catcherC, "LeftButton")
   check("combat wheel: a click on an item uses it" .. tag, macros(before) == "/y Bye" and not CharadesWheel.shown)
+  -- a click next to an item (pointing at it, not on it) does not use it, as out of combat
+  openWheel()
+  move(nodes[2].x, nodes[2].y)
+  bye = frames("item")[2]
+  local offX = style == "BOXES" and 70 or 0
+  local offR = style == "RING" and 60 or 0
+  local length = math.sqrt(bye.x * bye.x + bye.y * bye.y)
+  move(bye.x + offX + bye.x / length * offR, bye.y + bye.y / length * offR)
+  local pointed = env().SEL
+  before = #log
+  secureClick(catcherC, "LeftButton")
+  check("combat wheel: a click next to an item does not use it" .. tag, pointed == 2 and macros(before) == "" and CharadesWheel.shown)
+  secureClick(runner, "WheelEscape")
   -- Escape closes it without using anything
   openWheel()
   move(nodes[2].x, nodes[2].y); move(hi.x, hi.y)
@@ -302,7 +322,23 @@ move(x, y)
 check("combat wheel: on the way to an item a neighbour does not open", env().OPEN == many.index)
 move(x, y)
 check("combat wheel: resting on it opens it", env().OPEN == neighbour.index)
+-- frame by frame, without the clock: moving slowly onto a category opens it at once; a quick
+-- flick across one does not
+local function slide(fromX, fromY, toX, toY, steps)
+  for i = 1, steps do glide(fromX + (toX - fromX) * i / steps, fromY + (toY - fromY) * i / steps) end
+end
+move(0, 0)
+check("combat wheel: back in the middle nothing is open", env().OPEN == nil)
+move(many.x, many.y)
+slide(many.x, many.y, neighbour.x, neighbour.y, 20)
+check("combat wheel: moving slowly onto a category opens it, frame by frame", env().OPEN == neighbour.index
+  and CharadesWheel.center.text == neighbour.labelText and CharadesCombatWheelProbe.shown)
+glide(many.x, many.y)
+check("combat wheel: a quick flick onto a category does not open it", env().OPEN == neighbour.index)
+stateTick(); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat wheel: staying on it opens it", env().OPEN == many.index)
 secureClick(runner, "WheelEscape")
+check("combat wheel: closed, the probe stops", not CharadesCombatWheelProbe.shown and autoHide[CharadesCombatWheelProbe] == nil)
 combatEnd()
 
 -- the gamepad wheel in combat: the runner reads the stick at each press
@@ -348,9 +384,18 @@ CharadesWheel.scripts.OnUpdate(CharadesWheel)
 check("combat pad wheel: enter enters it", env().PHASE == "items" and env().PADOPEN == 2 and #frames("item") == 3)
 stick(120)
 check("combat pad wheel: the stick picks an item around the circle", CharadesWheel.center.text == "Bye")
+-- the pick stays until another one is clearly nearer (the clock remembers it)
+stateTick()
+stick(183)
+check("combat pad wheel: just past the middle between two items the pick stays", CharadesWheel.center.text == "Bye")
+stick(190)
+check("combat pad wheel: clearly nearer the next one, it changes", CharadesWheel.center.text == "Wave")
+stick(183)
+stateTick()
+check("combat pad wheel: and back just past the middle, the one before stays", CharadesWheel.center.text == "Bye")
 local before = #log
 secureHalf(runner, "WheelPad", false)
-check("combat pad wheel: letting go uses it, its chat with the press", macros(before) == "/y Bye" and not CharadesWheel.shown
+check("combat pad wheel: letting go uses what it shows, its chat with the press", macros(before) == "/y Bye" and not CharadesWheel.shown
   and keyFor("WheelPadEnter") == nil and overrides["ESCAPE"] == nil)
 -- a category of one action: enter uses it
 stick(nil)
