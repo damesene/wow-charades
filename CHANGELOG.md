@@ -6,6 +6,8 @@
 
 - **Favorites and Continue in combat.** A favorite's key now sends its chat text and secure commands in combat too, and the Continue key sends the steps waiting for a press, as out of combat. The game lets addons decide this in combat only in secure code, so Charades loads the favorites when combat starts and decides there: variants at random, macro conditions (`[combat]`, `[exists]`, ...) at the press that sends the step, `[mod:]` from the keys held when the action started. Only Charades' own conditions (`[drawn]`, `[item:]`) keep the value they had when combat started. A sequence running when combat starts goes on with the Continue key. The sequence panel shows the key to press ("press F9"). Cancel works in combat too. The wheel and the menu in combat still work as before (chat text and secure commands wait until combat ends).
 
+- **The gamepad wheel in combat keeps only its own stick:** the other stick walks (or turns the camera) while you choose, as out of combat. Before, both sticks stopped in combat. `/charades gamepad twins` uses the same way out of combat, to try it.
+
 ### Changed
 
 - **Continue only where the game needs a key press.** Party, raid, raid warning, instance, battleground, guild and officer chat and whispers go out on their own after their pause, in and out of combat; only say, yell, text emotes (`/e`, which the game protects since 12.1.7), numbered channels and secure commands (`/cast`, ...) still wait for Continue after a pause. Should the game block a chat type all the same, Charades says so once and from then on lets it wait for Continue. `/charades chattest <type>` tries a chat type without a key press and says whether it arrived (`/charades chattest reset` forgets what was blocked).

@@ -109,6 +109,7 @@ local function runMacro(text)
     if cmd == "/charadessent" then SlashCmdList.CHARADESSENT(rest) else table.insert(log, "MACRO:" .. line) end
   end
 end
+function wipe(t) for k in pairs(t) do t[k] = nil end return t end
 -- WoW's strsplit: every piece, empty ones too
 function strsplit(sep, text)
   local pieces, start = {}, 1
