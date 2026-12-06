@@ -508,7 +508,7 @@ SettingsPanel = CreateFrame("Frame", "SettingsPanel")
 SettingsPanel:Show()
 ns.ArrangeWheel()
 check("gamepad UI: arranging with the options open asks to close them first", not CharadesWheel.shown and SettingsPanel.shown
-  and last():find("close the options first", 1, true) ~= nil)
+  and last():find("close the options first, then type /charades wheel", 1, true) ~= nil)
 SettingsPanel = nil
 InputUtil = nil
 mods.shift = false

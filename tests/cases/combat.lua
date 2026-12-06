@@ -93,7 +93,33 @@ do
   press("Fav1")
   check("combat: and using it again sends it", macros(before) == "/e waves" and again.steps[2].status == "done")
   fireTimer()
+  -- an action no key reaches in this combat (no favorite's key, no wheel key) cannot be used again
+  local hidden = { CHARADES_CONTINUE = true, CHARADES_FAV1 = true, CHARADES_WHEEL = true }
+  GetBindingKey = function(binding)
+    if hidden[binding] then return nil end
+    return realKey(binding)
+  end
+  check("combat: (the favorite can be used again while its key is bound)", ns.CombatCore.CanUseAgain(ns.data.favorites[1]))
+  combatEnd(); combatStart()
+  check("combat: an action no key reaches is not one to use again", not ns.CombatCore.CanUseAgain(ns.data.favorites[1]))
+  timers = {}
+  press("Fav1")
+  local unreached = ns.GetSequence()
+  fireTimer()
+  check("combat: its step waiting for a press waits for the end of combat", unreached.steps[2].status == "ready"
+    and unreached.steps[2].note == "after combat")
+  ns.CancelSequence()
+  -- the wheel's key alone reaches what the wheel holds
+  hidden.CHARADES_WHEEL = nil
+  SetBinding("F7", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+  combatEnd(); combatStart()
+  check("combat: an action in the wheel can be used again by the wheel's key alone", ns.CombatCore.CanUseAgain(ns.data.categories[1].items[1].action)
+    and not ns.CombatCore.CanUseAgain("/s nowhere"))
+  SetBinding("F7", "CHARADES_FAV7"); ns.UpdateSecureKeys()
   GetBindingKey = realKey
+  -- (as this combat started: weapon drawn, put away since)
+  combatEnd(); GetSheathState = function() return 2 end; combatStart(); GetSheathState = function() return 1 end
+  check("combat: (its key back, it is again)", ns.CombatCore.CanUseAgain(ns.data.favorites[1]))
 end
 
 -- Continue before the pause ends; steps without a pause between go together
@@ -836,6 +862,39 @@ secureHalf(runner, "WheelPad", false)
 stateTick()
 check("combat pairs: a wheel opened and closed between two ticks leaves the pair bound", boundTo("PAD1") == "Cancel")
 ns.db.gamepadBack = nil
+-- WoW Forever's gamepad UI binds LB to its own button while the wheel is open: taken back while
+-- held; a release missed all the same closes the wheel at the fifth tick, using nothing
+combatEnd(); combatStart()
+hold("PADLTRIGGER", true); stateTick()
+hold("PADLSHOULDER", true); stick(nil)
+secureHalf(runner, "WheelPad", true)
+overrides["PADLSHOULDER"] = { name = "InputFunctionBindingButton_PADLSHOULDER", button = "LeftButton" }
+stateTick()
+check("combat pairs: LB taken by another while the wheel is open: bound to the wheel again", boundTo("PADLSHOULDER") == "WheelPad" and CharadesWheel.shown)
+overrides["PADLSHOULDER"] = { name = "InputFunctionBindingButton_PADLSHOULDER", button = "LeftButton" }
+stick(120)
+local beforeMissed = #log
+hold("PADLSHOULDER"); for _ = 1, 4 do stateTick() end; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat pairs: (a release missed: the wheel waits four ticks, a trigger eased off may read as up early)",
+  CharadesWheel.shown and runner:GetAttribute("wstate") == "open")
+stateTick()
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat pairs: a release missed closes the wheel at the fifth tick, using nothing", not CharadesWheel.shown
+  and runner:GetAttribute("wstate") == "closed" and #log == beforeMissed)
+-- the wheel opened by another button: the pair's LB, never held during this opening, closes
+-- nothing; also when it was held while the wheel was open a moment before (no tick between)
+ticks()
+hold("PADLSHOULDER", true)
+secureHalf(runner, "WheelPad", true)
+stateTick()
+secureHalf(runner, "WheelPad", false); hold("PADLSHOULDER")
+check("combat pairs: (LB seen held, its release closes the wheel)", runner:GetAttribute("wstate") == "closed")
+secureHalf(runner, "WheelPad", true)
+for _ = 1, 6 do stateTick() end; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat pairs: the wheel opened again by another button stays open while the pair's LB rests", CharadesWheel.shown
+  and runner:GetAttribute("wstate") == "open")
+secureClick(runner, "WheelEscape")
+hold("PADLTRIGGER"); ticks()
 -- a modifier with a button but in no pair counts too, as out of combat: held as well, no pair
 cvars.GamePadEmulateCtrl = "PADRSHOULDER"; padIndex.PADRSHOULDER = 5
 combatEnd(); combatStart()

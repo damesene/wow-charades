@@ -379,6 +379,9 @@ if not WHEEL then
     return
 end
 PRESSED = newtable()
+-- (each opening counted: the pairs tick forgets what it saw of the buttons while the last one
+-- was open, CombatPairs.lua)
+WOPENS = (WOPENS or 0) + 1
 OPEN, SEL, POINTED, STILLX, STILLY, LASTX, LASTY, ARMX, ARMY = WHEEL.openAt, 0, nil, nil, nil, nil, nil, nil, nil
 if button == "WheelPad" then
     MODE = "pad"
@@ -775,6 +778,12 @@ function W.Display(dx, dy)
         return open, 0
     end
     return picked, selected
+end
+
+-- Whether the secure wheel is open
+function W.IsOpen()
+    local runner = CharadesCombatRunner
+    return runner ~= nil and runner:GetAttribute("wstate") == "open"
 end
 
 -- The gamepad wheel's phase as the secure wheel has it: "categories" or "items", and the
