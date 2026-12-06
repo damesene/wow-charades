@@ -271,6 +271,51 @@ for n in gmatch(self:GetAttribute("currentdone") or "", "%d+") do
 end
 COUNT = 0
 self:RunAttribute("_walk", PLAN.top)
+-- The /queue marks the steps behind passed on (no step), as START and CONTINUE did
+for i = 1, COUNT do
+    local n = LEAVES[i]
+    local v = PICKS[n]
+    if QUEUED[i] and DONE[n] and v and (v == 0 or PLAN.nodes[n].vars[v].kind == "w") then
+        self:RunAttribute("_passqueue", i)
+    end
+end
+]=]
+
+-- Leaf i with its variant v picked (0: nothing holds): no step when nothing holds or v is a
+-- "/wait n", which is the pause before the next step, as in the sequence. Then it is decided
+-- (when it is one the runner decides) and a /queue mark on it passes on. Returns 1 and the
+-- pause (nil: none) when it is no step.
+local NO_STEP = [=[
+local i, v = ...
+local n = LEAVES[i]
+local node = PLAN.nodes[n]
+if v > 0 and node.vars[v].kind ~= "w" then
+    return nil
+end
+if not DONE[n] then
+    if strfind(node.flags, "p", 1, true) or QUEUED[i] then
+        PICKS[n] = v
+        DONE[n] = 1
+    end
+    if QUEUED[i] then
+        self:RunAttribute("_passqueue", i)
+    end
+end
+return 1, v > 0 and tonumber(node.vars[v].payload) or nil
+]=]
+
+-- Where a "/queue" starts, a step that is none (NO_STEP): the next step of the same /queue
+-- waits for the press instead (none: the mark is gone), as in the sequence
+local PASS_QUEUE = [=[
+local i = ...
+for j = i + 1, COUNT do
+    if not WAITS[j] then
+        if QGROUP[j] == QGROUP[i] then
+            QUEUED[j] = 1
+        end
+        return
+    end
+end
 ]=]
 
 -- The press that starts the current plan: the steps that need a press before the first pause
@@ -284,53 +329,31 @@ for i = 1, COUNT do
     else
         local n = LEAVES[i]
         local node = PLAN.nodes[n]
-        local slot = strfind(node.flags, "p", 1, true) or QUEUED[i]
+        local delay = gap or ((running == 0) and 0 or 2)
+        -- a /queue step after a pause is decided at its own press, as in the sequence
+        if QUEUED[i] and delay > 0 then
+            return lines, sent
+        end
         local v = self:RunAttribute("_choose", n)
-        local var = v > 0 and node.vars[v]
-        if v == 0 or var.kind == "w" then
-            -- No step: nothing holds, or a picked "/wait n", which is the pause before the next
-            -- step, as in the sequence (whatever pause came before it)
-            gap = v > 0 and tonumber(var.payload) or nil
-            if slot then
-                PICKS[n] = v
-                DONE[n] = 1
-            end
-            if QUEUED[i] then
-                self:RunAttribute("_passqueue", i)
-            end
-        else
-            local delay = gap or ((running == 0) and 0 or 2)
-            gap = nil
-            if delay > 0 or QUEUED[i] or var.kind == "q" then
+        local none, wait = self:RunAttribute("_nostep", i, v)
+        gap = wait
+        if not none then
+            if delay > 0 or QUEUED[i] or node.vars[v].kind == "q" then
                 return lines, sent
             end
             running = running + 1
-            if slot then
+            if strfind(node.flags, "p", 1, true) then
                 PICKS[n] = v
                 DONE[n] = 1
                 sent = sent .. n .. ","
-                if var.payload ~= "" then
-                    lines = lines .. var.payload .. "\n"
+                if node.vars[v].payload ~= "" then
+                    lines = lines .. node.vars[v].payload .. "\n"
                 end
             end
         end
     end
 end
 return lines, sent
-]=]
-
--- Where a "/queue" starts, a "/wait" picked or nothing that holds is no step: the next step of
--- the same /queue waits for the press instead (none: the mark is gone), as in the sequence
-local PASS_QUEUE = [=[
-local i = ...
-for j = i + 1, COUNT do
-    if not WAITS[j] then
-        if QGROUP[j] == QGROUP[i] then
-            QUEUED[j] = 1
-        end
-        return
-    end
-end
 ]=]
 
 -- Continue: the next step that needs a press and was not sent (those whose conditions do not
@@ -349,13 +372,9 @@ for i = 1, COUNT do
             gap = nil
             if slot and not DONE[n] then
                 local v = self:RunAttribute("_choose", n)
-                DONE[n] = 1
-                PICKS[n] = v
-                if v == 0 or node.vars[v].kind == "w" then
-                    if QUEUED[i] then
-                        self:RunAttribute("_passqueue", i)
-                    end
-                else
+                if not self:RunAttribute("_nostep", i, v) then
+                    DONE[n] = 1
+                    PICKS[n] = v
                     found = 1
                     sent = sent .. n .. ","
                     if node.vars[v].payload ~= "" then
@@ -366,33 +385,21 @@ for i = 1, COUNT do
         else
             local delay = gap or 2
             gap = nil
+            if QUEUED[i] and delay > 0 then
+                return lines, sent
+            end
             local v = self:RunAttribute("_choose", n)
-            if v > 0 and node.vars[v].kind == "w" then
-                gap = tonumber(node.vars[v].payload)
-                if QUEUED[i] then
-                    self:RunAttribute("_passqueue", i)
-                end
-                if slot and not DONE[n] then
-                    DONE[n] = 1
-                    PICKS[n] = v
-                end
-            elseif v > 0 then
-                if delay > 0 or QUEUED[i] or node.vars[v].kind == "q" then
-                    return lines, sent
-                end
-                if slot and not DONE[n] then
-                    DONE[n] = 1
-                    PICKS[n] = v
-                    sent = sent .. n .. ","
-                    if node.vars[v].payload ~= "" then
-                        lines = lines .. node.vars[v].payload .. "\n"
-                    end
-                end
+            local none, wait = self:RunAttribute("_nostep", i, v)
+            if none then
+                gap = wait
+            elseif delay > 0 or QUEUED[i] or node.vars[v].kind == "q" then
+                return lines, sent
             elseif slot and not DONE[n] then
                 DONE[n] = 1
-                PICKS[n] = 0
-                if QUEUED[i] then
-                    self:RunAttribute("_passqueue", i)
+                PICKS[n] = v
+                sent = sent .. n .. ","
+                if node.vars[v].payload ~= "" then
+                    lines = lines .. node.vars[v].payload .. "\n"
                 end
             end
         end
@@ -474,7 +481,7 @@ control:SetAttribute("report", kind .. "\031" .. (CURRENT or "") .. "\031" .. pi
 
 Core.SNIPPETS = {
     _parse = PARSE, _mod = MOD, _holds = HOLDS, _choose = CHOOSE, _walk = WALK, _begin = BEGIN,
-    _restore = RESTORE, _start = START, _continue = CONTINUE, _remains = REMAINS, _passqueue = PASS_QUEUE,
+    _restore = RESTORE, _start = START, _continue = CONTINUE, _remains = REMAINS, _passqueue = PASS_QUEUE, _nostep = NO_STEP,
 }
 Core.CLICK = CLICK
 

@@ -208,6 +208,30 @@ press("Continue")
 check("combat: nothing holding at the start of a /queue passes the wait for the press on", macros(before) == "/dance"
   and queuedSeq.steps[2].status == "done")
 press("Cancel")
+-- a /queue step after a pause is decided at its own press, not at the start
+combatEnd()
+ns.data.favorites[10] = "/bow; /queue [exists] /wait 1 | /s Q; /dance"
+combatStart()
+gameState.exists = true
+timers = {}
+before = #log
+press("Fav10")
+gameState.exists = nil
+fireTimer()
+press("Continue")
+check("combat: a /queue step after a pause takes its conditions at its own press", macros(before) == "/s Q")
+press("Cancel")
+-- combat starting while a /queue waits: a mark passed on before combat stays passed
+combatEnd()
+timers = {}
+ns.RunAction("/queue ([exists] /s A; /dance); /s After")
+check("combat: (out of combat the /queue's second step waits)", ns.GetSequence().steps[2].status == "ready")
+combatStart()
+before = #log
+press("Continue")
+check("combat: combat starting keeps the /queue's wait on its second step", macros(before) == "/dance")
+press("Cancel")
+gameState.exists = true
 gameState.exists = true
 mods.shift = nil
 gameState.exists = nil
@@ -467,6 +491,11 @@ slide(neighbour.x + 1, neighbour.y, many.x, many.y, 20)
 check("combat wheel: after the tick a slow move is followed frame by frame again", env().OPEN == many.index and CharadesWheel.center.text == many.labelText)
 slide(many.x, many.y, neighbour.x, neighbour.y, 20)
 check("combat wheel: and opens what it reaches", env().OPEN == neighbour.index)
+-- a frame where the screen is drawn before the hover driver looked: it still shows the runner's state
+cursor = { 500 + many.x, 400 + many.y }
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat wheel: before the hover driver looks, the screen keeps to the runner", CharadesWheel.center.text ~= many.labelText, CharadesWheel.center.text)
+glide(many.x, many.y)
 secureClick(runner, "WheelEscape")
 check("combat wheel: closed, the probe stops", not CharadesCombatWheelProbe.shown and autoHide[CharadesCombatWheelProbe] == nil)
 combatEnd()

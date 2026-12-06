@@ -379,7 +379,7 @@ if not WHEEL then
     return
 end
 PRESSED = newtable()
-OPEN, SEL, POINTED, STILLX, STILLY, LASTX, LASTY = WHEEL.openAt, 0, nil, nil, nil, nil, nil
+OPEN, SEL, POINTED, STILLX, STILLY, LASTX, LASTY, ARMX, ARMY = WHEEL.openAt, 0, nil, nil, nil, nil, nil, nil, nil
 if button == "WheelPad" then
     MODE = "pad"
     PHASE, PADOPEN, PREV = "categories", nil, nil
@@ -440,7 +440,7 @@ PHASE, PADOPEN, PREV = self:GetAttribute("wphase"), tonumber(self:GetAttribute("
 if PADOPEN == 0 then
     PADOPEN = nil
 end
-SEL, POINTED, STILLX, STILLY, LASTX, LASTY, MOVED = 0, nil, nil, nil, nil, nil, nil
+SEL, POINTED, STILLX, STILLY, LASTX, LASTY, MOVED, ARMX, ARMY = 0, nil, nil, nil, nil, nil, nil, nil, nil
 if MODE == "mouse" then
     self:RunAttribute("_warm")
 end
@@ -530,10 +530,10 @@ local size = self:GetAttribute("wsize")
 local dx, dy = (fx - 0.5) * size, (fy - 0.5) * size
 local rested, quick = nil, nil
 if kind == "move" then
-    -- The probe is a quick step either way from where the last look put it, so the cursor got
+    -- The probe is a square a quick step either way from where it was put, so the cursor got
     -- out of it more than a quick step further only by moving fast. (Moving on that fast, it
     -- is off the new probe before the hover driver looks: nothing more until the next tick.)
-    if LASTX and (dx - LASTX) ^ 2 + (dy - LASTY) ^ 2 > (2 * WHEEL.quickStep) ^ 2 then
+    if ARMX and math.max(math.abs(dx - ARMX), math.abs(dy - ARMY)) > 2 * WHEEL.quickStep then
         quick = 1
     end
     MOVED = 1
@@ -545,6 +545,10 @@ elseif kind == "tick" then
     STILLX, STILLY = dx, dy
 end
 LASTX, LASTY = dx, dy
+if kind then
+    -- (the probe is put back here after this look)
+    ARMX, ARMY = dx, dy
+end
 self:RunAttribute("_point", dx, dy, rested, quick)
 if (OPEN or 0) ~= self:GetAttribute("wopen") then
     self:SetAttribute("wopen", OPEN or 0)
@@ -730,6 +734,15 @@ end
 
 -- The open category (the secure wheel's) and the selection in it for this cursor offset, as
 -- "_point" leaves them
+local probeWasOff -- the probe was not under the cursor in the frame before
+
+-- Whether the cursor is on the probe. Should the game refuse the question in combat (not seen
+-- in its sources, not tried), the probe counts as on it: the wheel then shows the runner's state.
+local function ProbeUnderCursor()
+    local ok, over = pcall(probe.IsMouseOver, probe)
+    return not ok or over
+end
+
 function W.Display(dx, dy)
     local env = Prepare()
     if not env then
@@ -742,9 +755,11 @@ function W.Display(dx, dy)
     display.point(reader, dx, dy, nil, nil)
     -- Which category is open is the secure wheel's to say (its timing cannot be copied here):
     -- until it opens another, nothing of the other is selected. Except when it has lost the
-    -- cursor (the probe no longer under it, after a fast move): then what a release would use
-    -- now, which is what this looked at.
-    local lost = probe and probe:IsShown() and not probe:IsMouseOver()
+    -- cursor (the probe not under it two frames running: one frame is the hover driver not
+    -- having looked yet): then what a release would use now, which is what this looked at.
+    local off = probe ~= nil and probe:IsShown() and not ProbeUnderCursor()
+    local lost = off and probeWasOff
+    probeWasOff = off
     if env.OPEN ~= open and not lost then
         return open, 0
     end
