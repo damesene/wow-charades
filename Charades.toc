@@ -22,6 +22,7 @@ Actions.lua
 CombatPlan.lua
 Secure.lua
 CombatCore.lua
+CombatWheel.lua
 Panel.lua
 Gamepad.lua
 GamepadPairs.lua

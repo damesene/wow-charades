@@ -28,7 +28,9 @@ end
 
 check("combat: the runner exists and every snippet is one the game accepts", runner ~= nil and pcall(function()
   for _, body in pairs(ns.CombatCore.SNIPPETS) do compileSnippet(body, "self, ...") end
+  for _, body in pairs(ns.CombatWheel.SNIPPETS) do compileSnippet(body, "self, ...") end
   compileSnippet(ns.CombatCore.CLICK, "self, button, down")
+  compileSnippet(ns.CombatWheel.PULSE, "self, stateid, newstate")
 end))
 
 ns.CancelSequence()
@@ -158,3 +160,155 @@ SetBinding("F9"); SetBinding("F10")
 ns.UpdateSecureKeys()
 SecureCmdOptionParse = oldParse; GetSheathState = nil
 end
+
+-- The wheel in combat (CombatWheel.lua): the runner picks from the cursor and the wheel's layout
+do
+local runner = CharadesCombatRunner
+local catcherC = CharadesCombatWheelCatcher
+local secureEvents
+for _, w in ipairs(all) do if rawget(w, "events") and w.events.PLAYER_REGEN_DISABLED then secureEvents = secureEvents or w end end
+local function combatStart() secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED"); inCombat = true end
+local function combatEnd() inCombat = false; secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED") end
+local function macros(from)
+  local out = {}
+  for i = from + 1, #log do local line = log[i]:match("^MACRO:(.*)$"); if line then table.insert(out, line) end end
+  return table.concat(out, "\n")
+end
+local function env() return rawget(runner, "renv") end
+-- the wheel opens centred where the mock's wheel is (GetCenter: 500, 400)
+local function openWheel()
+  local fields = { strsplit("\031", runner:GetAttribute("wheel")) }
+  cursor = { 500 + tonumber(fields[6]), 400 + tonumber(fields[7]) }
+  secureHalf(runner, "WheelKey", true)
+end
+local function move(x, y)
+  cursor = { 500 + x, 400 + y }
+  stateTick()
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+end
+local function frames(kind)
+  local list = {}
+  for _, w in ipairs(all) do
+    if rawget(w, "parent") == CharadesWheel and w.shown and rawget(w, "angle") then
+      if kind == "node" and rawget(w, "index") then list[rawget(w, "index")] = w end
+      if kind == "item" and not rawget(w, "index") and rawget(w, "listIndex") then list[rawget(w, "listIndex")] = w end
+    end
+  end
+  return list
+end
+
+local savedCategories, savedFavorites, savedRecent = ns.data.categories, ns.data.favorites, ns.db.showRecent
+ns.db.showRecent = false
+ns.data.favorites = { "/bow", "Ahoj" }
+ns.data.categories = {
+  { title = "Talk", items = { { label = "Hi", action = "Hi there" }, { label = "Bye", action = "/y Bye" }, { label = "Wave", action = "/wave" } } },
+  { title = "Cheer", items = { { label = "Cheer", action = "/cheer" } } },
+  { title = "Many", items = {} },
+}
+for i = 1, 11 do table.insert(ns.data.categories[3].items, { label = "M" .. i, action = "/s M" .. i }) end
+SetBinding("F11", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+
+for _, style in ipairs({ "RING", "BOXES" }) do
+  local tag = " (" .. style .. ")"
+  ns.SetWheelStyle(style)
+  ns.CancelSequence()
+  combatStart()
+  check("combat wheel: the wheel key points at the runner, the clock runs" .. tag, overrides["F11"] and overrides["F11"].name == "CharadesCombatRunner"
+    and overrides["F11"].button == "WheelKey" and stateDriverCount() == 1 and runner:GetAttribute("wheel") ~= nil)
+  openWheel()
+  check("combat wheel: the press opens it, with Favorites open" .. tag, CharadesWheel.shown and catcherC.shown and env().OPEN == 1
+    and overrides["ESCAPE"] and overrides["ESCAPE"].button == "WheelEscape")
+  -- every item of every category: pointing at it selects it in the runner and in the wheel shown
+  local mismatch = {}
+  local nodes = frames("node")
+  for index = 1, #nodes do
+    move(nodes[index].x, nodes[index].y)
+    if env().OPEN ~= index then table.insert(mismatch, "node " .. index) end
+    for k, item in pairs(frames("item")) do
+      move(item.x, item.y)
+      if env().OPEN ~= index or env().SEL ~= k or CharadesWheel.center.text ~= item.labelText then
+        table.insert(mismatch, index .. ":" .. k .. " " .. tostring(env().OPEN) .. "/" .. tostring(env().SEL))
+      end
+      -- back over the category, so the next item is reached from it
+      move(nodes[index].x, nodes[index].y)
+    end
+  end
+  check("combat wheel: every item pointed at is the one selected, in the runner and on screen" .. tag, #mismatch == 0, table.concat(mismatch, ", "))
+  -- pointing far away from the open category's items selects nothing
+  move(nodes[2].x, nodes[2].y)
+  local first = frames("item")[1]
+  move(-first.x * 3, -first.y * 3)
+  check("combat wheel: pointing away from the items selects nothing" .. tag, env().OPEN == 2 and env().SEL == 0)
+  -- a category of one action is that action
+  move(nodes[3].x, nodes[3].y)
+  check("combat wheel: a category of one action is selected itself" .. tag, env().OPEN == 3 and env().SEL == -1 and CharadesWheel.center.text == "Cheer")
+  -- the middle closes the open category
+  move(0, 0)
+  check("combat wheel: the middle closes it" .. tag, env().OPEN == nil and env().SEL == 0)
+  -- the release uses what is selected: chat goes with it
+  move(nodes[2].x, nodes[2].y)
+  local hi = frames("item")[1]
+  move(hi.x, hi.y)
+  local before = #log
+  secureHalf(runner, "WheelKey", false)
+  check("combat wheel: the release sends the item's chat" .. tag, macros(before) == "/s Hi there" and not CharadesWheel.shown and not catcherC.shown
+    and overrides["ESCAPE"] == nil and ns.GetSequence() and ns.GetSequence().action == "Hi there")
+  -- a click on an item uses it; a click on nothing keeps the wheel open
+  openWheel()
+  move(0, 0)
+  secureClick(catcherC, "LeftButton")
+  check("combat wheel: a click on nothing keeps it open" .. tag, CharadesWheel.shown and catcherC.shown)
+  move(nodes[2].x, nodes[2].y)
+  local bye = frames("item")[2]
+  move(bye.x, bye.y)
+  before = #log
+  secureClick(catcherC, "LeftButton")
+  check("combat wheel: a click on an item uses it" .. tag, macros(before) == "/y Bye" and not CharadesWheel.shown)
+  -- Escape closes it without using anything
+  openWheel()
+  move(nodes[2].x, nodes[2].y); move(hi.x, hi.y)
+  before = #log
+  secureClick(runner, "WheelEscape")
+  check("combat wheel: Escape closes it" .. tag, not CharadesWheel.shown and not catcherC.shown and macros(before) == "")
+  -- with click-to-confirm the release only closes it
+  combatEnd()
+  check("combat wheel: after combat the key and the clock go" .. tag, (overrides["F11"] == nil or overrides["F11"].name ~= "CharadesCombatRunner") and stateDriverCount() == 0)
+  ns.db.wheelConfirmClick = true
+  combatStart()
+  openWheel()
+  move(nodes[2].x, nodes[2].y); move(hi.x, hi.y)
+  before = #log
+  secureHalf(runner, "WheelKey", false)
+  check("combat wheel: with click-to-confirm the release only closes it" .. tag, not CharadesWheel.shown and macros(before) == "")
+  ns.db.wheelConfirmClick = nil
+  combatEnd()
+end
+ns.SetWheelStyle("RING")
+
+-- the ring: on the way to an item over a neighbour, the neighbour opens only when the cursor rests
+-- (a full ring, so the categories are next to each other)
+for i = 1, 8 do table.insert(ns.data.categories, { title = "Extra" .. i, items = { { label = "E" .. i, action = "/e" .. i } } }) end
+combatStart()
+openWheel()
+local nodes = frames("node")
+local many, neighbour
+for index, node in pairs(nodes) do if node.labelText == "Many" then many = node end end
+for _, node in pairs(nodes) do if (node.clock - many.clock) % 360 == 30 then neighbour = node end end
+move(many.x, many.y)
+-- a point in the outer part of the neighbour's sector, under Many's arc of items
+local radius = ns.WheelRing.INNER_RADIUS2 - 4
+local x, y = radius * math.sin(math.rad(neighbour.clock)), radius * math.cos(math.rad(neighbour.clock))
+move(x, y)
+check("combat wheel: on the way to an item a neighbour does not open", env().OPEN == many.index)
+move(x, y)
+check("combat wheel: resting on it opens it", env().OPEN == neighbour.index)
+secureClick(runner, "WheelEscape")
+combatEnd()
+
+-- out of combat everything is as before
+check("combat wheel: out of combat the wheel key clicks the secure catcher again", overrides["F11"] and overrides["F11"].name == "CharadesSecureWheel")
+SetBinding("F11"); ns.UpdateSecureKeys()
+ns.CancelSequence()
+ns.data.categories, ns.data.favorites, ns.db.showRecent = savedCategories, savedFavorites, savedRecent
+end
+

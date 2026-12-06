@@ -375,37 +375,45 @@ end
 return nil
 ]=]
 
--- The press itself (wrapped round the button's OnClick, before it runs the macro). Acts on the
--- release, as the out-of-combat buttons do; the press only clears the macro.
+-- The press itself (wrapped round the OnClick of the runner and of the other buttons that act
+-- for it, before the button runs the macro): self is the button pressed, control the runner.
+-- Acts on the release, as the out-of-combat buttons do; the press only clears the macro (and
+-- the wheel key's press opens the wheel, CombatWheel.lua).
 local CLICK = [=[
 self:SetAttribute("type", nil)
 self:SetAttribute("typerelease", nil)
 self:SetAttribute("macrotext", nil)
 if down then
+    if button == "WheelKey" then
+        control:RunAttribute("_wopen")
+    end
     return
 end
-if STATE_SERIAL ~= self:GetAttribute("stateserial") then
-    self:RunAttribute("_restore")
+if STATE_SERIAL ~= control:GetAttribute("stateserial") then
+    control:RunAttribute("_restore")
 end
 -- "N": Continue with nothing for the runner; "-": nothing at all
 local kind, lines, sent = (button == "Continue") and "N" or "-", "", ""
 local fav = strmatch(button or "", "^Fav(%d+)$")
-local id = fav and self:GetAttribute("fav" .. fav)
+local id = fav and control:GetAttribute("fav" .. fav)
+if strsub(button or "", 1, 5) == "Wheel" then
+    id = control:RunAttribute("_wrelease", button)
+end
 if button == "Cancel" then
     CURRENT = nil
     kind = "X"
-elseif button == "Continue" or (id and id == CURRENT and self:RunAttribute("_remains")) then
+elseif button == "Continue" or (id and id == CURRENT and control:RunAttribute("_remains")) then
     if CURRENT then
         kind = "C"
-        lines, sent = self:RunAttribute("_continue")
+        lines, sent = control:RunAttribute("_continue")
     end
 elseif id then
-    self:RunAttribute("_begin", id)
+    control:RunAttribute("_begin", id)
     if CURRENT then
         kind = "S"
         COUNT = 0
-        self:RunAttribute("_walk", PLAN.top)
-        lines, sent = self:RunAttribute("_start")
+        control:RunAttribute("_walk", PLAN.top)
+        lines, sent = control:RunAttribute("_start")
     end
 end
 TOKEN = (TOKEN or 0) + 1
@@ -421,7 +429,7 @@ if PICKS and CURRENT then
         picks = picks .. n .. ":" .. v .. ","
     end
 end
-self:SetAttribute("report", kind .. "\031" .. (CURRENT or "") .. "\031" .. picks .. "\031" .. (sent or "") .. "\031" .. token)
+control:SetAttribute("report", kind .. "\031" .. (CURRENT or "") .. "\031" .. picks .. "\031" .. (sent or "") .. "\031" .. token)
 ]=]
 
 Core.SNIPPETS = {
@@ -429,6 +437,17 @@ Core.SNIPPETS = {
     _restore = RESTORE, _start = START, _continue = CONTINUE, _remains = REMAINS,
 }
 Core.CLICK = CLICK
+
+-- Other parts of the runner (CombatWheel.lua): a table with snippets (name -> body, set on the
+-- runner) and functions, each optional:
+--   create(runner): makes its frames; may return a button that acts for the runner, and a
+--     snippet to run before CLICK when it is pressed (to name its buttons)
+--   load(add, runner): sets its attributes when combat starts; add(action) loads an action's
+--     plan and gives its id
+--   bind(runner): binds its keys to the runner, after the runner's own
+--   unload(runner): after combat
+--   sync(runner): after each press of the runner (down or up), before the sequence follows it
+local parts = {}
 
 -- Loading before combat ----------------------------------------------------------------------
 
@@ -478,6 +497,11 @@ function Core.Load()
     for index = 1, ns.FAVORITE_BINDINGS do
         runner:SetAttribute("fav" .. index, Add(ns.data.favorites[index]))
     end
+    for _, part in ipairs(parts) do
+        if part.load then
+            part.load(Add, runner)
+        end
+    end
     local action, run, behind = ns.SequenceForCombat()
     local current = action and Add(action)
     for index, value in ipairs(ns.CombatPlan.OwnValues(own)) do
@@ -515,6 +539,11 @@ function Core.Load()
     for _, key in ipairs(KeysOf("CHARADES_CANCEL")) do
         SetOverrideBindingClick(runner, true, key, RUNNER, "Cancel")
     end
+    for _, part in ipairs(parts) do
+        if part.bind then
+            part.bind(runner)
+        end
+    end
     bound = true
 end
 
@@ -525,6 +554,11 @@ function Core.Unload()
     end
     ClearOverrideBindings(runner)
     bound = false
+    for _, part in ipairs(parts) do
+        if part.unload then
+            part.unload(runner)
+        end
+    end
 end
 
 -- After a press: the sequence follows the runner's report
@@ -563,6 +597,35 @@ local function Follow(self)
     end
 end
 
+local function Synced(self)
+    for _, part in ipairs(parts) do
+        if part.sync then
+            part.sync(self)
+        end
+    end
+end
+
+local function OnPostClick(_, _, down)
+    Synced(runner)
+    if not down then
+        Follow(runner)
+    end
+end
+
+local function CreatePart(part)
+    for name, body in pairs(part.snippets or {}) do
+        runner:SetAttribute(name, body)
+    end
+    local button, prefix = nil, nil
+    if part.create then
+        button, prefix = part.create(runner)
+    end
+    if button then
+        SecureHandlerWrapScript(button, "OnClick", runner, (prefix or "") .. CLICK)
+        button:SetScript("PostClick", OnPostClick)
+    end
+end
+
 local function Create()
     if runner or InCombatLockdown() or not SecureHandlerWrapScript then
         return
@@ -574,12 +637,18 @@ local function Create()
         runner:SetAttribute(name, body)
     end
     SecureHandlerWrapScript(runner, "OnClick", runner, CLICK)
-    runner:SetScript("PostClick", function(self, _, down)
-        if not down then
-            Follow(self)
-        end
-    end)
+    runner:SetScript("PostClick", OnPostClick)
     runner:Hide()
+    for _, part in ipairs(parts) do
+        CreatePart(part)
+    end
+end
+
+function Core.AddPart(part)
+    table.insert(parts, part)
+    if runner then
+        CreatePart(part)
+    end
 end
 
 Create()

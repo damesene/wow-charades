@@ -4,7 +4,7 @@ Status: in progress on branch `feature/combat-wheel`. Written 2026-12-04, revise
 after a review and a study of other addons and of Blizzard's UI source (what changed is listed at
 the end).
 
-Done (2026-12-06), waiting for the first test in game:
+Done (2026-12-06), not yet tested in game (the maintainer tests everything at once at the end):
 
 - Phase 2, the channel rules (`Channels.lua`, `/charades chattest`).
 - Phase 4 for favorites, the compiler (`CombatPlan.lua`), and phase 5, the runner
@@ -12,9 +12,18 @@ Done (2026-12-06), waiting for the first test in game:
   restricted environment in `tests/mock.lua`.
 - The gamepad stick method (phase 7, sticks only), in combat; `/charades gamepad twins` tries it
   out of combat.
+- Chat the game blocks after all goes back to waiting for Continue at once.
+- Phase 6, the secure wheel core for the mouse (`CombatWheel.lua`): the wheel key points at the
+  runner in combat; it places a protected anchor at the cursor (`SetPoint` with `"$cursor"`),
+  reads the cursor on it (`GetMousePosition`) on each press and five times a second (a state
+  driver resets itself: `SecureStateDriver.lua` evaluates drivers every 0.2 s), and runs one
+  selection snippet (`_point`, the rules of `Wheel.lua`'s `OnUpdate`) that the wheel on screen
+  also runs every frame, through `loadstring`, on the runner's state. A protected full-screen
+  button takes clicks; Escape is bound to the runner while the wheel is open. Tests check every
+  item of every category, ring and boxes, against the frames the wheel draws.
 
-Known limits of what is done: a sequence started in combat from the menu or the wheel is not the
-runner's, so its chat waits until combat ends; a sequence cancelled with the panel's button (not
+Known limits of what is done: a sequence started in combat from the menu (or the gamepad wheel) is
+not the runner's, so its chat waits until combat ends; a sequence cancelled with the panel's button (not
 the Cancel key) in combat is still the runner's, and using its favorite again continues it.
 
 ## Goals

@@ -11,6 +11,8 @@ local function Widget(name)
       if k == "SetScript" then self.scripts[a[1]] = a[2]; return end
       if k == "HookScript" then local old, fn = self.scripts[a[1]], a[2]; self.scripts[a[1]] = function(...) if old then old(...) end fn(...) end return end
       if k == "SetAttribute" then rawset(self, "attrs", rawget(self, "attrs") or {}); self.attrs[a[1]] = a[2]; return end
+      if k == "SetFrameRef" then rawset(self, "frameref-" .. a[1], a[2]); return end
+      if k == "GetName" then return rawget(self, "wname") end
       if k == "GetAttribute" then return (rawget(self, "attrs") or {})[a[1]] end
       if k == "IsMouseOver" then return rawget(self, "mouseOver") end
       if k == "GetFrameLevel" then return 5 end
@@ -62,7 +64,7 @@ local function Widget(name)
   table.insert(all, w)
   return w
 end
-function CreateFrame(_, name, parent) local w = Widget(name); rawset(w, "parent", parent); w.shown = true; return w end
+function CreateFrame(_, name, parent) local w = Widget(name); rawset(w, "parent", parent); rawset(w, "wname", name); w.shown = true; return w end
 function CreateFont(name) return Widget(name) end
 UIParent = Widget(); Minimap = Widget("Minimap"); UISpecialFrames = {}
 GameTooltip = Widget(); GameTooltip_Hide = function() end
@@ -130,7 +132,7 @@ local function Restricted(frame)
   local base = {
     newtable = function(...) return { ... } end, pairs = pairs, ipairs = ipairs, tinsert = table.insert,
     gmatch = string.gmatch, strsub = string.sub, strfind = string.find, strmatch = string.match, strsplit = strsplit,
-    tonumber = tonumber, tostring = tostring, random = math.random, floor = math.floor,
+    tonumber = tonumber, tostring = tostring, random = math.random, floor = math.floor, math = math,
   }
   env = setmetatable({}, { __index = function(_, k)
     if base[k] ~= nil then return base[k] end
@@ -160,14 +162,59 @@ local function Handle(frame)
     return fn(handle, ...)
   end
   function handle:CallMethod(name, ...) return frame[name](frame, ...) end
+  function handle:GetName() return rawget(frame, "wname") end
+  function handle:GetFrameRef(label) local ref = rawget(frame, "frameref-" .. label); return ref and Handle(ref) end
+  function handle:Show() frame:Show() end
+  function handle:Hide() frame:Hide() end
+  function handle:ClearAllPoints() rawset(frame, "acx", nil) end
+  -- (only what the secure wheel does: centred on the cursor, screen scale 1)
+  function handle:SetPoint(point, rel, x, y)
+    assert(point == "CENTER" and rel == "$cursor")
+    rawset(frame, "acx", cursor[1] + x); rawset(frame, "acy", cursor[2] + y)
+  end
+  function handle:GetMousePosition()
+    local w, h, cx, cy = rawget(frame, "w"), rawget(frame, "h"), rawget(frame, "acx"), rawget(frame, "acy")
+    if not (w and cx) then return nil end
+    local fx, fy = (cursor[1] - (cx - w / 2)) / w, (cursor[2] - (cy - h / 2)) / h
+    if fx < 0 or fx > 1 or fy < 0 or fy > 1 then return nil end
+    return fx, fy
+  end
+  function handle:SetBindingClick(priority, key, target, button)
+    overrides[key] = { owner = frame, name = type(target) == "table" and target:GetName() or target, button = button }
+  end
+  function handle:ClearBinding(key) if overrides[key] and overrides[key].owner == frame then overrides[key] = nil end end
   rawset(frame, "rhandle", handle)
   return handle
 end
 SecureHandlerWrapScript = function(frame, script, header, preBody)
   assert(script == "OnClick")
   local fn = compileSnippet(preBody, "self, button, down")
-  setfenv(fn, Restricted(header))
-  rawset(frame, "wrapClick", function(button, down) return fn(Handle(header), button, down) end)
+  local env = Restricted(header)
+  rawset(env, "control", Handle(header))
+  setfenv(fn, env)
+  rawset(frame, "wrapClick", function(button, down) return fn(Handle(frame), button, down) end)
+end
+-- State drivers: the game sets each one's value every 0.2 seconds when it changed and the
+-- frame's "_onstate-<name>" snippet runs; stateTick() is one such moment
+local stateDrivers = {}
+function RegisterStateDriver(frame, name, value) stateDrivers[frame] = stateDrivers[frame] or {}; stateDrivers[frame][name] = value end
+function UnregisterStateDriver(frame, name) if stateDrivers[frame] then stateDrivers[frame][name] = nil end end
+function stateDriverCount() local n = 0; for _, list in pairs(stateDrivers) do for _ in pairs(list) do n = n + 1 end end return n end
+function stateTick()
+  for frame, list in pairs(stateDrivers) do
+    for name, value in pairs(list) do
+      local new = tonumber(value) or value
+      if frame:GetAttribute("state-" .. name) ~= new then
+        frame:SetAttribute("state-" .. name, new)
+        local body = frame:GetAttribute("_onstate-" .. name)
+        if body then
+          local fn = compileSnippet(body, "self, stateid, newstate")
+          setfenv(fn, Restricted(frame))
+          fn(Handle(frame), name, new)
+        end
+      end
+    end
+  end
 end
 -- One half of a key press: down (press) or up (release)
 function secureHalf(b, button, down)
@@ -229,5 +276,5 @@ Settings = {
 }
 clockShift = 0
 GetTime = function() return os.clock() * 1000 + clockShift end
-function check(name, cond) print((cond and "OK   " or "FAIL ") .. name) end
+function check(name, cond, detail) print((cond and "OK   " or "FAIL ") .. name .. ((not cond and detail and detail ~= "") and ("  [" .. detail .. "]") or "")) end
 function last() return log[#log] end
