@@ -2370,10 +2370,17 @@ function ns.ResetWheelArrangement()
 end
 
 -- The wheel as the secure wheel in combat needs it (CombatWheel.lua): the layout of a wheel
--- opened now, with the mouse. Positions in the wheel's units, from its middle.
+-- opened now, with the mouse. Positions in the wheel's units, from its middle. When the wheel
+-- is open with the mouse (combat starts while you choose), data.taken says where it is and what
+-- is open, and the wheel stays open for the secure wheel to take over.
 function ns.WheelCombatData()
     if not wheel or not ns.data then
         return nil
+    end
+    local taken
+    if wheel:IsShown() and not (arranging or previewing or pad.on or combat.on) then
+        local x, y = wheel:GetCenter()
+        taken = { x = x, y = y, open = openIndex }
     end
     if wheel:IsShown() then
         CloseWheel(false)
@@ -2429,6 +2436,19 @@ function ns.WheelCombatData()
     end
     if data.openAt then
         data.offsetX, data.offsetY = nodes[1].x, nodes[1].y
+    end
+    if taken then
+        -- Open again where it was, as the secure wheel's (the same layout: nothing changed)
+        data.taken = taken
+        combat.on = true
+        wheel:ClearAllPoints()
+        wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)
+        ShowNothingOpen()
+        if taken.open then
+            OpenCategory(taken.open)
+        end
+        catcher:Show()
+        wheel:Show()
     end
     return data
 end
@@ -2688,10 +2708,13 @@ function ns.CreateWheel()
     secureCatcher:SetFrameStrata("FULLSCREEN_DIALOG")
     secureCatcher:SetFrameLevel(100)
     secureCatcher:Hide()
-    -- In combat the wheel works without it, from its normal binding. A wheel that is open when
-    -- combat starts closes: the release of its key would not reach it any more.
+    -- In combat the secure wheel takes over (CombatWheel.lua). A wheel open when combat starts
+    -- closes, unless the secure wheel took it over.
     ns.OnCombatStart(function()
-        CloseWheel(false)
+        -- (unless the secure wheel took it over, CombatWheel.lua)
+        if not combat.on then
+            CloseWheel(false)
+        end
         ReleaseSecureCatcher()
     end)
 

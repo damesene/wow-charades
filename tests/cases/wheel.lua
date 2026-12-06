@@ -116,8 +116,15 @@ for _, w in ipairs(all) do if rawget(w, "events") and w.events.PLAYER_REGEN_DISA
 Charades_Wheel("down")
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
 inCombat = true
-check("combat start closes the wheel and points its key at the combat runner", not CharadesSecureWheel.shown and not CharadesWheel.shown
+check("combat start with the wheel open: the secure wheel takes it over, its key points at the runner", not CharadesSecureWheel.shown
+  and CharadesWheel.shown and CharadesCombatWheelCatcher.shown and CharadesCombatRunner:GetAttribute("wstate") == "open"
   and overrides["F5"] ~= nil and overrides["F5"].name == "CharadesCombatRunner" and overrides["F5"].button == "WheelKey")
+pointAt("Ahoj")
+stateTick()
+local beforeTake = #log
+secureHalf(CharadesCombatRunner, "WheelKey", false)
+check("combat start with the wheel open: letting go uses what it points at", log[beforeTake + 1] == "MACRO:/s Ahoj" and not CharadesWheel.shown)
+ns.CancelSequence()
 -- (the plain binding, as after a /reload in combat: the runner had no chance to take the key)
 Charades_Wheel("down"); pointAt("Ahoj"); Charades_Wheel("up")
 check("combat: from the plain binding chat waits until after combat", ns.GetSequence().steps[1].note == "after combat" and not CharadesWheel.shown)

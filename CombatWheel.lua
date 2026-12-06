@@ -261,6 +261,9 @@ end
 -- the runner while it is open); enter and back count only when pressed while it is open
 local DOWN = [=[
 local button = ...
+if WTAKEN ~= self:GetAttribute("wtaken") then
+    self:RunAttribute("_wtake")
+end
 if button == "WheelPadEnter" or button == "WheelPadBack" then
     if self:GetAttribute("wstate") == "open" then
         PRESSED[button] = 1
@@ -300,6 +303,24 @@ self:SetBindingClick(true, "ESCAPE", self, "WheelEscape")
 self:SetAttribute("wopen", OPEN or 0)
 self:SetAttribute("wmode", MODE)
 self:SetAttribute("wstate", "open")
+]=]
+
+-- Combat started with the wheel open (Load set "wtaken"): its state, from the attributes
+local TAKE = [=[
+WTAKEN = self:GetAttribute("wtaken")
+if self:GetAttribute("wstate") ~= "open" then
+    return
+end
+if WSERIAL ~= self:GetAttribute("wserial") then
+    self:RunAttribute("_wparse")
+end
+MODE = self:GetAttribute("wmode")
+PRESSED = newtable()
+OPEN = tonumber(self:GetAttribute("wopen"))
+if OPEN == 0 then
+    OPEN = nil
+end
+SEL, POINTED, STILLX, STILLY = 0, nil, nil, nil
 ]=]
 
 -- The gamepad's stick now, through the pad rules
@@ -362,6 +383,9 @@ return nil
 -- A look at the cursor (still: from the clock, so resting counts)
 local SAMPLE = [=[
 local still = ...
+if WTAKEN ~= self:GetAttribute("wtaken") then
+    self:RunAttribute("_wtake")
+end
 if self:GetAttribute("wstate") ~= "open" or not WHEEL or MODE ~= "mouse" then
     return
 end
@@ -397,6 +421,9 @@ self:SetAttribute("wstate", "closed")
 -- the General page says so; Escape closes it.
 local RELEASE = [=[
 local button = ...
+if WTAKEN ~= self:GetAttribute("wtaken") then
+    self:RunAttribute("_wtake")
+end
 if self:GetAttribute("wstate") ~= "open" then
     return nil
 end
@@ -467,7 +494,7 @@ end
 
 W.SNIPPETS = {
     _wparse = PARSE, _point = POINT, _padpoint = PAD_POINT, _wdown = DOWN, _wsample = SAMPLE, _padsample = PAD_SAMPLE,
-    _wclose = CLOSE_WHEEL, _wrelease = RELEASE, _padrelease = PAD_RELEASE,
+    _wclose = CLOSE_WHEEL, _wrelease = RELEASE, _padrelease = PAD_RELEASE, _wtake = TAKE,
 }
 W.PULSE = PULSE
 
@@ -582,6 +609,7 @@ end
 local function Load(add, runner)
     keys = WheelKeys()
     recent = nil
+    W.taken = false
     runner:SetAttribute("wheel", nil)
     runner:SetAttribute("wstate", "closed")
     if not next(keys) or not anchor then
@@ -618,6 +646,17 @@ local function Load(add, runner)
             Number(node.angle), node.count, Number(node.fan), table.concat(items, ";"), Number(node.padClock),
         }, FIELD))
     end
+    -- Combat started while the wheel was open with the mouse: the secure wheel goes on with it
+    local taken = data.taken
+    if taken then
+        anchor:ClearAllPoints()
+        anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)
+        runner:SetAttribute("wmode", "mouse")
+        runner:SetAttribute("wopen", taken.open or 0)
+        runner:SetAttribute("wstate", "open")
+        runner:SetAttribute("wtaken", (runner:GetAttribute("wtaken") or 0) + 1)
+    end
+    W.taken = taken ~= nil
     runner:SetAttribute("wsize", SIZE)
     runner:SetAttribute("wconfirm", ns.db.wheelConfirmClick and true or nil)
     runner:SetAttribute("wrightcancels", ns.db.wheelRightClickCancels and true or nil)
@@ -632,6 +671,10 @@ local function Bind(runner)
     RegisterStateDriver(pulse, "pulse", "1")
     for key, button in pairs(keys) do
         SetOverrideBindingClick(runner, true, key, runner:GetName(), button)
+    end
+    if W.taken then
+        catcher:Show()
+        SetOverrideBindingClick(runner, true, "ESCAPE", runner:GetName(), "WheelEscape")
     end
 end
 

@@ -180,7 +180,9 @@ local function Handle(frame)
     rawset(frame, "acx", cursor[1] + x); rawset(frame, "acy", cursor[2] + y)
   end
   function handle:GetMousePosition()
-    local w, h, cx, cy = rawget(frame, "w"), rawget(frame, "h"), rawget(frame, "acx"), rawget(frame, "acy")
+    -- (placed by the snippet, or by Lua at the screen's bottom left)
+    local w, h = rawget(frame, "w"), rawget(frame, "h")
+    local cx, cy = rawget(frame, "acx") or rawget(frame, "cx"), rawget(frame, "acy") or rawget(frame, "cy")
     if not (w and cx) then return nil end
     local fx, fy = (cursor[1] - (cx - w / 2)) / w, (cursor[2] - (cy - h / 2)) / h
     if fx < 0 or fx > 1 or fy < 0 or fy > 1 then return nil end
