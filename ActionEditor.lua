@@ -702,7 +702,7 @@ local CHAT_LABELS = {
     ["/o"] = { "OFFICER", "Officer" }, ["/officer"] = { "OFFICER", "Officer" }, ["/ra"] = { "RAID", "Raid" }, ["/raid"] = { "RAID", "Raid" },
     ["/rw"] = { "RAID_WARNING", "Raid Warning" }, ["/raidwarning"] = { "RAID_WARNING", "Raid Warning" },
     ["/i"] = { "INSTANCE_CHAT", "Instance" }, ["/instance"] = { "INSTANCE_CHAT", "Instance" },
-    ["/bg"] = { "BATTLEGROUND", "Battleground" }, ["/battleground"] = { "BATTLEGROUND", "Battleground" },
+    ["/bg"] = { "INSTANCE_CHAT", "Battleground" }, ["/battleground"] = { "INSTANCE_CHAT", "Battleground" },
 }
 
 -- What a step does on the model: an animation, a bubble or a note

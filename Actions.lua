@@ -29,7 +29,8 @@ local CHAT_TYPES = {
     ["/ra"] = "RAID", ["/raid"] = "RAID",
     ["/rw"] = "RAID_WARNING", ["/raidwarning"] = "RAID_WARNING",
     ["/i"] = "INSTANCE_CHAT", ["/instance"] = "INSTANCE_CHAT",
-    ["/bg"] = "BATTLEGROUND", ["/battleground"] = "BATTLEGROUND",
+    -- Neither client has a battleground chat type any more: it is instance chat
+    ["/bg"] = "INSTANCE_CHAT", ["/battleground"] = "INSTANCE_CHAT",
     ["/w"] = "WHISPER", ["/whisper"] = "WHISPER", ["/t"] = "WHISPER", ["/tell"] = "WHISPER", ["/send"] = "WHISPER",
     ["/r"] = "REPLY", ["/reply"] = "REPLY",
 }
@@ -263,8 +264,9 @@ local function ItemEquipped(arg)
     return false
 end
 
--- A condition Charades checks itself: whether it holds, or nil for one the game checks
-local function OwnHolds(part, mods)
+-- A condition Charades checks itself: its name ("mod", "drawn", "item"), whether it is negated
+-- and its argument; nil for one the game checks
+local function OwnCondition(part)
     local name = string.match(string.lower(part), "^(%a+)")
     if not name then
         return nil
@@ -274,10 +276,32 @@ local function OwnHolds(part, mods)
         negated = true
         name = string.sub(name, 3)
     end
+    if name == "modifier" then
+        name = "mod"
+    end
+    if name ~= "mod" and name ~= "drawn" and name ~= "item" then
+        return nil
+    end
     local _, colon = string.find(part, ":", 1, true)
     local arg = colon and strtrim(string.sub(part, colon + 1)) or ""
+    return name, negated, arg
+end
+
+-- A condition Charades checks itself: whether it holds, or nil for one the game checks
+local function OwnHolds(part, mods)
+    local name, negated, arg = OwnCondition(part)
+    if not name then
+        return nil
+    end
     local holds
-    if name == "mod" or name == "modifier" then
+    -- In combat as the secure runner has them: their value when combat started (nil: not loaded)
+    local frozen
+    if name ~= "mod" and ns.CombatCore then
+        frozen = ns.CombatCore.Frozen(name .. (arg ~= "" and (":" .. arg) or ""))
+    end
+    if frozen ~= nil then
+        holds = frozen
+    elseif name == "mod" then
         holds = ModifierHolds(arg, mods)
     elseif name == "drawn" then
         holds = WeaponDrawn()
@@ -904,6 +928,8 @@ local function ListHasCommand(list, command)
     return false
 end
 
+local NodeNeedsPress -- below: in combat, whether a step waits for a press whatever it picks
+
 -- "/queue <step>": the step always waits for you; returns the step, or nil
 local function QueuedStep(step)
     local inner = string.match(step, "^/[Qq][Uu][Ee][Uu][Ee]%s+(.+)$")
@@ -971,6 +997,22 @@ local function WaitsForClick(step)
         return true
     end
     return not InCombatLockdown() and ns.Shortcuts.ClickLine(QueuedStep(step) or step) ~= nil
+end
+
+-- In combat: whether a step needs a press whichever of its variants it takes (a variant that
+-- is chat text or a secure command, or "/queue"). The secure runner and the sequence both ask
+-- this, so they agree on which steps wait for Continue.
+function NodeNeedsPress(variants)
+    if variants.queued then
+        return true
+    end
+    for _, variant in ipairs(variants) do
+        local text = variant.text
+        if text and (QueuedStep(text) or (NeedsSecure(text) and MacroLine(text) ~= nil)) then
+            return true
+        end
+    end
+    return false
 end
 
 local function ExecuteStep(step)
@@ -1076,6 +1118,15 @@ ns.CONTINUE_FAILED = {} -- the same click, but the game did not run its macro: t
 local REFRESH_INTERVAL = 0.25 -- seconds between looking again at the conditions of a running sequence
 
 local sequence
+
+-- What a step waiting for a press says in combat: the Continue key sends it when the secure
+-- runner follows this sequence (CombatCore.lua), otherwise only the end of combat does
+local function CombatNote()
+    if sequence and sequence.run.combat and ns.CombatCore and ns.CombatCore.ContinueKey() then
+        return "press " .. ns.CombatCore.ContinueKey()
+    end
+    return "after combat"
+end
 
 local function Changed()
     if ns.OnSequenceChanged then
@@ -1204,7 +1255,7 @@ local function Expand(run)
                         text = table.concat(variant.conditions, " ")
                     end
                 end
-                Add({ text = text, delay = NextDelay(), skipped = true }, here, own)
+                Add({ text = text, delay = NextDelay(), skipped = true, node = variants }, here, own)
             elseif chosen.group then
                 Walk(chosen.group, here, queue, own)
             else
@@ -1221,8 +1272,11 @@ local function Expand(run)
                     Add({
                         text = inner or chosen.text,
                         delay = NextDelay(),
-                        protected = WaitsForClick(chosen.text),
+                        -- In combat the secure runner decides such a step at the press, so the
+                        -- step waits for it whichever variant it shows (CombatCore.lua)
+                        protected = (run.combat and NodeNeedsPress(variants)) or WaitsForClick(chosen.text),
                         queued = queued,
+                        node = variants,
                     }, here, own)
                 end
             end
@@ -1267,7 +1321,7 @@ local function Refresh()
         -- text and secure commands wait for the end of combat
         new.note = nil
         if new.status == "ready" and new.protected then
-            new.note = InCombatLockdown() and "after combat" or old.note
+            new.note = InCombatLockdown() and CombatNote() or old.note
         end
     end
     -- The chat text and window clicks the starting click sent
@@ -1276,10 +1330,41 @@ local function Refresh()
             fresh[index].status = "done"
         end
     end
+    -- In combat: the steps the secure runner sent
+    local sentNodes = sequence.run.sentNodes
+    if sentNodes then
+        for index = sequence.index, #fresh do
+            if fresh[index].node and sentNodes[fresh[index].node] and fresh[index].status ~= "done" then
+                fresh[index].status = "done"
+                fresh[index].skipped = nil
+            end
+        end
+    end
     sequence.steps = fresh
 end
 
 local Advance -- below: runs the steps whose turn has come
+
+-- The step of the sequence that sent chat last, for chat the game blocks after all (below)
+local lastRun
+
+-- Runs a step that needs no press, remembering it until the next frame when it sent chat (the
+-- game reports a block with the send)
+local function RunStep(step)
+    local sends = ns.Channels.sends
+    local run = { sequence = sequence, index = sequence.index, step = step }
+    lastRun = run
+    ExecuteStep(step.text)
+    if ns.Channels.sends == sends then
+        lastRun = nil
+    else
+        C_Timer.After(0, function()
+            if lastRun == run then
+                lastRun = nil
+            end
+        end)
+    end
+end
 local StepSkipped -- below
 
 -- While a sequence with conditions runs, its preview follows what changes in the game
@@ -1409,7 +1494,7 @@ end
 local CHANNEL_NAMES = {
     SAY = "Says", YELL = "Yells", EMOTE = "Text emote", PARTY = "Party chat", GUILD = "Guild chat",
     OFFICER = "Officer chat", RAID = "Raid chat", RAID_WARNING = "Raid warning",
-    INSTANCE_CHAT = "Instance chat", BATTLEGROUND = "Battleground chat", WHISPER = "Whispers",
+    INSTANCE_CHAT = "Instance chat", WHISPER = "Whispers",
     REPLY = "Replies to the last whisper",
 }
 
@@ -1774,12 +1859,12 @@ function Advance()
                 -- Decided on the click that sends it
                 sequence.due = true
                 step.status = "ready"
-                step.note = step.protected and InCombatLockdown() and "after combat" or nil
+                step.note = step.protected and InCombatLockdown() and CombatNote() or nil
                 PlayReadySound()
                 break
             else
                 Commit(sequence.run, step)
-                ExecuteStep(step.text)
+                RunStep(step)
                 StepDone(step)
             end
         end
@@ -1797,6 +1882,53 @@ function ns.CancelSequence()
     sequence = nil
     ticker:Hide()
     Changed()
+end
+
+-- The panel's Cancel button. In combat the secure runner, which follows the sequence, cannot
+-- hear of a click on it and would still send the chat to come at the Continue key: only the
+-- Cancel key stops both. Without that key the click stops what Lua runs.
+function ns.CancelSequenceByClick()
+    local key = sequence and sequence.run.combat and InCombatLockdown() and ns.CombatCore and ns.CombatCore.CancelKey()
+    if key then
+        ns.Print(string.format("in combat, press %s to cancel the action.", key))
+        return
+    end
+    ns.CancelSequence()
+end
+
+-- The game refused chat Charades sent directly (Channels.lua): its step waits for Continue at
+-- once, so the text is not lost. Looked at the next frame, as the game may report the block
+-- while the step still runs. Only while nothing after the step has run, and not while the secure
+-- runner follows the sequence in combat: its plan, made when combat started, counts the step
+-- as one without a press. done(true) when the step waits again.
+function ns.Channels.OnBlocked(done)
+    local last = lastRun
+    lastRun = nil
+    if not last then
+        done(false)
+        return
+    end
+    C_Timer.After(0, function()
+        if sequence ~= last.sequence or sequence.run.combat or sequence.index ~= last.index + 1
+            or sequence.steps[last.index] ~= last.step then
+            done(false)
+            return
+        end
+        if sequence.timer then
+            sequence.timer:Cancel()
+            sequence.timer = nil
+        end
+        -- Back to the step: its variant stays decided, and as its chat type now needs a press it
+        -- waits for one (Expand)
+        sequence.index = last.index
+        sequence.sent = math.min(sequence.sent or 0, last.index - 1)
+        sequence.done, sequence.finishedAt = nil, nil
+        sequence.waited, sequence.due = 0, true
+        last.step.status = nil
+        ticker:SetShown(sequence.run.conditional)
+        Advance()
+        done(true)
+    end)
 end
 
 -- clicked: a secure click started it and sent the chat text of the steps at the very start
@@ -1833,13 +1965,13 @@ function ns.ContinueSequence(sent)
     if step.protected and not sent then
         sequence.due = true
         step.status = "ready"
-        step.note = InCombatLockdown() and "after combat" or "needs a click or key"
+        step.note = InCombatLockdown() and CombatNote() or "needs a click or key"
         Changed()
         return
     end
     Commit(sequence.run, step)
     if not step.protected then
-        ExecuteStep(step.text)
+        RunStep(step)
     end
     StepDone(step)
     Advance()
@@ -1847,10 +1979,14 @@ end
 
 -- Combat starts (true) or ends (false): chat text waiting for you can only be sent outside combat
 function ns.RefreshSequence(inCombat)
+    -- After combat the sequence goes on without the runner
+    if sequence and not inCombat then
+        sequence.run.combat = nil
+    end
     ns.RefreshSequenceState()
     local step = CurrentStep()
     if step and step.status == "ready" and step.protected then
-        step.note = inCombat and "after combat" or nil
+        step.note = inCombat and CombatNote() or nil
     end
     Changed()
 end
@@ -1911,3 +2047,105 @@ function Charades_RunFavorite(index)
         ns.RunAction(action)
     end
 end
+
+-- In combat ---------------------------------------------------------------------------------
+-- The secure runner (CombatCore.lua) decides and sends the steps that need a press; the
+-- sequence follows what it reports, so the sequence panel shows what really happened.
+
+-- A use of action the runner started: run.decided holds its decisions, sent the steps (their
+-- variant tables) whose chat text its press sent
+function ns.StartCombatRun(action, run, sent)
+    ns.RecordRecent(action)
+    run.combat = true
+    run.sentNodes = sent
+    StartSequence(action, run, false)
+end
+
+-- The runner's Continue for action: decided (step -> variant) and sent (the steps it sent now).
+-- Sent nothing: it had nothing to send, and Continue does what it does without it.
+function ns.FollowCombatContinue(action, decided, sent)
+    if not (sequence and not sequence.done and sequence.action == action and sequence.run.combat) then
+        return
+    end
+    local run = sequence.run
+    for node, index in pairs(decided) do
+        run.decided[node] = index
+    end
+    if not next(sent) then
+        ns.ContinueSequence(false)
+        return
+    end
+    Refresh()
+    -- Only while the sequence still holds a step the runner sent (else it went its own way)
+    local target
+    for index = sequence.index, #sequence.steps do
+        local node = sequence.steps[index].node
+        if node and sent[node] then
+            target = index
+            break
+        end
+    end
+    if not target then
+        return
+    end
+    if sequence.timer then
+        sequence.timer:Cancel()
+        sequence.timer = nil
+    end
+    -- The steps before it: the runner passed over those that wait for a press (their
+    -- conditions did not hold); the others run now, as Continue runs a step before its pause ends
+    while sequence.index < target do
+        local step = CurrentStep()
+        if step.status == "done" or step.status == "skipped" then
+            sequence.index = sequence.index + 1
+        else
+            Commit(run, step)
+            if step.skipped or NeedsYou(step) then
+                StepSkipped(step, "early")
+            else
+                RunStep(step)
+                StepDone(step)
+            end
+        end
+    end
+    run.sentNodes = run.sentNodes or {}
+    for node in pairs(sent) do
+        run.sentNodes[node] = true
+    end
+    Refresh()
+    -- The next pause counts from the press
+    sequence.waited = 0
+    sequence.due = false
+    Advance()
+end
+
+-- When combat starts: the running sequence's action, its run and the steps behind it (done or
+-- skipped), for the runner to go on from; nil when nothing runs
+function ns.SequenceForCombat()
+    if not sequence or sequence.done then
+        return nil
+    end
+    sequence.run.combat = true
+    Refresh()
+    local behind = {}
+    for index, step in ipairs(sequence.steps) do
+        if step.node and (index < sequence.index or step.status == "done" or step.status == "skipped") then
+            behind[step.node] = true
+        end
+    end
+    Changed()
+    return sequence.action, sequence.run, behind
+end
+
+-- The parts of the action language the combat compiler needs (CombatPlan.lua)
+ns.ActionParts = {
+    Parse = Parse,
+    IsChoice = IsChoice,
+    NodeNeedsPress = NodeNeedsPress,
+    QueuedStep = QueuedStep,
+    MacroLine = MacroLine,
+    WithPipes = WithPipes,
+    OwnCondition = OwnCondition,
+    OwnHolds = function(part) return OwnHolds(part, {}) end,
+    MODIFIER_KEYS = MODIFIER_KEYS,
+}

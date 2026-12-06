@@ -15,7 +15,9 @@ local MARKER = "/charadessent"
 
 local token = 0
 local sentToken -- the last marker the secure macro reached
+local sentMarker -- the same as written (the combat runner's markers are not numbers)
 local combatCallbacks = {}
+local peaceCallbacks = {}
 
 local function SetMacro(button, macro)
     button:SetAttribute("type", macro and "macro" or nil)
@@ -90,6 +92,16 @@ function ns.CreateSecureButton(name, decide, finish, onPress)
     end)
 
     return button
+end
+
+-- Runs fn when combat ends, before the secure buttons take their keys back
+function ns.OnCombatEnd(fn)
+    table.insert(peaceCallbacks, fn)
+end
+
+-- The last marker a secure macro reached, as written (CombatCore.lua)
+function ns.SentMarker()
+    return sentMarker
 end
 
 -- Runs fn just before combat lockdown starts, while secure frames can still be changed
@@ -324,6 +336,7 @@ function ns.CreateSecureButtons()
     SLASH_CHARADESSENT1 = MARKER
     SlashCmdList.CHARADESSENT = function(message)
         sentToken = tonumber(message)
+        sentMarker = message
     end
 
     CreateKeys()
@@ -340,6 +353,9 @@ function ns.CreateSecureButtons()
             end
             ns.RefreshSequence(true)
         elseif event == "PLAYER_REGEN_ENABLED" then
+            for _, fn in ipairs(peaceCallbacks) do
+                fn()
+            end
             if keysPending then
                 ns.UpdateSecureKeys()
             end

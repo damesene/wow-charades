@@ -9,7 +9,8 @@ local _, ns = ...
 -- numbered channels need a press, and since 12.1.7 text emotes too. Party, raid, guild, officer,
 -- instance chat and whispers do not. WoW Forever is assumed to work the same until tested.
 -- Should the game block a channel all the same, Charades notices (ADDON_ACTION_BLOCKED), says so,
--- and from then on that channel waits for a press (remembered in the saved variables).
+-- the blocked text waits for Continue at once, and from then on that channel waits for a press
+-- (remembered in the saved variables).
 
 local C = {}
 ns.Channels = C
@@ -27,14 +28,31 @@ end
 
 local CHANNEL_NAMES = {
     PARTY = "party chat", RAID = "raid chat", RAID_WARNING = "raid warnings", GUILD = "guild chat",
-    OFFICER = "officer chat", INSTANCE_CHAT = "instance chat", BATTLEGROUND = "battleground chat",
+    OFFICER = "officer chat", INSTANCE_CHAT = "instance chat",
     WHISPER = "whispers", SAY = "say", YELL = "yell", EMOTE = "text emotes", CHANNEL = "channels",
 }
 
-local lastSent -- { chatType, at }: what the last direct send was, for a block reported right after
+C.sends = 0 -- how many times Send sent: tells Actions.lua which step sent chat
+
+local lastSent -- { chatType }: the last direct send, until the next frame, for a block reported with it
 
 local function SendFunction()
     return (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+end
+
+local MAX_BYTES = 255 -- what the game sends of one message, as the chat box allows
+
+-- The text cut to what one message holds, not inside a letter of several bytes
+local function Fit(text)
+    if #text <= MAX_BYTES then
+        return text
+    end
+    local cut = MAX_BYTES
+    -- bytes 0x80-0xBF continue a letter: the cut goes before the letter they belong to
+    while cut > 0 and string.byte(text, cut + 1) and string.byte(text, cut + 1) >= 0x80 and string.byte(text, cut + 1) < 0xC0 do
+        cut = cut - 1
+    end
+    return string.sub(text, 1, cut)
 end
 
 -- Sends text without a key press. chatType as the game names it; target for whispers. False
@@ -44,7 +62,16 @@ function C.Send(chatType, text, target)
     if not send then
         return false
     end
-    lastSent = { chatType = chatType, at = GetTime() }
+    text = Fit(text)
+    local sent = { chatType = chatType }
+    lastSent = sent
+    -- A block reported later belongs to something else
+    C_Timer.After(0, function()
+        if lastSent == sent then
+            lastSent = nil
+        end
+    end)
+    C.sends = C.sends + 1
     send(text, chatType, nil, target)
     return true
 end
@@ -60,11 +87,23 @@ local function Blocked(functionName)
         return
     end
     ns.db.blockedChannels = ns.db.blockedChannels or {}
-    if ns.db.blockedChannels[chatType] then
-        return
-    end
+    local known = ns.db.blockedChannels[chatType]
     ns.db.blockedChannels[chatType] = true
-    ns.Print("the game sends " .. (CHANNEL_NAMES[chatType] or chatType) .. " only from a key press: from now on it waits for Continue in the sequence panel. (/charades chattest reset forgets this.)")
+    local name = CHANNEL_NAMES[chatType] or chatType
+    local function Say(again)
+        if again then
+            ns.Print("the game did not send that " .. name .. " without a key press: press Continue to send it."
+                .. (known and "" or " From now on it waits for Continue too (/charades chattest reset forgets this)."))
+        elseif not known then
+            ns.Print("the game sends " .. name .. " only from a key press: from now on it waits for Continue in the sequence panel. (/charades chattest reset forgets this.)")
+        end
+    end
+    -- The step it came from waits for Continue now (Actions.lua)
+    if C.OnBlocked then
+        C.OnBlocked(Say)
+    else
+        Say(false)
+    end
 end
 
 local events = CreateFrame("Frame")

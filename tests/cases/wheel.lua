@@ -116,9 +116,18 @@ for _, w in ipairs(all) do if rawget(w, "events") and w.events.PLAYER_REGEN_DISA
 Charades_Wheel("down")
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
 inCombat = true
-check("combat start closes the wheel and frees its key", not CharadesSecureWheel.shown and overrides["F5"] == nil and not CharadesWheel.shown)
+check("combat start with the wheel open: the secure wheel takes it over, its key points at the runner", not CharadesSecureWheel.shown
+  and CharadesWheel.shown and CharadesCombatWheelCatcher.shown and CharadesCombatRunner:GetAttribute("wstate") == "open"
+  and overrides["F5"] ~= nil and overrides["F5"].name == "CharadesCombatRunner" and overrides["F5"].button == "WheelKey")
+pointAt("Ahoj")
+stateTick()
+local beforeTake = #log
+secureHalf(CharadesCombatRunner, "WheelKey", false)
+check("combat start with the wheel open: letting go uses what it points at", log[beforeTake + 1] == "MACRO:/s Ahoj" and not CharadesWheel.shown)
+ns.CancelSequence()
+-- (the plain binding, as after a /reload in combat: the runner had no chance to take the key)
 Charades_Wheel("down"); pointAt("Ahoj"); Charades_Wheel("up")
-check("combat: chat waits until after combat", ns.GetSequence().steps[1].note == "after combat" and not CharadesWheel.shown)
+check("combat: from the plain binding chat waits until after combat", ns.GetSequence().steps[1].note == "after combat" and not CharadesWheel.shown)
 inCombat = false
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
 check("after combat the waiting chat is ready", ns.GetSequence().steps[1].status == "ready" and ns.GetSequence().steps[1].note == nil)
@@ -133,7 +142,8 @@ check("chat favorite key overridden", overrides["F6"] ~= nil and overrides["F6"]
 check("emote favorite key keeps its binding", overrides["F7"] == nil)
 secureClick(CharadesSecureKeys, "Fav2"); check("favorite key sends chat", last() == "MACRO:/s Ahoj")
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
-check("favorite override cleared for combat", overrides["F6"] == nil)
+check("in combat the favorite keys point at the combat runner", overrides["F6"] ~= nil and overrides["F6"].name == "CharadesCombatRunner"
+    and overrides["F6"].button == "Fav2" and overrides["F7"] ~= nil and overrides["F7"].button == "Fav1")
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_ENABLED")
 check("favorite override back after combat", overrides["F6"] ~= nil)
 SetBinding("F6"); SetBinding("F7"); ns.UpdateSecureKeys()

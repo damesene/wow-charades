@@ -11,15 +11,24 @@ local function Widget(name)
       if k == "SetScript" then self.scripts[a[1]] = a[2]; return end
       if k == "HookScript" then local old, fn = self.scripts[a[1]], a[2]; self.scripts[a[1]] = function(...) if old then old(...) end fn(...) end return end
       if k == "SetAttribute" then rawset(self, "attrs", rawget(self, "attrs") or {}); self.attrs[a[1]] = a[2]; return end
+      if k == "SetFrameRef" then rawset(self, "frameref-" .. a[1], a[2]); return end
+      if k == "GetName" then return rawget(self, "wname") end
       if k == "GetAttribute" then return (rawget(self, "attrs") or {})[a[1]] end
-      if k == "IsMouseOver" then return rawget(self, "mouseOver") end
+      if k == "IsMouseOver" then
+        -- a frame a snippet put at the cursor: over it while the cursor is within its size
+        local acx, acy = rawget(self, "acx"), rawget(self, "acy")
+        if rawget(self, "mouseOver") == nil and acx then
+          return math.abs(cursor[1] - acx) <= (rawget(self, "w") or 0) / 2 and math.abs(cursor[2] - acy) <= (rawget(self, "h") or 0) / 2
+        end
+        return rawget(self, "mouseOver")
+      end
       if k == "GetFrameLevel" then return 5 end
       if k == "GetFrameStrata" then return "MEDIUM" end
       if k == "GetScript" then return self.scripts[a[1]] end
       if k == "SetPropagateKeyboardInput" then rawset(self, "propagate", a[1]); return end
       if k == "RegisterEvent" then rawset(self, "events", rawget(self, "events") or {}); self.events[a[1]] = true; return end
       if k == "Show" then self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end return end
-      if k == "Hide" then self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end return end
+      if k == "Hide" then self.shown = false; if rawget(self, "wrapHide") then self.wrapHide() end if self.scripts.OnHide then self.scripts.OnHide(self) end return end
       if k == "SetShown" then if a[1] then self:Show() else self:Hide() end return end
       if k == "IsShown" then return self.shown end
       if k == "SetMaxLetters" then rawset(self, "maxLetters", a[1]); return end
@@ -62,7 +71,7 @@ local function Widget(name)
   table.insert(all, w)
   return w
 end
-function CreateFrame(_, name, parent) local w = Widget(name); rawset(w, "parent", parent); w.shown = true; return w end
+function CreateFrame(_, name, parent) local w = Widget(name); rawset(w, "parent", parent); rawset(w, "wname", name); w.shown = true; return w end
 function CreateFont(name) return Widget(name) end
 UIParent = Widget(); Minimap = Widget("Minimap"); UISpecialFrames = {}
 GameTooltip = Widget(); GameTooltip_Hide = function() end
@@ -79,6 +88,7 @@ C_ChatInfo = { SendChatMessage = function(m, t) table.insert(log, t .. ":" .. m)
 cursor = { 500, 400 }
 GetCursorPosition = function() return cursor[1], cursor[2] end
 strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+GetFramerate = function() return 60 end
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) table.insert(log, "PRINT:" .. m) end }
 SlashCmdList = {}; SecureCmdList = { CAST = function() end }; SLASH_CAST1 = "/cast"
 StaticPopupDialogs = {}; YES = "Yes"; NO = "No"; CLOSE = "Close"
@@ -109,9 +119,152 @@ local function runMacro(text)
     if cmd == "/charadessent" then SlashCmdList.CHARADESSENT(rest) else table.insert(log, "MACRO:" .. line) end
   end
 end
+function wipe(t) for k in pairs(t) do t[k] = nil end return t end
+-- WoW's strsplit: every piece, empty ones too
+function strsplit(sep, text)
+  local pieces, start = {}, 1
+  while true do
+    local at = text:find(sep, start, true)
+    if not at then table.insert(pieces, text:sub(start)); break end
+    table.insert(pieces, text:sub(start, at - 1))
+    start = at + #sep
+  end
+  return unpack(pieces)
+end
+-- The restricted environment of secure snippets, as far as Charades uses it. The game refuses
+-- a snippet with the word "function" or a brace in it; so does this. A frame's snippets share
+-- one environment; "self" is a handle with the methods snippets have.
+local function Restricted(frame)
+  local env = rawget(frame, "renv")
+  if env then return env end
+  local base = {
+    newtable = function(...) return { ... } end, pairs = pairs, ipairs = ipairs, tinsert = table.insert,
+    gmatch = string.gmatch, strsub = string.sub, strfind = string.find, strmatch = string.match, strlen = string.len, strsplit = strsplit,
+    tonumber = tonumber, tostring = tostring, random = math.random, floor = math.floor, math = math,
+  }
+  env = setmetatable({}, { __index = function(_, k)
+    if base[k] ~= nil then return base[k] end
+    -- the game's functions snippets may call, looked up when called (the cases change them)
+    if k == "SecureCmdOptionParse" or k:match("^Is%a*KeyDown$") or k == "IsModifiedClick" then
+      return function(...) local fn = _G[k]; if fn then return fn(...) end end
+    end
+    -- (the game's GetGamePadState is C_GamePad.GetDeviceMappedState of the active gamepad)
+    if k == "GetGamePadState" then
+      return function() return C_GamePad and C_GamePad.GetDeviceMappedState and C_GamePad.GetDeviceMappedState() end
+    end
+    if false then
+      return function(...) local fn = _G[k]; if fn then return fn(...) end end
+    end
+  end })
+  rawset(frame, "renv", env)
+  return env
+end
+function compileSnippet(body, signature)
+  assert(not body:find("function"), "a snippet may not contain the word function")
+  assert(not body:find("[{}]"), "a snippet may not contain braces")
+  local chunk = assert(loadstring("return function(" .. signature .. ") " .. body .. "\nend"))
+  return chunk()
+end
+local function Handle(frame)
+  local handle = rawget(frame, "rhandle")
+  if handle then return handle end
+  handle = {}
+  function handle:SetAttribute(k, v) frame:SetAttribute(k, v) end
+  function handle:GetAttribute(k) return frame:GetAttribute(k) end
+  function handle:RunAttribute(name, ...)
+    local fn = compileSnippet(frame:GetAttribute(name), "self, ...")
+    setfenv(fn, Restricted(frame))
+    return fn(handle, ...)
+  end
+  function handle:CallMethod(name, ...) return frame[name](frame, ...) end
+  function handle:GetName() return rawget(frame, "wname") end
+  function handle:GetFrameRef(label) local ref = rawget(frame, "frameref-" .. label); return ref and Handle(ref) end
+  function handle:Show() frame:Show() end
+  function handle:Hide() frame:Hide() end
+  function handle:ClearAllPoints() rawset(frame, "acx", nil) end
+  -- (only what the secure wheel does: centred on the cursor, screen scale 1)
+  function handle:SetPoint(point, rel, x, y)
+    assert(point == "CENTER" and rel == "$cursor")
+    rawset(frame, "acx", cursor[1] + x); rawset(frame, "acy", cursor[2] + y)
+  end
+  function handle:GetMousePosition()
+    -- (placed by the snippet, or by Lua at the screen's bottom left)
+    local w, h = rawget(frame, "w"), rawget(frame, "h")
+    local cx, cy = rawget(frame, "acx") or rawget(frame, "cx"), rawget(frame, "acy") or rawget(frame, "cy")
+    if not (w and cx) then return nil end
+    local fx, fy = (cursor[1] - (cx - w / 2)) / w, (cursor[2] - (cy - h / 2)) / h
+    if fx < 0 or fx > 1 or fy < 0 or fy > 1 then return nil end
+    return fx, fy
+  end
+  function handle:SetBindingClick(priority, key, target, button)
+    overrides[key] = { owner = frame, name = type(target) == "table" and target:GetName() or target, button = button }
+  end
+  function handle:ClearBinding(key) if overrides[key] and overrides[key].owner == frame then overrides[key] = nil end end
+  function handle:IsShown() return frame.shown end
+  function handle:RegisterAutoHide(ttl) autoHide[frame] = { x = rawget(frame, "acx"), y = rawget(frame, "acy"), state = "new" } end
+  function handle:UnregisterAutoHide() autoHide[frame] = nil end
+  rawset(frame, "rhandle", handle)
+  return handle
+end
+SecureHandlerWrapScript = function(frame, script, header, preBody)
+  assert(script == "OnClick" or script == "OnHide")
+  local fn = compileSnippet(preBody, script == "OnClick" and "self, button, down" or "self")
+  local env = Restricted(header)
+  rawset(env, "control", Handle(header))
+  setfenv(fn, env)
+  if script == "OnHide" then
+    rawset(frame, "wrapHide", function() return fn(Handle(frame)) end)
+  else
+    rawset(frame, "wrapClick", function(button, down) return fn(Handle(frame), button, down) end)
+  end
+end
+-- The game's auto-hide (SecureHoverDriver.lua): every frame, a registered frame the cursor
+-- left is hidden; one the cursor was not on at its first look waits for the cursor to enter
+-- it first. autoHideFrame() is one such frame.
+autoHide = {}
+function UnregisterAutoHide(frame) autoHide[frame] = nil end
+function autoHideFrame()
+  local hide = {}
+  for frame, at in pairs(autoHide) do
+    local w, h = rawget(frame, "w") or 0, rawget(frame, "h") or 0
+    local over = at.x and math.abs(cursor[1] - at.x) <= w / 2 and math.abs(cursor[2] - at.y) <= h / 2
+    if over then
+      at.state = true
+    elseif at.state == "new" then
+      at.state = false
+    elseif at.state == true then
+      autoHide[frame] = nil
+      table.insert(hide, frame)
+    end
+  end
+  for _, frame in ipairs(hide) do frame:Hide() end
+end
+-- State drivers: the game sets each one's value every 0.2 seconds when it changed and the
+-- frame's "_onstate-<name>" snippet runs; stateTick() is one such moment
+local stateDrivers = {}
+function RegisterStateDriver(frame, name, value) stateDrivers[frame] = stateDrivers[frame] or {}; stateDrivers[frame][name] = value end
+function UnregisterStateDriver(frame, name) if stateDrivers[frame] then stateDrivers[frame][name] = nil end end
+function stateDriverCount() local n = 0; for _, list in pairs(stateDrivers) do for _ in pairs(list) do n = n + 1 end end return n end
+function stateTick()
+  for frame, list in pairs(stateDrivers) do
+    for name, value in pairs(list) do
+      local new = tonumber(value) or value
+      if frame:GetAttribute("state-" .. name) ~= new then
+        frame:SetAttribute("state-" .. name, new)
+        local body = frame:GetAttribute("_onstate-" .. name)
+        if body then
+          local fn = compileSnippet(body, "self, stateid, newstate")
+          setfenv(fn, Restricted(frame))
+          fn(Handle(frame), name, new)
+        end
+      end
+    end
+  end
+end
 -- One half of a key press: down (press) or up (release)
 function secureHalf(b, button, down)
   if b.scripts.PreClick then b.scripts.PreClick(b, button, down) end
+  if rawget(b, "wrapClick") then b.wrapClick(button, down) end
   local attrs = rawget(b, "attrs") or {}
   if attrs.type == "macro" then runMacro(attrs.macrotext) end
   if b.scripts.PostClick then b.scripts.PostClick(b, button, down) end
@@ -119,6 +272,7 @@ end
 function secureClick(b, button, skipMacro)
   for _, down in ipairs({ true, false }) do
     if b.scripts.PreClick then b.scripts.PreClick(b, button, down) end
+    if rawget(b, "wrapClick") then b.wrapClick(button, down) end
     local attrs = rawget(b, "attrs") or {}
     if attrs.type == "macro" and not skipMacro then runMacro(attrs.macrotext) end
     if b.scripts.PostClick then b.scripts.PostClick(b, button, down) end
@@ -167,5 +321,5 @@ Settings = {
 }
 clockShift = 0
 GetTime = function() return os.clock() * 1000 + clockShift end
-function check(name, cond) print((cond and "OK   " or "FAIL ") .. name) end
+function check(name, cond, detail) print((cond and "OK   " or "FAIL ") .. name .. ((not cond and detail and detail ~= "") and ("  [" .. detail .. "]") or "")) end
 function last() return log[#log] end

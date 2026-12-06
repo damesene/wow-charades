@@ -1,8 +1,39 @@
 # Plan: the wheel in combat
 
-Status: plan for later, nothing implemented. Written 2026-12-04, revised 2026-12-06 after a
-review and a study of other addons and of Blizzard's UI source (what changed is listed at the
-end).
+Status: in progress on branch `feature/combat-wheel`. Written 2026-12-04, revised 2026-12-06
+after a review and a study of other addons and of Blizzard's UI source (what changed is listed at
+the end).
+
+Done (2026-12-06), not yet tested in game (the maintainer tests everything at once at the end):
+
+- Phase 2, the channel rules (`Channels.lua`, `/charades chattest`).
+- Phase 4 for favorites, the compiler (`CombatPlan.lua`), and phase 5, the runner
+  (`CombatCore.lua`): favorites, Continue and Cancel in combat; tests run the real snippets in a
+  restricted environment in `tests/mock.lua`.
+- The gamepad stick method (phase 7, sticks only), in combat; `/charades gamepad twins` tries it
+  out of combat.
+- Chat the game blocks after all goes back to waiting for Continue at once.
+- Phase 6, the secure wheel core for the mouse (`CombatWheel.lua`): the wheel key points at the
+  runner in combat; it places a protected anchor at the cursor (`SetPoint` with `"$cursor"`),
+  reads the cursor on it (`GetMousePosition`) on each press and five times a second (a state
+  driver resets itself: `SecureStateDriver.lua` evaluates drivers every 0.2 s), and runs one
+  selection snippet (`_point`, the rules of `Wheel.lua`'s `OnUpdate`) that the wheel on screen
+  also runs every frame, through `loadstring`, on the runner's state. A protected full-screen
+  button takes clicks; Escape is bound to the runner while the wheel is open. Tests check every
+  item of every category, ring and boxes, against the frames the wheel draws.
+- Phase 7, the gamepad wheel in combat: its button, enter and back point at the runner (enter
+  and back bound by the snippet while the wheel is open); the runner reads the stick with
+  `GetGamePadState` at each press (stick index from `C_GamePad.StickIndexToConfigName`, as
+  ConsolePort does) and applies `Gamepad.lua`'s rules without hysteresis; the wheel on screen runs
+  the same snippet (`_padpoint`) on the stick it reads itself. Gamepad.lua's own button frame
+  stays hidden then, so the buttons reach the bindings.
+- Combat starting with the wheel open: the secure wheel takes it over where it is (mouse: the
+  anchor placed by Lua before lockdown; gamepad: mode, phase and open category as attributes, the
+  stick reading moved to the twins). The release of the key pressed before combat may come to the
+  out-of-combat wheel button: a wrapper on that button (`Core.Forward`) passes it to the runner.
+
+Known limits of what is done: a sequence started in combat from the menu is not the runner's, so its chat waits until combat ends; a sequence cancelled with the panel's button (not
+the Cancel key) in combat is still the runner's, and using its favorite again continues it.
 
 ## Goals
 
@@ -228,11 +259,18 @@ the enter button opens (gamepad).
 | Macro conditions | Work, evaluated at the press as out of combat |
 | Random variants | Work, picked live |
 | Charades' own conditions (`[drawn]`, `[item:]`) | Frozen at the start of combat |
-| Opening a category by resting | Works if the pulse is regular; otherwise hover (mouse) or enter (gamepad) opens |
+| Opening a category (mouse) | Followed frame by frame (an auto-hide probe the size of a quick step); a quick flick does not open; after a fast move the probe is found again at the next tick (up to 0.2 s); the screen shows the open category as the runner has it |
+| Picking (gamepad) | As out of combat, with the same hysteresis between two places |
+| Wheel open when combat starts | Goes on in combat (mouse and gamepad) |
+| Recent in the wheel | As it was when combat started |
 | Gamepad sticks | The wheel keeps its stick, the other one works |
+| Gamepad pairs made by Charades (Forever) | Do nothing (the plain button keeps its binding); see Decisions |
 | Shortcuts | As today: unprotected windows open, protected ones say so |
 | Menu window, quick menu | Protected steps after combat (as today) |
 | Editing, Arrange in wheel, preview | After combat (as today) |
+| The panel's Cancel button | Says to press the Cancel key (the runner cannot hear of the click); without that key it stops only what Lua runs |
+| A `/queue` inside a `/queue` whose first step has nothing that holds | The inner `/queue` keeps the wait for the press to itself: when none of its steps holds either, the outer `/queue`'s next step goes without a press (the sequence would wait). Rare; the fix would merge the groups at the press |
+| Using a favorite again | Continues while a step needing a press may still come, even during a pause before an emote, or after the sequence passed over a step whose condition has held since (the runner has no clock and hears of the sequence only through presses; out of combat it restarts then) |
 
 ## Phases
 
@@ -328,6 +366,14 @@ combat"). CHANGELOG, What's new notes with the restrictions, a short README sect
 - Replace today's out-of-combat stick blocking by ConsolePort's method once it works in combat
   (one mechanism), or keep both?
 - Menu window in combat: leave as today, or a secure button per row later?
+- Gamepad pairs (Forever) in combat: the runner could take the plain button (RT) and ask the
+  gamepad whether the modifier's button is held, but RT would lose its own binding in combat.
+  Worth it only for a button with no binding of its own.
+- The panel's Cancel button in combat now points at the Cancel key. A secure button on the panel
+  would make the whole panel protected (it could not show, hide or move in combat), so not that.
+- Using a favorite again in combat continues instead of restarting when an emote's pause comes
+  first: the runner could count the wheel's 0.2 s pulse as a clock to match out of combat, at
+  the cost of a timing model in snippets. Leave, or build it?
 
 ## Other addons looked at
 
