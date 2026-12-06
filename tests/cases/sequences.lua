@@ -26,6 +26,21 @@ check("text in parentheses stays text", ns.SecureMacroFor(ns.PickVariant("Hello 
 check("an escaped parenthesis", ns.SecureMacroFor(ns.PickVariant("\\(; Hi; x\\)")) == "/s (\n/s Hi\n/s x)")
 check("a label from a group's first variant", ns.DefaultLabel("(Hello there; /wave) | (Hi; /bow)") == "Hello there")
 check("protected text inside a group", ns.HasProtectedSteps("(/bow; /wave) | (/dance; Hi)") and not ns.HasProtectedSteps("(/bow; /wave) | (/dance; /cheer)"))
+-- /reload is in the game's plain command list, but ReloadUI is protected: it goes through the
+-- secure click's macro like /cast
+SLASH_RELOAD1 = "/reload"; SLASH_RELOAD2 = "/rl"
+check("protected: /reload and its alias go with the press", ns.HasProtectedSteps("/reload") and ns.HasProtectedSteps("/bow; /RL")
+  and ns.WantsSecureClick("/reload") and not ns.HasProtectedSteps("/bow"))
+SLASH_RELOAD1, SLASH_RELOAD2 = nil, nil
+-- WoW Forever keeps its secure command list to itself: IsSecureCmd tells instead
+local savedSecure = SecureCmdList
+SecureCmdList = nil
+IsSecureCmd = function(command) return string.upper(command) == "/CLICK" end
+check("protected: without the game's list, IsSecureCmd tells (/click goes with the press)",
+  ns.HasProtectedSteps("/click CharacterMicroButton") and not ns.HasProtectedSteps("/bow")
+  and ns.SimulateAction("/click CharacterMicroButton").steps[1].kind == "secure")
+IsSecureCmd = nil
+SecureCmdList = savedSecure
 check("parentheses around variants group them", ns.VariantCount("/bow; (Hi | Hello)") == 2 and not ns.PickVariant("(Hi | Hello)"):find("|", 1, true))
 check("a typed escaped pipe survives Edit action", ns.LinesToAction(ns.ActionToLines("/e a \\|| b; Hi")) == "/e a \\|| b; Hi")
 check("a backslash does not hide a ;", ns.SecureMacroFor(ns.PickVariant("/e a\\; Hi")) == "/e a\\\n/s Hi")

@@ -936,7 +936,22 @@ local function QueuedStep(step)
     return inner and strtrim(inner) or nil
 end
 
--- Steps that only a secure click may send: chat text and Blizzard's secure commands
+-- Whether command ("/cast") is one of the game's secure commands. The game keeps their list to
+-- itself in newer clients (WoW Forever: only IsSecureCmd tells); older ones have it global.
+local function IsSecureCommand(command)
+    if IsSecureCmd then
+        return IsSecureCmd(command) == true
+    end
+    return (ListHasCommand(SecureCmdList, command))
+end
+
+-- Commands the game keeps in its plain list though what they call is protected: from our code
+-- they are blocked, from the macro of a click or key press they work (/reload: ReloadUI;
+-- /enableaddons and /disableaddons reload too)
+local PROTECTED_COMMANDS = { RELOAD = true, ENABLE_ADDONS = true, DISABLE_ADDONS = true }
+
+-- Steps that only a secure click may send: chat text, Blizzard's secure commands and the
+-- commands above
 local function NeedsSecure(step)
     step = QueuedStep(step) or step
     if string.match(step, "^/wait%s+[%d%.]+$") then
@@ -950,7 +965,7 @@ local function NeedsSecure(step)
         -- Only the chat types the game sends from a key press (Channels.lua)
         return ns.Channels.NeedsPress(ChatTypeOf(command))
     end
-    return (ListHasCommand(SecureCmdList, command))
+    return IsSecureCommand(command) or ListHasCommand(PROTECTED_COMMANDS, command)
 end
 
 -- The step as a macro line; text without a slash is said aloud
@@ -1599,7 +1614,7 @@ function DescribeStepUncached(text)
         end
         return "chat", chatType and CHANNEL_NAMES[chatType] or ("Channel " .. string.sub(command, 2))
     end
-    if ListHasCommand(SecureCmdList, command) then
+    if IsSecureCommand(command) or ListHasCommand(PROTECTED_COMMANDS, command) then
         return "secure", "Protected command"
     end
     if ListHasCommand(SlashCmdList, command) then
