@@ -228,6 +228,29 @@ local recentRow, categoriesRow
 for index, r in ipairs(qm.rows) do if r.shown and r.entry then if r.entry.label == "Recent" then recentRow = index elseif r.entry.label == "Categories" then categoriesRow = index end end end
 check("quick menu: Recent with Favorites, before Categories", recentRow ~= nil and categoriesRow ~= nil and recentRow < categoriesRow and qm.rows[recentRow].entry.kind == "category")
 CharadesMinimapMenuCatcher.scripts.OnMouseDown(CharadesMinimapMenuCatcher)
+-- With the gamepad UI on (WoW Forever), our code opening or closing the options taints them and
+-- the game then blocks its gamepad action bars: the options are left to the player
+local function menuHasSettings()
+  for _, r in ipairs(qm.rows) do if r.shown and r.entry and r.entry.label == "Settings" then return true end end
+  return false
+end
+mm.scripts.OnClick(mm, "LeftButton")
+local settingsOff = menuHasSettings()
+CharadesMinimapMenuCatcher.scripts.OnMouseDown(CharadesMinimapMenuCatcher)
+InputUtil = { IsGamepadUIEnabled = function() return true end }
+mm.scripts.OnClick(mm, "LeftButton")
+check("gamepad UI: the quick menu keeps Settings (it says where the options are)", settingsOff and menuHasSettings())
+CharadesMinimapMenuCatcher.scripts.OnMouseDown(CharadesMinimapMenuCatcher)
+local openedOptions = false
+local realOpen = Settings.OpenToCategory
+Settings.OpenToCategory = function(...) openedOptions = true; return realOpen(...) end
+SlashCmdList.CHARADES("options")
+check("gamepad UI: /charades options says where the options are instead of opening them",
+  not openedOptions and last():find("Options (Esc) > AddOns > Charades", 1, true) ~= nil)
+InputUtil = nil
+SlashCmdList.CHARADES("options")
+check("gamepad UI off: /charades options opens them", openedOptions)
+Settings.OpenToCategory = realOpen
 Charades_Toggle(); if not CharadesPanel.shown then Charades_Toggle() end
 local recentTitle, favoritesTitle
 for _, w in ipairs(all) do if w.shown and w.text == "Recent" and rawget(w, "px") == 20 then recentTitle = w end; if w.shown and w.text == "Favorites" and rawget(w, "px") == 16 then favoritesTitle = w end end
@@ -468,6 +491,26 @@ CharadesWheel:Hide()
 Charades_Wheel("down"); inCombat = true; CharadesWheel.scripts.OnUpdate(CharadesWheel)
 check("no modifier icons in combat", not CharadesWheel.arrangeIcon.shown and not CharadesWheel.settingsIcon.shown and CharadesWheel.center.shown)
 inCombat = false; CharadesWheel:Hide()
+mods.shift = false
+-- with the gamepad UI on, the options are the player's to open (Editor.lua, CanOpenOptions): the
+-- button stays (the same wheel serves the mouse) and says where they are
+InputUtil = { IsGamepadUIEnabled = function() return true end }
+mods.shift = true
+Charades_Wheel("down"); cursor = { wheelCenterX, wheelCenterY - 41 }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("gamepad UI: the modifier still shows the Options button", CharadesWheel.arrangeIcon.shown and CharadesWheel.settingsIcon.shown)
+registered:Hide()
+secureClick(CharadesSecureWheel, "WheelKey")
+check("gamepad UI: releasing on it says where the options are, opening nothing", not registered.shown
+  and last():find("Options (Esc) > AddOns > Charades", 1, true) ~= nil)
+CharadesWheel:Hide()
+-- arranging from the options: our code would close them
+SettingsPanel = CreateFrame("Frame", "SettingsPanel")
+SettingsPanel:Show()
+ns.ArrangeWheel()
+check("gamepad UI: arranging with the options open asks to close them first", not CharadesWheel.shown and SettingsPanel.shown
+  and last():find("close the options first", 1, true) ~= nil)
+SettingsPanel = nil
+InputUtil = nil
 mods.shift = false
 
 -- the icons can be turned off: holding the modifier then does nothing
