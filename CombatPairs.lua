@@ -98,10 +98,13 @@ end
 -- off may be up for the gamepad a moment before its binding hears the release (as
 -- GamepadPairs.lua's RELEASE_GRACE). PBOUND: what each button is bound to for a pair (false its
 -- own binding, "?" not known: "_ownkey" says so when it gives a key back, the open wheel's for one).
+-- PHELD: the buttons bound to open the wheel that were seen held during this opening of it
+-- (WOPENS, counted by the wheel): the ticks since they were last seen held.
 local PAIRS = [=[
 if PSERIAL ~= self:GetAttribute("pserial") then
     PSERIAL = self:GetAttribute("pserial")
     PMODS, PBUTTONS, PBOUND, PUP, PMODN, PBUTTONN = newtable(), newtable(), newtable(), newtable(), 0, 0
+    PHELD = newtable()
     for record in gmatch(self:GetAttribute("pmods") or "", "[^;]+") do
         local name, index = strsplit("\031", record)
         local modifier = newtable()
@@ -136,8 +139,39 @@ for i = 1, PBUTTONN do
         PUP[button.key] = PUP[button.key] + 1
     end
 end
--- While the wheel is open it has bound its own buttons: nothing changes until it closes
+-- While the wheel is open it has bound its own buttons: nothing changes until it closes. Except
+-- for the pairs bound to open the wheel (the code cannot tell which one opened it): WoW Forever's
+-- gamepad UI may bind such a button to its own button meanwhile (a priority override of
+-- UIParent), and then the release never reaches the runner. Binding it again while it is held
+-- takes it back for the release; a release missed all the same (seen held while this opening of
+-- the wheel lasts, then up five ticks, the wheel still open) closes the wheel without using
+-- anything, as a tick is no key press. Five, not two: a trigger eased off reads as up before its
+-- binding hears the release, and the game's clock may tick at once on events (a modifier let
+-- go), so two ticks may be a frame apart. A button never seen held during this opening says
+-- nothing (another button opened the wheel, or a press shorter than a tick: then Escape, back
+-- or the button pressed again ends it).
 if self:GetAttribute("wstate") == "open" then
+    if PWOPENS ~= WOPENS then
+        PWOPENS, PHELD = WOPENS, newtable()
+    end
+    if self:GetAttribute("wmode") == "pad" then
+        for i = 1, PBUTTONN do
+            local key = PBUTTONS[i].key
+            if PBOUND[key] == "WheelPad" then
+                if PUP[key] == 0 then
+                    PHELD[key] = 0
+                    self:SetBindingClick(true, key, self, "WheelPad")
+                elseif PHELD[key] then
+                    PHELD[key] = PHELD[key] + 1
+                    if PHELD[key] >= 5 then
+                        PHELD[key] = nil
+                        self:RunAttribute("_wclose")
+                        return
+                    end
+                end
+            end
+        end
+    end
     return
 end
 local prefix = ""

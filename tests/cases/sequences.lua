@@ -40,6 +40,13 @@ check("protected: without the game's list, IsSecureCmd tells (/click goes with t
   ns.HasProtectedSteps("/click CharacterMicroButton") and not ns.HasProtectedSteps("/bow")
   and ns.SimulateAction("/click CharacterMicroButton").steps[1].kind == "secure")
 IsSecureCmd = nil
+-- neither the list nor IsSecureCmd (retail 12.x may have neither): the commands the game is known
+-- to register secure
+SLASH_TARGET1, SLASH_USE_TOY1 = "/target", "/usetoy"
+check("protected: with neither, the known secure commands go with the press (retail's too)",
+  ns.HasProtectedSteps("/target Hogger") and ns.HasProtectedSteps("/cast Fire Nova") and ns.HasProtectedSteps("/usetoy Hearthstone")
+  and not ns.HasProtectedSteps("/bow; /dance"))
+SLASH_TARGET1, SLASH_USE_TOY1 = nil, nil
 SecureCmdList = savedSecure
 check("parentheses around variants group them", ns.VariantCount("/bow; (Hi | Hello)") == 2 and not ns.PickVariant("(Hi | Hello)"):find("|", 1, true))
 check("a typed escaped pipe survives Edit action", ns.LinesToAction(ns.ActionToLines("/e a \\|| b; Hi")) == "/e a \\|| b; Hi")

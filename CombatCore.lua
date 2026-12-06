@@ -587,6 +587,15 @@ end
 -- so that the sequence agrees with the runner; nil out of combat
 local frozen
 
+-- The actions a key may use again in this combat: a favorite with a key, what the wheel holds
+-- when it has a key (action -> true)
+local reachable = {}
+
+-- Whether using action again in combat reaches the runner (which then continues it)
+function Core.CanUseAgain(action)
+    return bound and reachable[action] == true or false
+end
+
 -- Whether one of Charades' own conditions held when combat started, nil when not loaded
 function Core.Frozen(term)
     if bound and frozen then
@@ -625,12 +634,23 @@ function Core.Load()
         end
         return ids[action]
     end
+    reachable = {}
     for index = 1, ns.FAVORITE_BINDINGS do
-        runner:SetAttribute("fav" .. index, Add(ns.data.favorites[index]))
+        local favorite = ns.data.favorites[index]
+        runner:SetAttribute("fav" .. index, Add(favorite))
+        if favorite and #KeysOf("CHARADES_FAV" .. index) > 0 then
+            reachable[favorite] = true
+        end
     end
+    local wheelKeyed = #KeysOf("CHARADES_WHEEL") > 0
     for _, part in ipairs(parts) do
         if part.load then
-            part.load(Add, runner)
+            part.load(function(action)
+                if wheelKeyed and type(action) == "string" and action ~= "" then
+                    reachable[action] = true
+                end
+                return Add(action)
+            end, runner)
         end
     end
     local action, run, behind = ns.SequenceForCombat()

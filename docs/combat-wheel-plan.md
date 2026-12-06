@@ -275,7 +275,7 @@ the enter button opens (gamepad).
 | Wheel open when combat starts | Goes on in combat (mouse and gamepad) |
 | Recent in the wheel | As it was when combat started |
 | Gamepad sticks | The wheel keeps its stick, the other one works |
-| Gamepad pairs made by Charades (Forever) | Work from up to one tick (0.2 s, or the Gamepad page's pace) after the modifier's button is pressed; the other order (the pair's button first) does not open the wheel |
+| Gamepad pairs made by Charades (Forever) | Work from up to one tick (0.2 s, or the Gamepad page's pace) after the modifier's button is pressed; the other order (the pair's button first) does not open the wheel. With the gamepad UI on, the game may bind the pair's button to its own while the wheel is open: the runner binds it again at each tick while it is held; a release missed all the same closes the wheel after five ticks without using anything (a press shorter than a tick is not seen: Escape, back or the button pressed again ends it) |
 | Shortcuts | As today: unprotected windows open, protected ones say so (tried in WoW Forever: the runner's `/click` on the game's button opens Character in combat, but the window then runs tainted, so the game blocks its gamepad bindings and later secret-value comparisons; left out) |
 | Menu window, quick menu | Protected steps after combat (as today) |
 | Editing, Arrange in wheel, preview | After combat (as today) |

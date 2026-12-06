@@ -12,18 +12,18 @@ local addonName, ns = ...
 local S = {}
 ns.Shortcuts = S
 
--- icon: one of the game's own icons (Interface\Icons), so it looks like the rest of the game.
--- call: the function, a global or "Table.Function". args: what it gets. needs: a frame the call
--- opens, which must exist (some functions are shared, the panels are not). addon: the game's
--- load on demand addon that brings the function. frames: what the window is, for the combat
--- check. protected: the game protects it in combat, for when none of its frames is loaded yet
--- (loading it in combat would not work either); protectedIn: the clients (ns.Flavor) where the
--- game protects it so (WoW Forever's Character window: its frame does not say so). allowed: the game's own check whether the
--- window may show (a client may have its functions and data, but not the window on its
--- servers: there the call does nothing). notIn: clients (ns.Flavor) where the window is not,
--- though nothing in the game says so (WoW Forever has everything for achievements, but its
--- call opens nothing). clicks: the game's own buttons that open the
--- window (the micro menu), tried in order; see S.ClickLine.
+-- icon: one of the game's own icons (Interface\Icons), so it looks like the rest of the game. call:
+-- the function, a global or "Table.Function". args: what it gets. needs: a frame the call opens,
+-- which must exist (some functions are shared, the panels are not). addon: the game's load on
+-- demand addon that brings the function. frames: what the window is, for the combat check.
+-- protected: the game protects it in combat, for when none of its frames is loaded yet (loading it
+-- in combat would not work either); protectedIn: the clients (ns.Flavor) where the game protects it
+-- so (WoW Forever's Character window: its frame does not say so). allowed: the game's own check
+-- whether the window may show (a client may have its functions and data, but not the window on its
+-- servers: there the call does nothing). notIn: clients (ns.Flavor) where the window is not, though
+-- nothing in the game says so (WoW Forever has everything for achievements, but its call opens
+-- nothing). clicks: the game's own buttons that open the window (the micro menu), tried in order;
+-- see S.ClickLine.
 S.WINDOWS = {
     { id = "character", name = "Character", icon = "inv_misc_head_human_01", frames = { "CharacterFrame" },
         protectedIn = { forever = true },

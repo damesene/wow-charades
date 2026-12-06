@@ -1078,6 +1078,11 @@ end
 -- The gamepad wheel in combat: the phase as the secure wheel has it, and what the stick points
 -- at by the secure wheel's rules
 function combat.PadUpdate()
+    -- The secure wheel closed without a press (a release the runner missed, CombatPairs.lua)
+    if not ns.CombatWheel.IsOpen() then
+        ns.ShowCombatWheel(false)
+        return
+    end
     local phase, entered = ns.CombatWheel.PadPhase()
     if phase ~= pad.phase or (phase == "items" and entered ~= openIndex) then
         if phase == "items" and entered and sources[entered] then
@@ -2340,8 +2345,7 @@ function ns.ArrangeWheel()
     end
     local options = OptionsWindow()
     if options and options:IsShown() and not ns.CanOpenOptions() then
-        ns.Print("with the gamepad UI on, close the options first, then arrange from the wheel (hold "
-            .. (ns.db.wheelModifier or "SHIFT") .. " in it).")
+        ns.Print("with the gamepad UI on, close the options first, then type /charades wheel.")
         return
     end
     if options and options:IsShown() then

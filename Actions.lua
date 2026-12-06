@@ -936,13 +936,36 @@ local function QueuedStep(step)
     return inner and strtrim(inner) or nil
 end
 
--- Whether command ("/cast") is one of the game's secure commands. The game keeps their list to
--- itself in newer clients (WoW Forever: only IsSecureCmd tells); older ones have it global.
+-- The game's secure commands as WoW Forever's source registers them (Blizzard_ChatFrameBase
+-- Shared SlashCommands.lua, CastSequenceManager.lua, CastRandomManager.lua and Mainline
+-- SlashCommandsOverrides.lua), by their SLASH_ names: for a client that neither has their list
+-- global nor says it through IsSecureCmd
+local KNOWN_SECURE_COMMANDS = {}
+for name in string.gmatch("ASSIST CANCELAURA CANCELFORM CANCELQUEUEDSPELL CAST CASTRANDOM CASTSEQUENCE"
+    .. " CHANGEACTIONBAR CLEARFOCUS CLEARTARGET CLEAR_WORLD_MARKER CLICK DUEL DUEL_CANCEL EQUIP EQUIP_SET"
+    .. " EQUIP_TO_SLOT FOCUS GUILD_DEMOTE GUILD_DISBAND GUILD_LEADER GUILD_LEAVE GUILD_PROMOTE GUILD_UNINVITE"
+    .. " LOGOUT MAINASSISTOFF MAINASSISTON MAINTANKOFF MAINTANKON PET_AGGRESSIVE PET_ATTACK PET_DEFENSIVE"
+    .. " PET_DEFENSIVEASSIST PET_DISMISS PET_FOLLOW PET_MOVE_TO PET_PASSIVE PET_STAY QUIT STARTATTACK"
+    .. " STOPATTACK STOPCASTING STOPMACRO STOPSPELLTARGET SWAPACTIONBAR TARGET TARGET_EXACT TARGET_LAST_ENEMY"
+    .. " TARGET_LAST_FRIEND TARGET_LAST_TARGET TARGET_NEAREST_ENEMY TARGET_NEAREST_ENEMY_PLAYER"
+    .. " TARGET_NEAREST_FRIEND TARGET_NEAREST_FRIEND_PLAYER TARGET_NEAREST_PARTY TARGET_NEAREST_RAID USE"
+    .. " USERANDOM WORLD_MARKER"
+    -- (Mainline SlashCommandsOverrides.lua)
+    .. " ABANDON PET_ASSIST PET_AUTOCASTOFF PET_AUTOCASTON PET_AUTOCASTTOGGLE PING PING_ITEM PING_SPELL USE_TOY", "%S+") do
+    KNOWN_SECURE_COMMANDS[name] = true
+end
+
+-- Whether command ("/cast") is one of the game's secure commands. Newer clients keep their list
+-- to themselves (WoW Forever: only IsSecureCmd tells; retail 12.x may have neither), older ones
+-- have it global.
 local function IsSecureCommand(command)
     if IsSecureCmd then
         return IsSecureCmd(command) == true
     end
-    return (ListHasCommand(SecureCmdList, command))
+    if type(SecureCmdList) == "table" then
+        return (ListHasCommand(SecureCmdList, command))
+    end
+    return (ListHasCommand(KNOWN_SECURE_COMMANDS, command))
 end
 
 -- Commands the game keeps in its plain list though what they call is protected: from our code
@@ -1135,12 +1158,18 @@ local REFRESH_INTERVAL = 0.25 -- seconds between looking again at the conditions
 local sequence
 
 -- What a step waiting for a press says in combat: the Continue key sends it when the secure
--- runner follows this sequence (CombatCore.lua), and so does using the same action again (the
--- runner continues an action it runs), also without that key; otherwise only the end of combat
+-- runner follows this sequence (CombatCore.lua), and so does using the same action again by a
+-- favorite's key or the wheel (the runner continues an action it runs), also without that key;
+-- otherwise only the end of combat
 local function CombatNote()
     if sequence and sequence.run.combat and ns.CombatCore then
         local key = ns.CombatCore.ContinueKey()
-        return key and ("press " .. key) or "use it again"
+        if key then
+            return "press " .. key
+        end
+        if ns.CombatCore.CanUseAgain(sequence.action) then
+            return "use it again"
+        end
     end
     return "after combat"
 end
