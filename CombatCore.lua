@@ -290,17 +290,26 @@ for i = 1, COUNT do
                 PICKS[n] = 0
             end
         else
-            running = running + 1
             local var = node.vars[v]
             if delay > 0 or QUEUED[i] or var.kind == "q" then
                 return lines, sent
             end
-            if slot then
-                PICKS[n] = v
-                DONE[n] = 1
-                sent = sent .. n .. ","
-                if var.payload ~= "" then
-                    lines = lines .. var.payload .. "\n"
+            if var.kind == "w" then
+                -- a picked "/wait n" is the pause before the next step, as in the sequence
+                gap = tonumber(var.payload)
+                if slot then
+                    PICKS[n] = v
+                    DONE[n] = 1
+                end
+            else
+                running = running + 1
+                if slot then
+                    PICKS[n] = v
+                    DONE[n] = 1
+                    sent = sent .. n .. ","
+                    if var.payload ~= "" then
+                        lines = lines .. var.payload .. "\n"
+                    end
                 end
             end
         end
@@ -327,7 +336,7 @@ for i = 1, COUNT do
                 local v = self:RunAttribute("_choose", n)
                 DONE[n] = 1
                 PICKS[n] = v
-                if v > 0 then
+                if v > 0 and node.vars[v].kind ~= "w" then
                     found = 1
                     sent = sent .. n .. ","
                     if node.vars[v].payload ~= "" then
@@ -339,7 +348,13 @@ for i = 1, COUNT do
             local delay = gap or 2
             gap = nil
             local v = self:RunAttribute("_choose", n)
-            if v > 0 then
+            if v > 0 and node.vars[v].kind == "w" then
+                gap = tonumber(node.vars[v].payload)
+                if slot and not DONE[n] then
+                    DONE[n] = 1
+                    PICKS[n] = v
+                end
+            elseif v > 0 then
                 if delay > 0 or QUEUED[i] or node.vars[v].kind == "q" then
                     return lines, sent
                 end
@@ -470,6 +485,15 @@ function Core.ContinueKey()
         return nil
     end
     local key = GetBindingKey("CHARADES_CONTINUE")
+    return key and (GetBindingText and GetBindingText(key, "KEY_") or key) or nil
+end
+
+-- The key that cancels the sequence in combat; nil when none
+function Core.CancelKey()
+    if not bound then
+        return nil
+    end
+    local key = GetBindingKey("CHARADES_CANCEL")
     return key and (GetBindingText and GetBindingText(key, "KEY_") or key) or nil
 end
 

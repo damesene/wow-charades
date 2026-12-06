@@ -127,9 +127,10 @@ local function Conditions(list, own)
         for inside in string.gmatch(conditions, "%[([^%]]*)%]") do
             table.insert(brackets, Bracket(inside, own))
         end
-        table.insert(out, table.concat(brackets))
+        -- cleaned one by one: the separator between the lists must stay
+        table.insert(out, Clean(table.concat(brackets)))
     end
-    return Clean(table.concat(out, Plan.LIST))
+    return table.concat(out, Plan.LIST)
 end
 
 local function PlainWait(variants)

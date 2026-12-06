@@ -1868,6 +1868,18 @@ function ns.CancelSequence()
     Changed()
 end
 
+-- The panel's Cancel button. In combat the secure runner, which follows the sequence, cannot
+-- hear of a click on it and would still send the chat to come at the Continue key: only the
+-- Cancel key stops both. Without that key the click stops what Lua runs.
+function ns.CancelSequenceByClick()
+    local key = sequence and sequence.run.combat and InCombatLockdown() and ns.CombatCore and ns.CombatCore.CancelKey()
+    if key then
+        ns.Print(string.format("in combat, press %s to cancel the action.", key))
+        return
+    end
+    ns.CancelSequence()
+end
+
 -- The game refused chat Charades sent directly (Channels.lua): its step waits for Continue at
 -- once, so the text is not lost. Looked at the next frame, as the game may report the block
 -- while the step still runs. Only while nothing after the step has run, and not while the secure

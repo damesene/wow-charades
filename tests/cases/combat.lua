@@ -44,8 +44,11 @@ ns.data.favorites = {
   "[drawn] /s Armed | /s Calm",
   "(/roar; Grr) | (/wave; Ahoy)",
   "/queue /dance",
+  "[exists] /queue [mod:shift] /s Both | /s Other",
+  "[exists] /wait 3 | Hello; /s After",
 }
-for i = 1, 7 do SetBinding("F" .. i, "CHARADES_FAV" .. i) end
+for i = 1, 8 do SetBinding("F" .. i, "CHARADES_FAV" .. i) end
+SetBinding("F11", "CHARADES_FAV9")
 SetBinding("F9", "CHARADES_CONTINUE"); SetBinding("F10", "CHARADES_CANCEL")
 ns.UpdateSecureKeys()
 GetSheathState = function() return 2 end
@@ -129,6 +132,12 @@ end
 check("combat: a random group is picked by the runner and followed", not mismatch and seen["/s Grr"] and seen["/s Ahoy"])
 press("Cancel")
 check("combat: Cancel ends the sequence", ns.GetSequence() == nil)
+-- the panel's Cancel button: the runner cannot hear of it, so it points at the Cancel key
+timers = {}
+press("Fav2")
+ns.CancelSequenceByClick()
+check("combat: the panel's Cancel asks for the Cancel key and stops nothing", ns.GetSequence() ~= nil and last():find("press F10", 1, true) ~= nil)
+press("Cancel")
 
 -- /queue: the press runs it through the macro
 before = #log
@@ -136,6 +145,32 @@ press("Fav7")
 check("combat: a queued step waits", macros(before) == "" and ns.GetSequence().steps[1].status == "ready")
 press("Continue")
 check("combat: Continue runs it", macros(before) == "/dance" and ns.GetSequence().done)
+-- two condition lists ("[a] /queue [b]"): both must hold, as out of combat
+gameState.exists = true
+before = #log
+press("Fav8")
+press("Continue")
+check("combat: with two condition lists one holding is not enough", macros(before) == "/s Other")
+mods.shift = true
+before = #log
+press("Fav8")
+press("Continue")
+check("combat: and both holding takes it", macros(before) == "/s Both")
+-- a step with chat or a pause: the pause picked is not said aloud, it is the pause before the next
+timers = {}
+before = #log
+press("Fav9")
+seq = ns.GetSequence()
+check("combat: a /wait picked among chat says nothing and holds the next chat", macros(before) == "" and seq.steps[1].text == "/s After")
+press("Continue")
+check("combat: and Continue sends the chat after it", macros(before) == "/s After" and seq.done)
+mods.shift = nil
+gameState.exists = nil
+timers = {}
+before = #log
+press("Fav9")
+check("combat: the chat picked instead goes with the press", macros(before) == "/s Hello")
+press("Cancel")
 
 -- after combat the keys go back; a sequence running when combat starts goes on with the runner
 combatEnd()
