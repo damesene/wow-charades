@@ -270,7 +270,7 @@ the enter button opens (gamepad).
 | Editing, Arrange in wheel, preview | After combat (as today) |
 | The panel's Cancel button | Says to press the Cancel key (the runner cannot hear of the click); without that key it stops only what Lua runs |
 | A `/queue` inside a `/queue` whose first step has nothing that holds | The inner `/queue` keeps the wait for the press to itself: when none of its steps holds either, the outer `/queue`'s next step goes without a press (the sequence would wait). Rare; the fix would merge the groups at the press |
-| Using a favorite again | Continues while a step needing a press is left, even during a pause before an emote (the runner has no clock; out of combat it restarts then) |
+| Using a favorite again | Continues while a step needing a press may still come, even during a pause before an emote, or after the sequence passed over a step whose condition has held since (the runner has no clock and hears of the sequence only through presses; out of combat it restarts then) |
 
 ## Phases
 

@@ -141,14 +141,40 @@ return 1
 ]=]
 
 -- The variant step n takes now (0: none may be taken): the decided one, else among those whose
--- conditions hold (else those without conditions) one at random
+-- conditions hold (else those without conditions) one at random. With "step" as the second
+-- argument, no pick: 1 when it may take a variant that is a step (not a "/wait"), else nil.
 local CHOOSE = [=[
-local n = ...
+local n, question = ...
+local node = PLAN.nodes[n]
 local picked = PICKS[n]
+if question then
+    local pool = newtable()
+    local count = 0
+    if picked then
+        count, pool[1] = 1, picked
+    else
+        for pass = 1, 2 do
+            if count == 0 then
+                for i = 1, node.count do
+                    local conds = node.vars[i].conds
+                    if (pass == 1 and conds ~= "" and self:RunAttribute("_holds", conds)) or (pass == 2 and conds == "") then
+                        count = count + 1
+                        pool[count] = i
+                    end
+                end
+            end
+        end
+    end
+    for k = 1, count do
+        if pool[k] > 0 and node.vars[pool[k]].kind ~= "w" then
+            return 1
+        end
+    end
+    return nil
+end
 if picked then
     return picked
 end
-local node = PLAN.nodes[n]
 if node.count == 1 and node.vars[1].conds == "" then
     return 1
 end
@@ -318,47 +344,60 @@ for j = i + 1, COUNT do
 end
 ]=]
 
+-- Leaf i after the steps that went with this press (START, CONTINUE), delay the pause before
+-- it. A step after a pause is decided when its turn comes, as in the sequence: a /queue step or
+-- one with nothing holding now stops the press here, and a /wait picked after a pause waits in
+-- PEND to be decided with the step after it, should that one go now. Returns false when the
+-- press stops; else the variant, 1 when it is no step, and the pause after it.
+local TURN = [=[
+local i, delay = ...
+local n = LEAVES[i]
+local node = PLAN.nodes[n]
+if QUEUED[i] and delay > 0 then
+    return false
+end
+local v = self:RunAttribute("_choose", n)
+if v == 0 and delay > 0 then
+    return false
+end
+local none = v == 0 or node.vars[v].kind == "w"
+if none and delay > 0 then
+    NPEND = NPEND + 1
+    PEND[NPEND], PENDV[NPEND] = i, v
+    return v, 1, tonumber(node.vars[v].payload)
+end
+if not none and (delay > 0 or QUEUED[i] or node.vars[v].kind == "q") then
+    return false
+end
+for k = 1, NPEND do
+    self:RunAttribute("_nostep", PEND[k], PENDV[k])
+end
+NPEND = 0
+if none then
+    local _, wait = self:RunAttribute("_nostep", i, v)
+    return v, 1, wait
+end
+return v, nil, nil
+]=]
+
 -- The press that starts the current plan: the steps that need a press before the first pause
 -- go with it. Returns the macro lines and the sent step ids.
 local START = [=[
 local lines, sent = "", ""
 local running, gap = 0, nil
--- Picked "/wait"s after a pause: decided with the step after them, should it go now
-local pend, pendv, npend = newtable(), newtable(), 0
+PEND, PENDV, NPEND = newtable(), newtable(), 0
 for i = 1, COUNT do
     if WAITS[i] then
         gap = WAITS[i]
     else
         local n = LEAVES[i]
         local node = PLAN.nodes[n]
-        local delay = gap or ((running == 0) and 0 or 2)
-        -- A step after a pause is decided when its turn comes, as in the sequence: a /queue
-        -- step or one with nothing holding now stops here
-        if QUEUED[i] and delay > 0 then
+        local v, none, wait = self:RunAttribute("_turn", i, gap or ((running == 0) and 0 or 2))
+        if not v then
             return lines, sent
         end
-        local v = self:RunAttribute("_choose", n)
-        if v == 0 and delay > 0 then
-            return lines, sent
-        end
-        local none = v == 0 or node.vars[v].kind == "w"
-        if none and delay > 0 then
-            npend = npend + 1
-            pend[npend], pendv[npend] = i, v
-            gap = tonumber(node.vars[v].payload)
-        elseif not none and (delay > 0 or QUEUED[i] or node.vars[v].kind == "q") then
-            return lines, sent
-        else
-            for k = 1, npend do
-                self:RunAttribute("_nostep", pend[k], pendv[k])
-            end
-            npend = 0
-            gap = nil
-        end
-        if none and delay == 0 then
-            local _, wait = self:RunAttribute("_nostep", i, v)
-            gap = wait
-        elseif not none then
+        gap = wait
+        if not none then
             running = running + 1
             if strfind(node.flags, "p", 1, true) then
                 PICKS[n] = v
@@ -379,7 +418,7 @@ return lines, sent
 local CONTINUE = [=[
 local lines, sent = "", ""
 local found, gap = nil, nil
-local pend, pendv, npend = newtable(), newtable(), 0
+PEND, PENDV, NPEND = newtable(), newtable(), 0
 for i = 1, COUNT do
     if WAITS[i] then
         gap = WAITS[i]
@@ -402,33 +441,13 @@ for i = 1, COUNT do
                 end
             end
         else
-            -- After the step found, as in START: a step after a pause is decided at its turn
-            local delay = gap or 2
-            gap = nil
-            if QUEUED[i] and delay > 0 then
+            -- After the step found, as in START
+            local v, none, wait = self:RunAttribute("_turn", i, gap or 2)
+            if not v then
                 return lines, sent
             end
-            local v = self:RunAttribute("_choose", n)
-            if v == 0 and delay > 0 then
-                return lines, sent
-            end
-            local none = v == 0 or node.vars[v].kind == "w"
-            if none and delay > 0 then
-                npend = npend + 1
-                pend[npend], pendv[npend] = i, v
-                gap = tonumber(node.vars[v].payload)
-            elseif not none and (delay > 0 or QUEUED[i] or node.vars[v].kind == "q") then
-                return lines, sent
-            else
-                for k = 1, npend do
-                    self:RunAttribute("_nostep", pend[k], pendv[k])
-                end
-                npend = 0
-            end
-            if none and delay == 0 then
-                local _, wait = self:RunAttribute("_nostep", i, v)
-                gap = wait
-            elseif not none and slot and not DONE[n] then
+            gap = wait
+            if not none and slot and not DONE[n] then
                 DONE[n] = 1
                 PICKS[n] = v
                 sent = sent .. n .. ","
@@ -449,7 +468,10 @@ if not CURRENT then
 end
 for i = 1, COUNT do
     local n = LEAVES[i]
-    if not WAITS[i] and not DONE[n] and (strfind(PLAN.nodes[n].flags, "p", 1, true) or QUEUED[i]) then
+    -- (one left to its turn counts only when it may be a step now: the sequence passes over
+    -- one with nothing holding, or a /wait, by itself, and the runner does not hear of it)
+    if not WAITS[i] and not DONE[n] and (strfind(PLAN.nodes[n].flags, "p", 1, true) or QUEUED[i])
+        and self:RunAttribute("_choose", n, "step") then
         return 1
     end
 end
@@ -515,7 +537,7 @@ control:SetAttribute("report", kind .. "\031" .. (CURRENT or "") .. "\031" .. pi
 
 Core.SNIPPETS = {
     _parse = PARSE, _mod = MOD, _holds = HOLDS, _choose = CHOOSE, _walk = WALK, _begin = BEGIN,
-    _restore = RESTORE, _start = START, _continue = CONTINUE, _remains = REMAINS, _passqueue = PASS_QUEUE, _nostep = NO_STEP,
+    _restore = RESTORE, _start = START, _continue = CONTINUE, _remains = REMAINS, _passqueue = PASS_QUEUE, _nostep = NO_STEP, _turn = TURN,
 }
 Core.CLICK = CLICK
 

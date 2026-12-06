@@ -259,6 +259,55 @@ press("Continue")
 check("combat: and after a Continue, the step after the next pause at its turn", macros(before) == "/s A\n/s B")
 press("Cancel")
 gameState.exists = nil
+-- a /wait after a pause at a Continue press is picked at its turn too
+favoriteTen("/bow; /s A; [exists] /wait 1 | /s X; /s C")
+before = #log
+press("Fav10")
+gameState.exists = true
+press("Continue")
+gameState.exists = nil
+fireTimer()
+press("Continue")
+check("combat: a /wait after a pause at a Continue is picked at its turn too", macros(before) == "/s A\n/s X")
+press("Cancel")
+-- a /wait after a pause that goes with the step after it is decided with it: nothing is left
+favoriteTen("/s A; /wait 1; [exists] /s X | /wait 0; /s C")
+before = #log
+press("Fav10")
+gameState.exists = true
+press("Fav10")
+check("combat: a /wait that went with the step after it leaves nothing for the next press", macros(before) == "/s A\n/s C\n/s A")
+press("Cancel")
+gameState.exists = nil
+favoriteTen("/bow; /s A; /wait 1; [exists] /s X | /wait 0; /s C")
+before = #log
+press("Fav10")
+press("Continue")
+gameState.exists = true
+press("Fav10")
+check("combat: and so at a Continue", macros(before) == "/s A\n/s C" and last() == "EMOTE:BOW")
+press("Cancel")
+gameState.exists = nil
+-- a step the sequence passed over at its turn (nothing held) is not waited for: the key starts anew
+favoriteTen("/s A; /wait 1; [exists] /s X; /dance")
+before = #log
+press("Fav10")
+while #timers > 0 do fireTimer() end
+press("Fav10")
+check("combat: a step passed over at its turn leaves the key to start the action anew", macros(before) == "/s A\n/s A")
+press("Cancel")
+-- a step of random variants, one of them a /wait, still counts as one to come
+favoriteTen("/s A; /wait 1; Hi | /wait 1")
+local counted = true
+for _ = 1, 20 do
+  timers = {}
+  press("Fav10")
+  before = #log
+  press("Fav10")
+  if macros(before):find("/s A", 1, true) then counted = false end
+  press("Cancel")
+end
+check("combat: a step that may still be chat counts as one to come, whatever is picked later", counted)
 
 -- combat starting while a /queue waits: a mark passed on before combat stays passed
 combatEnd()
