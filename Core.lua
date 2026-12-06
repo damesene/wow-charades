@@ -67,6 +67,7 @@ local SETTING_DEFAULTS = {
     gamepadHints = true, -- button hints under the gamepad wheel
     gamepadIndicator = "DOT", -- where the stick points in the gamepad wheel: a kind (GamepadIndicator.lua) or "OFF"
     gamepadBack = "PAD2", -- from a category's items back to the categories
+    gamepadPairsPace = 0.2, -- WoW Forever: how often the runner looks for pairs in combat, seconds (0 off, CombatPairs.lua)
 }
 
 function ns.DeepCopy(value)

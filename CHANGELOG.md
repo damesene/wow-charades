@@ -10,6 +10,8 @@
 
 - **The gamepad wheel in combat keeps only its own stick:** the other stick walks (or turns the camera) while you choose, as out of combat. Before, both sticks stopped in combat. `/charades gamepad twins` uses the same way out of combat, to try it.
 
+- **Gamepad pairs in combat in WoW Forever** (Charades makes them there, as the game does not act on its gamepad modifiers): in combat a pair works from a moment after you press the modifier's button (up to 0.2 s, and as long after you let it go), and neither button loses its own action (LT and RT still switch the action bars). Press the modifier first: in combat the other order does not open the wheel. *Pairs in combat* on the Gamepad page sets how often Charades looks: every 0.2 s (the game's own pace, by default), 0.1 s (to test: the game then checks the state of every addon and its action bars that often during the combat), or Off.
+
 ### Changed
 
 - **Continue only where the game needs a key press.** Party, raid, raid warning, instance (also `/bg`), guild and officer chat and whispers go out on their own (cut to the 255 bytes one message holds, as the chat box does) after their pause, in and out of combat; only say, yell, text emotes (`/e`, which the game protects since 12.1.7), numbered channels and secure commands (`/cast`, ...) still wait for Continue after a pause. Should the game block a chat type all the same, the text is not lost: it waits for Continue right away (unless a step after it ran already, or in combat while the Continue key follows the sequence), Charades says so once, and from then on that chat type waits for Continue. `/charades chattest <type>` tries a chat type without a key press and says whether it arrived (`/charades chattest reset` forgets what was blocked).

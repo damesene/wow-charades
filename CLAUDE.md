@@ -21,6 +21,7 @@ All files share the addon table `ns` (`local _, ns = ...`). The TOC order is the
 | `Panel.lua`, `MinimapMenu.lua` | The menu window; the minimap button's quick menu |
 | `Gamepad.lua` | The gamepad in the wheel: stick and buttons, keeping the sticks from the character and camera, the pure rules of what they pick and do |
 | `GamepadPairs.lua` | Gamepad pairs (a modifier's button held with another) made by Charades, where the game does not act on its gamepad modifiers (WoW Forever) |
+| `CombatPairs.lua` | Those pairs in combat: the runner looks at the gamepad at each tick of the state driver clock |
 | `GamepadHints.lua` | The button hints under the gamepad wheel: what they say (from the gamepad rules), where they go |
 | `GamepadIndicator.lua` | The gamepad wheel's direction indicator: its kinds (a new kind is one entry), where it goes |
 | `WheelRing.lua`, `Wheel.lua` | The ring style; the wheel itself, its layout and Arrange in wheel |
@@ -67,6 +68,7 @@ Plan, status and the decisions still open: `docs/combat-wheel-plan.md`. In comba
 - `tests/mock.lua` is more permissive than the game. Check any claim about secure code against the Blizzard UI source of both clients (`Blizzard_RestrictedAddOnEnvironment`, exported from the game; Gethe/wow-ui-source has retail); mocks of game behaviour follow that source (the hover driver, for example, hides a frame only after the cursor entered it).
 - Nothing reaches secure code from Lua in combat except key presses and clicks: a button on the panel cannot tell the runner anything (and a secure button on it would make the whole panel protected). The only clock is a state driver's 0.2 s pulse.
 - The runner and the Lua sequence decide the same things twice: the steps, pauses and variants (`Actions.lua` Expand against `CombatCore.lua` WALK, START, CONTINUE), the wheel's picks (`_point`, `_padpoint` against Wheel.lua and Gamepad.lua). A rule changed on one side changes on the other, with a test in `tests/cases/combat.lua` that both agree.
+- Gamepad pairs in WoW Forever are made twice: out of combat by `GamepadPairs.lua` (override bindings), in combat by `CombatPairs.lua` (the runner polls the gamepad at each state driver tick). A rule changed on one side changes on the other; `tests/cases/combat.lua` checks they bind alike. Every key the runner takes for a while is given back through `_ownkey` (CombatCore.lua), which reads "ownkeys" and marks the pairs' bookkeeping (`PBOUND`) as unknown.
 - A new field of the combat wheel's layout goes into `HEAD` in `CombatWheel.lua` and the table `Load` builds by those names.
 
 ## Releases

@@ -884,7 +884,8 @@ function G.Describe()
             table.insert(modifiers, G.ModifierTitle(modifier) .. " " .. (G.ModifierButton(modifier) or "none"))
         end
         Add("game's gamepad modifiers: " .. table.concat(modifiers, ", ")
-            .. (ns.Flavor() == "forever" and " (WoW Forever does not use them: Charades makes the pairs, not in combat)" or ""))
+            .. (ns.Flavor() == "forever" and " (WoW Forever does not use them: Charades makes the pairs; in combat "
+                .. (ns.CombatPairs.Pace() > 0 and ("every " .. ns.CombatPairs.Pace() .. " s") or "off") .. ")" or ""))
     end
     Add("stick: " .. G.Stick() .. ", dead zone " .. math.floor(G.DeadZone() * 100 + 0.5) .. " %")
     local chosen = ns.db and ns.db.gamepadEnter

@@ -523,7 +523,26 @@ end
 control:SetAttribute("report", kind .. "\031" .. (CURRENT or "") .. "\031" .. picks .. "\031" .. (sent or "") .. "\031" .. token)
 ]=]
 
+-- A key the runner took for a while (the open wheel, a gamepad pair) back to what it is bound to
+-- for the combat (a favorite, Continue, Cancel, the wheel: "ownkeys"), or to nothing (its own
+-- binding).
+-- What a gamepad pair bound to it (CombatPairs.lua's PBOUND) is then no longer known.
+local OWN_KEY = [=[
+local key = ...
+if PBOUND then
+    PBOUND[key] = "?"
+end
+local own = ";" .. (self:GetAttribute("ownkeys") or "")
+local at = strfind(own, ";" .. key .. "=", 1, true)
+if at then
+    self:SetBindingClick(true, key, self, strmatch(own, "^[^;]*", at + strlen(key) + 2))
+else
+    self:ClearBinding(key)
+end
+]=]
+
 Core.SNIPPETS = {
+    _ownkey = OWN_KEY,
     _parse = PARSE, _mod = MOD, _holds = HOLDS, _choose = CHOOSE, _walk = WALK, _begin = BEGIN,
     _restore = RESTORE, _start = START, _continue = CONTINUE, _remains = REMAINS, _passqueue = PASS_QUEUE, _nostep = NO_STEP, _turn = TURN,
 }
@@ -639,7 +658,8 @@ function Core.Load()
     runner:SetAttribute("stateserial", (runner:GetAttribute("stateserial") or 0) + 1)
     -- The keys: every favorite (so the runner knows each use), Continue and Cancel. Priority
     -- bindings, above the out-of-combat ones of Secure.lua.
-    -- "ownkeys" lists them, for the wheel to give back the keys it takes while open.
+    -- "ownkeys" lists them (the wheel adds its own), for giving back a key taken for a while: by the
+    -- open wheel, by a gamepad pair (CombatPairs.lua).
     ClearOverrideBindings(runner)
     local ownKeys = {}
     local function Bind(binding, button)

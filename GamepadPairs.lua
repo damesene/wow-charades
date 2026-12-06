@@ -6,8 +6,8 @@ local _, ns = ...
 -- only PADRTRIGGER. So a frame watches the gamepad's buttons (passing every one on), and while
 -- a modifier's button is held, the other button of each pair with it is bound to what the pair
 -- does (an override binding). When the modifier is let go the button does its own thing again.
--- Override bindings cannot change in combat: there the pairs do nothing, and the buttons keep
--- their own bindings. The other order works for the wheel only: RT held first (it already did
+-- Override bindings cannot change in combat: there the runner makes the pairs (CombatPairs.lua),
+-- with a short delay. The other order works for the wheel only: RT held first (it already did
 -- its own thing in the game), then Shift's button opens the wheel. RT is not switched over: its
 -- release must reach the binding that got its press, or the game would count it held for good.
 -- The wheel then hears of the release from the gamepad (Wheel.lua, pad.CheckRelease), without

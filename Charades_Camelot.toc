@@ -26,6 +26,7 @@ CombatWheel.lua
 Panel.lua
 Gamepad.lua
 GamepadPairs.lua
+CombatPairs.lua
 GamepadHints.lua
 GamepadIndicator.lua
 WheelRing.lua

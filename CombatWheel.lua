@@ -565,18 +565,12 @@ probe:Hide()
 self:GetFrameRef("wcatcher"):Hide()
 -- The keys the open wheel took: back to what the runner bound them to (a favorite or Continue
 -- on the gamepad's enter or back button), or to nothing
-local own = ";" .. (self:GetAttribute("ownkeys") or "")
 local taken = "ESCAPE=;"
 if MODE == "pad" and WHEEL then
     taken = taken .. WHEEL.padKeys
 end
 for key in gmatch(taken, "([^;=]+)=") do
-    local at = strfind(own, ";" .. key .. "=", 1, true)
-    if at then
-        self:SetBindingClick(true, key, self, strmatch(own, "^[^;]*", at + strlen(key) + 2))
-    else
-        self:ClearBinding(key)
-    end
+    self:RunAttribute("_ownkey", key)
 end
 self:SetAttribute("wstate", "closed")
 ]=]
@@ -647,11 +641,19 @@ return id
 ]=]
 
 -- The clock: the state driver sets "state-pulse" to 1 five times a second; setting it back to
--- 0 makes the next one a change again
+-- 0 makes the next one a change again. When the game's clock is made faster for the combat
+-- (CombatPairs.lua), only every "every"-th tick counts: resting and the hysteresis count ticks.
 local PULSE = [=[
 if newstate == 1 then
     self:SetAttribute("state-pulse", 0)
-    self:GetFrameRef("runner"):RunAttribute("_wtick")
+    if PEVERY ~= self:GetAttribute("everyserial") then
+        PEVERY, PTICKS = self:GetAttribute("everyserial"), 0
+    end
+    PTICKS = PTICKS + 1
+    if PTICKS >= (self:GetAttribute("every") or 1) then
+        PTICKS = 0
+        self:GetFrameRef("runner"):RunAttribute("_wtick")
+    end
 end
 ]=]
 
@@ -800,6 +802,17 @@ end
 local recent -- Recent as it was when combat started, while the secure wheel has it
 local keys = {} -- the wheel's keys bound to the runner: key -> button
 
+-- The wheel's tick at the game's own pace (0.2 s), should its clock be faster (CombatPairs.lua,
+-- or another addon): it comes at every n-th tick then. Before combat locks the attribute.
+function W.MatchGamePace()
+    if not pulse or InCombatLockdown() then
+        return
+    end
+    local pace = tonumber(SecureStateDriverManager and SecureStateDriverManager:GetAttribute("updatetime")) or 0.2
+    pulse:SetAttribute("every", math.max(1, math.floor(0.2 / math.max(pace, 0.01) + 0.5)))
+    pulse:SetAttribute("everyserial", (pulse:GetAttribute("everyserial") or 0) + 1)
+end
+
 -- Recent as the wheel shows it in combat; nil out of combat
 function W.Recent()
     return recent
@@ -914,10 +927,15 @@ local function Bind(runner)
         return
     end
     anchor:Show()
+    W.MatchGamePace()
     RegisterStateDriver(pulse, "pulse", "1")
+    -- (added to "ownkeys": a key the runner takes for a while, a gamepad pair's, comes back to it)
+    local own = { runner:GetAttribute("ownkeys") }
     for key, button in pairs(keys) do
         SetOverrideBindingClick(runner, true, key, runner:GetName(), button)
+        table.insert(own, key .. "=" .. button)
     end
+    runner:SetAttribute("ownkeys", table.concat(own, ";"))
     if W.taken then
         if W.taken.pad then
             for _, entry in ipairs(ns.Gamepad.WheelButtonKeys()) do

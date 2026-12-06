@@ -199,6 +199,7 @@ local function Handle(frame)
   function handle:SetBindingClick(priority, key, target, button)
     overrides[key] = { owner = frame, name = type(target) == "table" and target:GetName() or target, button = button }
   end
+  function handle:SetBinding(priority, key, action) overrides[key] = action and { owner = frame, command = action } or nil end
   function handle:ClearBinding(key) if overrides[key] and overrides[key].owner == frame then overrides[key] = nil end end
   function handle:IsShown() return frame.shown end
   function handle:RegisterAutoHide(ttl) autoHide[frame] = { x = rawget(frame, "acx"), y = rawget(frame, "acy"), state = "new" } end
@@ -244,6 +245,8 @@ end
 local stateDrivers = {}
 function RegisterStateDriver(frame, name, value) stateDrivers[frame] = stateDrivers[frame] or {}; stateDrivers[frame][name] = value end
 function UnregisterStateDriver(frame, name) if stateDrivers[frame] then stateDrivers[frame][name] = nil end end
+-- (its "updatetime" is the pace of the game's state drivers, 0.2 s unless an addon sets it)
+SecureStateDriverManager = CreateFrame("Frame", "SecureStateDriverManager")
 function stateDriverCount() local n = 0; for _, list in pairs(stateDrivers) do for _ in pairs(list) do n = n + 1 end end return n end
 function stateTick()
   for frame, list in pairs(stateDrivers) do
