@@ -36,7 +36,8 @@ check("sim: a group that does not close", sim("(/bow; Hi").warnings[1]:find("not
     and #sim("/s a \\) b").warnings == 0)
 check("sim: smileys and text in parentheses are fine", #sim("/s Hello :)").warnings == 0 and #sim("Sad :(").warnings == 0 and #sim("(waves)").warnings == 0
     and sim("Hi | (/bow; Hey").warnings[1]:find("not closed") ~= nil and sim("[combat] (/bow; (/wave; Hi)").warnings[1]:find("not closed") ~= nil)
-check("sim: empty chat after a pause still waits, as in the game", sim("/bow; /p").steps[2].waits == "chat after a pause")
+check("sim: empty chat after a pause still waits, as in the game", sim("/bow; /s").steps[2].waits == "chat after a pause")
+check("sim: party chat after a pause goes on its own", sim("/bow; /p Ready").steps[2].waits == nil)
 do
   local always = true
   for _ = 1, 15 do

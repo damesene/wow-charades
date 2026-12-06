@@ -44,7 +44,7 @@ end
 -- does not have (a misspelt name, a local used before its declaration). Game globals the mock
 -- leaves out are listed: a new one goes here, or into tests/mock.lua.
 local GAME_GLOBALS_NOT_MOCKED = {
-  "CANCEL", "C_AddOns", "C_Item", "ChatTypeInfo", "GetBuildInfo", "GetFileIDFromPath", "GetLooseMacroIcons",
+  "CANCEL", "C_AddOns", "C_Item", "ChatEdit_GetLastTellTarget", "ChatTypeInfo", "GetBuildInfo", "GetFileIDFromPath", "GetLooseMacroIcons",
   "GetLooseMacroItemIcons", "GetMacroItemIcons", "GetSheathState", "HideUIPanel", "InterfaceOptionsFrame",
   "IsEquippedItem", "IsLeftAltKeyDown", "IsLeftControlKeyDown", "IsLeftShiftKeyDown", "IsMetaKeyDown",
   "IsModifiedClick", "IsRightAltKeyDown", "IsRightControlKeyDown", "IsRightShiftKeyDown", "PlaySound", "SOUNDKIT",

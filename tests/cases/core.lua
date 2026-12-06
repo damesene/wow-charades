@@ -15,10 +15,10 @@ check("plain text macro", ns.SecureMacroFor("Ahoj všichni") == "/s Ahoj všichn
 check("custom emote macro", ns.SecureMacroFor("/e mává") == "/e mává")
 check("yell macro", ns.SecureMacroFor("/Y Pozor!") == "/Y Pozor!")
 check("secure command macro", ns.SecureMacroFor("/cast Fireball") == "/cast Fireball")
-check("party, guild, whisper and channels go through the macro too",
-  ns.SecureMacroFor("/p Ready") == "/p Ready" and ns.SecureMacroFor("/G hi") == "/G hi"
-  and ns.SecureMacroFor("/w Ondra hi") == "/w Ondra hi" and ns.SecureMacroFor("/2 LFG") == "/2 LFG"
-  and ns.SecureMacroFor("/rw Pull!") == "/rw Pull!")
+check("numbered channels go through the macro, as say and yell", ns.SecureMacroFor("/2 LFG") == "/2 LFG")
+check("party, guild, whispers and raid warnings need no macro (no key press needed)",
+  ns.SecureMacroFor("/p Ready") == nil and ns.SecureMacroFor("/G hi") == nil
+  and ns.SecureMacroFor("/w Ondra hi") == nil and ns.SecureMacroFor("/rw Pull!") == nil)
 check("an empty chat command is skipped", ns.SecureMacroFor("/p") == nil)
 check("other commands still run directly", ns.SecureMacroFor("/someaddon go") == nil and ns.SecureMacroFor("/22 x") == nil)
 check("emotes need no macro", ns.SecureMacroFor("/roar; /wait 2; /dance") == nil)

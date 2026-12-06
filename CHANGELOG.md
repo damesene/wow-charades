@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Continue only where the game needs a key press.** Party, raid, raid warning, instance, battleground, guild and officer chat and whispers go out on their own after their pause, in and out of combat; only say, yell, text emotes (`/e`, which the game protects since 12.1.7), numbered channels and secure commands (`/cast`, ...) still wait for Continue after a pause. Should the game block a chat type all the same, Charades says so once and from then on lets it wait for Continue. `/charades chattest <type>` tries a chat type without a key press and says whether it arrived (`/charades chattest reset` forgets what was blocked).
+
 ## 1.6.0
 
 ### New
