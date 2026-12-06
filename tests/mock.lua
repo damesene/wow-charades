@@ -109,9 +109,69 @@ local function runMacro(text)
     if cmd == "/charadessent" then SlashCmdList.CHARADESSENT(rest) else table.insert(log, "MACRO:" .. line) end
   end
 end
+-- WoW's strsplit: every piece, empty ones too
+function strsplit(sep, text)
+  local pieces, start = {}, 1
+  while true do
+    local at = text:find(sep, start, true)
+    if not at then table.insert(pieces, text:sub(start)); break end
+    table.insert(pieces, text:sub(start, at - 1))
+    start = at + #sep
+  end
+  return unpack(pieces)
+end
+-- The restricted environment of secure snippets, as far as Charades uses it. The game refuses
+-- a snippet with the word "function" or a brace in it; so does this. A frame's snippets share
+-- one environment; "self" is a handle with the methods snippets have.
+local function Restricted(frame)
+  local env = rawget(frame, "renv")
+  if env then return env end
+  local base = {
+    newtable = function(...) return { ... } end, pairs = pairs, ipairs = ipairs, tinsert = table.insert,
+    gmatch = string.gmatch, strsub = string.sub, strfind = string.find, strmatch = string.match, strsplit = strsplit,
+    tonumber = tonumber, tostring = tostring, random = math.random, floor = math.floor,
+  }
+  env = setmetatable({}, { __index = function(_, k)
+    if base[k] ~= nil then return base[k] end
+    -- the game's functions snippets may call, looked up when called (the cases change them)
+    if k == "SecureCmdOptionParse" or k:match("^Is%a*KeyDown$") or k == "IsModifiedClick" then
+      return function(...) local fn = _G[k]; if fn then return fn(...) end end
+    end
+  end })
+  rawset(frame, "renv", env)
+  return env
+end
+function compileSnippet(body, signature)
+  assert(not body:find("function"), "a snippet may not contain the word function")
+  assert(not body:find("[{}]"), "a snippet may not contain braces")
+  local chunk = assert(loadstring("return function(" .. signature .. ") " .. body .. "\nend"))
+  return chunk()
+end
+local function Handle(frame)
+  local handle = rawget(frame, "rhandle")
+  if handle then return handle end
+  handle = {}
+  function handle:SetAttribute(k, v) frame:SetAttribute(k, v) end
+  function handle:GetAttribute(k) return frame:GetAttribute(k) end
+  function handle:RunAttribute(name, ...)
+    local fn = compileSnippet(frame:GetAttribute(name), "self, ...")
+    setfenv(fn, Restricted(frame))
+    return fn(handle, ...)
+  end
+  function handle:CallMethod(name, ...) return frame[name](frame, ...) end
+  rawset(frame, "rhandle", handle)
+  return handle
+end
+SecureHandlerWrapScript = function(frame, script, header, preBody)
+  assert(script == "OnClick")
+  local fn = compileSnippet(preBody, "self, button, down")
+  setfenv(fn, Restricted(header))
+  rawset(frame, "wrapClick", function(button, down) return fn(Handle(header), button, down) end)
+end
 -- One half of a key press: down (press) or up (release)
 function secureHalf(b, button, down)
   if b.scripts.PreClick then b.scripts.PreClick(b, button, down) end
+  if rawget(b, "wrapClick") then b.wrapClick(button, down) end
   local attrs = rawget(b, "attrs") or {}
   if attrs.type == "macro" then runMacro(attrs.macrotext) end
   if b.scripts.PostClick then b.scripts.PostClick(b, button, down) end
@@ -119,6 +179,7 @@ end
 function secureClick(b, button, skipMacro)
   for _, down in ipairs({ true, false }) do
     if b.scripts.PreClick then b.scripts.PreClick(b, button, down) end
+    if rawget(b, "wrapClick") then b.wrapClick(button, down) end
     local attrs = rawget(b, "attrs") or {}
     if attrs.type == "macro" and not skipMacro then runMacro(attrs.macrotext) end
     if b.scripts.PostClick then b.scripts.PostClick(b, button, down) end

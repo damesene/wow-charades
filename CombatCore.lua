@@ -1,0 +1,589 @@
+local _, ns = ...
+
+-- The secure runner: favorites and Continue in combat.
+--
+-- Out of combat a press on a secure button decides in Lua what it sends (Secure.lua). In combat
+-- Lua may not change a secure button any more, so the favorite keys, Continue and Cancel point
+-- at this button instead, set up while it still may be: its restricted snippets (code the game
+-- runs securely in combat too) decide from the combat plans (CombatPlan.lua) what a press sends
+-- and write that into the button's macro before the same press runs it. The pattern is GSE's
+-- (one step per press); ConsolePort's rings decide in snippets the same way.
+--
+-- After each press the runner leaves a report (attribute "report"); the button's PostClick reads
+-- it and the sequence follows (Actions.lua: ns.StartCombatRun, ns.FollowCombatContinue), so the
+-- sequence panel shows what the runner did. Emotes, chat that needs no press and the pauses
+-- stay with the sequence, as out of combat.
+--
+-- Restricted snippets may not contain the word "function" nor braces, and they cannot return
+-- tables: the runner keeps its state in its environment (upper-case names) and its helpers are
+-- snippets in attributes, called with RunAttribute.
+
+local Core = {}
+ns.CombatCore = Core
+
+local RUNNER = "CharadesCombatRunner"
+local MARKER = "/charadessent"
+
+-- The helpers --------------------------------------------------------------------------------
+
+-- Reads a plan (attribute "plan<id>") into PLANS[id]: PLANS[id].top, .nodes[n] with .flags,
+-- .count and .vars[i] (.kind, .conds, .payload)
+local PARSE = [=[
+local id = ...
+local text = self:GetAttribute("plan" .. id)
+if not text then
+    return
+end
+local plan = newtable()
+plan.nodes = newtable()
+local index = 0
+for record in gmatch(text .. "\030", "([^\030]*)\030") do
+    if index == 0 then
+        plan.top = record
+    else
+        local node = newtable()
+        node.vars = newtable()
+        node.count = 0
+        local field = 0
+        for part in gmatch(record .. "\031", "([^\031]*)\031") do
+            if field == 0 then
+                node.flags = part
+            else
+                local var = newtable()
+                local kind, conds, payload = strsplit("\029", part)
+                var.kind = kind or "t"
+                var.conds = conds or ""
+                var.payload = payload or ""
+                node.count = node.count + 1
+                node.vars[node.count] = var
+            end
+            field = field + 1
+        end
+        plan.nodes[index] = node
+    end
+    index = index + 1
+end
+PLANS[id] = plan
+]=]
+
+-- Whether a modifier option list holds ("shift/alt+ctrl/@SELFCAST"): 1 or nil. The keys are the
+-- ones held when the action started (MODS); a name the game knows is asked now, as macros do.
+local MOD = [=[
+local options = ...
+for option in gmatch(options, "[^/]+") do
+    if strsub(option, 1, 1) == "@" then
+        if IsModifiedClick(strsub(option, 2)) then
+            return 1
+        end
+    else
+        local all = 1
+        for key in gmatch(option, "[^+]+") do
+            if not MODS[key] then
+                all = nil
+            end
+        end
+        if all then
+            return 1
+        end
+    end
+end
+return nil
+]=]
+
+-- Whether a variant's conditions hold: 1 or nil. Each list must hold; a list holds when one of
+-- its brackets does; Charades' own conditions come from attributes, modifiers from MODS, the
+-- rest is asked of the game.
+local HOLDS = [=[
+local conds = ...
+if not conds or conds == "" then
+    return 1
+end
+for list in gmatch(conds .. "\028", "([^\028]*)\028") do
+    local any = nil
+    for inside in gmatch(list, "%[([^%]]*)%]") do
+        if not any then
+            local ok, others = 1, ""
+            for term in gmatch(inside .. ",", "([^,]*),") do
+                if ok and term ~= "" then
+                    local negate = strsub(term, 1, 1) == "!"
+                    local body = negate and strsub(term, 2) or term
+                    local mark = strsub(body, 1, 1)
+                    local value = nil
+                    if mark == "$" then
+                        value = self:GetAttribute("own" .. strsub(body, 2)) == "1"
+                    elseif mark == "%" then
+                        value = self:RunAttribute("_mod", strsub(body, 2)) == 1
+                    end
+                    if value == nil then
+                        if others == "" then
+                            others = term
+                        else
+                            others = others .. "," .. term
+                        end
+                    elseif value == negate then
+                        ok = nil
+                    end
+                end
+            end
+            if ok and others ~= "" then
+                ok = SecureCmdOptionParse("[" .. others .. "] 1") == "1"
+            end
+            if ok then
+                any = 1
+            end
+        end
+    end
+    if not any then
+        return nil
+    end
+end
+return 1
+]=]
+
+-- The variant step n takes now (0: none may be taken): the decided one, else among those whose
+-- conditions hold (else those without conditions) one at random
+local CHOOSE = [=[
+local n = ...
+local picked = PICKS[n]
+if picked then
+    return picked
+end
+local node = PLAN.nodes[n]
+if node.count == 1 and node.vars[1].conds == "" then
+    return 1
+end
+local matched, fallback = newtable(), newtable()
+local matchedCount, fallbackCount = 0, 0
+for i = 1, node.count do
+    local conds = node.vars[i].conds
+    if conds == "" then
+        fallbackCount = fallbackCount + 1
+        fallback[fallbackCount] = i
+    elseif self:RunAttribute("_holds", conds) then
+        matchedCount = matchedCount + 1
+        matched[matchedCount] = i
+    end
+end
+if matchedCount > 0 then
+    return matched[random(matchedCount)]
+end
+if fallbackCount > 0 then
+    return fallback[random(fallbackCount)]
+end
+return 0
+]=]
+
+-- Lays the steps of a list ("1,2,3") out in order into LEAVES (step ids), WAITS (seconds of a
+-- plain wait) and QUEUED; a step with groups is decided now and its group laid out in its
+-- place. QUEUE_OPEN: a queued group's first step is still to come (it waits for a press).
+local WALK = [=[
+local ids = ...
+for text in gmatch(ids, "%d+") do
+    local n = tonumber(text)
+    local node = PLAN.nodes[n]
+    local wait = strmatch(node.flags, "w([%d%.]+)")
+    if wait then
+        COUNT = COUNT + 1
+        LEAVES[COUNT] = n
+        WAITS[COUNT] = tonumber(wait)
+    else
+        local mine = nil
+        if strfind(node.flags, "q", 1, true) and not QUEUE_OPEN then
+            QUEUE_OPEN = 1
+            mine = 1
+        end
+        local v = 0
+        if strfind(node.flags, "s", 1, true) then
+            v = self:RunAttribute("_choose", n)
+            PICKS[n] = v
+        end
+        if v > 0 and node.vars[v].kind == "g" then
+            self:RunAttribute("_walk", node.vars[v].payload)
+        else
+            COUNT = COUNT + 1
+            LEAVES[COUNT] = n
+            QUEUED[COUNT] = QUEUE_OPEN
+            QUEUE_OPEN = nil
+        end
+        if mine then
+            QUEUE_OPEN = nil
+        end
+    end
+end
+]=]
+
+-- A new use of plan id: decisions, sent steps and modifier keys start afresh
+local BEGIN = [=[
+local id = ...
+if PLANS_SERIAL ~= self:GetAttribute("planserial") then
+    PLANS = newtable()
+    PLANS_SERIAL = self:GetAttribute("planserial")
+end
+if not PLANS[id] then
+    self:RunAttribute("_parse", id)
+end
+PLAN = PLANS[id]
+if not PLAN then
+    CURRENT = nil
+    return
+end
+CURRENT = id
+PICKS, DONE, MODS = newtable(), newtable(), newtable()
+LEAVES, WAITS, QUEUED = newtable(), newtable(), newtable()
+COUNT, QUEUE_OPEN = 0, nil
+MODS.shift = IsShiftKeyDown()
+MODS.ctrl = IsControlKeyDown()
+MODS.alt = IsAltKeyDown()
+MODS.lshift = IsLeftShiftKeyDown()
+MODS.rshift = IsRightShiftKeyDown()
+MODS.lctrl = IsLeftControlKeyDown()
+MODS.rctrl = IsRightControlKeyDown()
+MODS.lalt = IsLeftAltKeyDown()
+MODS.ralt = IsRightAltKeyDown()
+]=]
+
+-- Combat started while a sequence ran: go on from where it is (attributes set by Lua then)
+local RESTORE = [=[
+STATE_SERIAL = self:GetAttribute("stateserial")
+CURRENT = nil
+local id = self:GetAttribute("current")
+if not id then
+    return
+end
+self:RunAttribute("_begin", id)
+if not CURRENT then
+    return
+end
+for key in gmatch(self:GetAttribute("currentmods") or "", "[^,]+") do
+    MODS[key] = 1
+end
+for n, v in gmatch(self:GetAttribute("currentpicks") or "", "(%d+):(%d+)") do
+    PICKS[tonumber(n)] = tonumber(v)
+end
+for n in gmatch(self:GetAttribute("currentdone") or "", "%d+") do
+    DONE[tonumber(n)] = 1
+end
+COUNT = 0
+self:RunAttribute("_walk", PLAN.top)
+]=]
+
+-- The press that starts the current plan: the steps that need a press before the first pause
+-- go with it. Returns the macro lines and the sent step ids.
+local START = [=[
+local lines, sent = "", ""
+local running, gap = 0, nil
+for i = 1, COUNT do
+    if WAITS[i] then
+        gap = WAITS[i]
+    else
+        local n = LEAVES[i]
+        local node = PLAN.nodes[n]
+        local slot = strfind(node.flags, "p", 1, true) or QUEUED[i]
+        local v = self:RunAttribute("_choose", n)
+        local delay = gap or ((running == 0) and 0 or 2)
+        gap = nil
+        if v == 0 then
+            if slot then
+                DONE[n] = 1
+                PICKS[n] = 0
+            end
+        else
+            running = running + 1
+            local var = node.vars[v]
+            if delay > 0 or QUEUED[i] or var.kind == "q" then
+                return lines, sent
+            end
+            if slot then
+                PICKS[n] = v
+                DONE[n] = 1
+                sent = sent .. n .. ","
+                if var.payload ~= "" then
+                    lines = lines .. var.payload .. "\n"
+                end
+            end
+        end
+    end
+end
+return lines, sent
+]=]
+
+-- Continue: the next step that needs a press and was not sent (those whose conditions do not
+-- hold now are passed over), and with it the ones after it without a pause between
+local CONTINUE = [=[
+local lines, sent = "", ""
+local found, gap = nil, nil
+for i = 1, COUNT do
+    if WAITS[i] then
+        gap = WAITS[i]
+    else
+        local n = LEAVES[i]
+        local node = PLAN.nodes[n]
+        local slot = strfind(node.flags, "p", 1, true) or QUEUED[i]
+        if not found then
+            gap = nil
+            if slot and not DONE[n] then
+                local v = self:RunAttribute("_choose", n)
+                DONE[n] = 1
+                PICKS[n] = v
+                if v > 0 then
+                    found = 1
+                    sent = sent .. n .. ","
+                    if node.vars[v].payload ~= "" then
+                        lines = lines .. node.vars[v].payload .. "\n"
+                    end
+                end
+            end
+        else
+            local delay = gap or 2
+            gap = nil
+            local v = self:RunAttribute("_choose", n)
+            if v > 0 then
+                if delay > 0 or QUEUED[i] or node.vars[v].kind == "q" then
+                    return lines, sent
+                end
+                if slot and not DONE[n] then
+                    DONE[n] = 1
+                    PICKS[n] = v
+                    sent = sent .. n .. ","
+                    if node.vars[v].payload ~= "" then
+                        lines = lines .. node.vars[v].payload .. "\n"
+                    end
+                end
+            elseif slot and not DONE[n] then
+                DONE[n] = 1
+                PICKS[n] = 0
+            end
+        end
+    end
+end
+return lines, sent
+]=]
+
+-- 1 when the current plan still has a step that needs a press and was not sent
+local REMAINS = [=[
+if not CURRENT then
+    return nil
+end
+for i = 1, COUNT do
+    local n = LEAVES[i]
+    if not WAITS[i] and not DONE[n] and (strfind(PLAN.nodes[n].flags, "p", 1, true) or QUEUED[i]) then
+        return 1
+    end
+end
+return nil
+]=]
+
+-- The press itself (wrapped round the button's OnClick, before it runs the macro). Acts on the
+-- release, as the out-of-combat buttons do; the press only clears the macro.
+local CLICK = [=[
+self:SetAttribute("type", nil)
+self:SetAttribute("typerelease", nil)
+self:SetAttribute("macrotext", nil)
+if down then
+    return
+end
+if STATE_SERIAL ~= self:GetAttribute("stateserial") then
+    self:RunAttribute("_restore")
+end
+-- "N": Continue with nothing for the runner; "-": nothing at all
+local kind, lines, sent = (button == "Continue") and "N" or "-", "", ""
+local fav = strmatch(button or "", "^Fav(%d+)$")
+local id = fav and self:GetAttribute("fav" .. fav)
+if button == "Cancel" then
+    CURRENT = nil
+    kind = "X"
+elseif button == "Continue" or (id and id == CURRENT and self:RunAttribute("_remains")) then
+    if CURRENT then
+        kind = "C"
+        lines, sent = self:RunAttribute("_continue")
+    end
+elseif id then
+    self:RunAttribute("_begin", id)
+    if CURRENT then
+        kind = "S"
+        COUNT = 0
+        self:RunAttribute("_walk", PLAN.top)
+        lines, sent = self:RunAttribute("_start")
+    end
+end
+TOKEN = (TOKEN or 0) + 1
+local token = "c" .. TOKEN
+if lines ~= "" then
+    self:SetAttribute("type", "macro")
+    self:SetAttribute("typerelease", "macro")
+    self:SetAttribute("macrotext", lines .. "]=] .. MARKER .. [=[ " .. token)
+end
+local picks = ""
+if PICKS and CURRENT then
+    for n, v in pairs(PICKS) do
+        picks = picks .. n .. ":" .. v .. ","
+    end
+end
+self:SetAttribute("report", kind .. "\031" .. (CURRENT or "") .. "\031" .. picks .. "\031" .. (sent or "") .. "\031" .. token)
+]=]
+
+Core.SNIPPETS = {
+    _parse = PARSE, _mod = MOD, _holds = HOLDS, _choose = CHOOSE, _walk = WALK, _begin = BEGIN,
+    _restore = RESTORE, _start = START, _continue = CONTINUE, _remains = REMAINS,
+}
+Core.CLICK = CLICK
+
+-- Loading before combat ----------------------------------------------------------------------
+
+local runner
+local actionsById = {} -- plan id -> action, as loaded for this combat
+local lastToken -- the report last followed
+local bound = false
+
+local function KeysOf(binding)
+    local keys = {}
+    for _, key in ipairs({ GetBindingKey(binding) }) do
+        table.insert(keys, key)
+    end
+    return keys
+end
+
+-- The key that continues the sequence in combat, for the sequence panel; nil when none
+function Core.ContinueKey()
+    if not bound then
+        return nil
+    end
+    local key = GetBindingKey("CHARADES_CONTINUE")
+    return key and (GetBindingText and GetBindingText(key, "KEY_") or key) or nil
+end
+
+-- Loads the plans of the favorites and of the running sequence, the values of Charades' own
+-- conditions and where the running sequence is, then points the keys at the runner. Runs when
+-- combat starts, the last moment Lua may do this.
+function Core.Load()
+    if not runner or not ns.data or InCombatLockdown() then
+        return
+    end
+    local own = {}
+    local ids = {}
+    actionsById = {}
+    local function Add(action)
+        if type(action) ~= "string" or action == "" then
+            return nil
+        end
+        if not ids[action] then
+            table.insert(actionsById, action)
+            ids[action] = #actionsById
+            runner:SetAttribute("plan" .. #actionsById, ns.CombatPlan.Compile(action, own))
+        end
+        return ids[action]
+    end
+    for index = 1, ns.FAVORITE_BINDINGS do
+        runner:SetAttribute("fav" .. index, Add(ns.data.favorites[index]))
+    end
+    local action, run, behind = ns.SequenceForCombat()
+    local current = action and Add(action)
+    for index, value in ipairs(ns.CombatPlan.OwnValues(own)) do
+        runner:SetAttribute("own" .. index, value)
+    end
+    runner:SetAttribute("planserial", (runner:GetAttribute("planserial") or 0) + 1)
+    -- Where the running sequence is (the runner reads it at its next press)
+    local picks, done, mods = "", "", {}
+    if current then
+        picks, done = ns.CombatPlan.Describe(run.tree, run.decided, behind)
+        for key, held in pairs(run.mods or {}) do
+            if held == true then
+                table.insert(mods, key)
+            end
+        end
+    end
+    runner:SetAttribute("current", current)
+    runner:SetAttribute("currentpicks", picks)
+    runner:SetAttribute("currentdone", done)
+    runner:SetAttribute("currentmods", table.concat(mods, ","))
+    runner:SetAttribute("stateserial", (runner:GetAttribute("stateserial") or 0) + 1)
+    -- The keys: every favorite (so the runner knows each use), Continue and Cancel. Priority
+    -- bindings, above the out-of-combat ones of Secure.lua.
+    ClearOverrideBindings(runner)
+    for index = 1, ns.FAVORITE_BINDINGS do
+        if ns.data.favorites[index] then
+            for _, key in ipairs(KeysOf("CHARADES_FAV" .. index)) do
+                SetOverrideBindingClick(runner, true, key, RUNNER, "Fav" .. index)
+            end
+        end
+    end
+    for _, key in ipairs(KeysOf("CHARADES_CONTINUE")) do
+        SetOverrideBindingClick(runner, true, key, RUNNER, "Continue")
+    end
+    for _, key in ipairs(KeysOf("CHARADES_CANCEL")) do
+        SetOverrideBindingClick(runner, true, key, RUNNER, "Cancel")
+    end
+    bound = true
+end
+
+-- After combat the keys go back to Secure.lua's buttons and their normal bindings
+function Core.Unload()
+    if not runner or InCombatLockdown() then
+        return
+    end
+    ClearOverrideBindings(runner)
+    bound = false
+end
+
+-- After a press: the sequence follows the runner's report
+local function Follow(self)
+    local report = self:GetAttribute("report")
+    local kind, id, decided, sentIds, token = ns.CombatPlan.ReadReport(report)
+    if not token or token == lastToken then
+        return
+    end
+    lastToken = token
+    local action = id and actionsById[id]
+    local macroRan = not next(sentIds) or ns.SentMarker() == token
+    if not macroRan then
+        ns.Print("the game did not run the step (chat text or a command).")
+    end
+    if kind == "X" then
+        ns.CancelSequence()
+    elseif kind == "S" and action then
+        local run = ns.NewRun(action)
+        local byStep, sent = ns.CombatPlan.ByStep(run.tree, decided, sentIds)
+        run.decided = byStep
+        ns.StartCombatRun(action, run, sent)
+    elseif kind == "C" and action then
+        local sequence = ns.GetSequence()
+        if sequence and sequence.action == action and sequence.run.combat then
+            local byStep, sent = ns.CombatPlan.ByStep(sequence.run.tree, decided, sentIds)
+            ns.FollowCombatContinue(action, byStep, sent)
+        elseif not next(sentIds) then
+            -- The sequence is not the runner's (started from the menu in combat): Continue as
+            -- without the runner
+            ns.ContinueSequence(false)
+        end
+    elseif kind == "N" then
+        -- Nothing for the runner (Continue without a sequence it knows): Continue as without it
+        ns.ContinueSequence(false)
+    end
+end
+
+local function Create()
+    if runner or InCombatLockdown() or not SecureHandlerWrapScript then
+        return
+    end
+    runner = CreateFrame("Button", RUNNER, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
+    runner:RegisterForClicks("AnyUp", "AnyDown")
+    runner:SetAttribute("useOnKeyDown", false)
+    for name, body in pairs(Core.SNIPPETS) do
+        runner:SetAttribute(name, body)
+    end
+    SecureHandlerWrapScript(runner, "OnClick", runner, CLICK)
+    runner:SetScript("PostClick", function(self, _, down)
+        if not down then
+            Follow(self)
+        end
+    end)
+    runner:Hide()
+end
+
+Create()
+ns.OnCombatStart(Core.Load)
+ns.OnCombatEnd(function()
+    -- (a /reload in combat could not create it)
+    Create()
+    Core.Unload()
+end)

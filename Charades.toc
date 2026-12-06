@@ -19,7 +19,9 @@ Icons.lua
 Shortcuts.lua
 Channels.lua
 Actions.lua
+CombatPlan.lua
 Secure.lua
+CombatCore.lua
 Panel.lua
 Gamepad.lua
 GamepadPairs.lua
