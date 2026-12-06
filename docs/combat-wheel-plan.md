@@ -259,8 +259,12 @@ the enter button opens (gamepad).
 | Macro conditions | Work, evaluated at the press as out of combat |
 | Random variants | Work, picked live |
 | Charades' own conditions (`[drawn]`, `[item:]`) | Frozen at the start of combat |
-| Opening a category by resting | Works if the pulse is regular; otherwise hover (mouse) or enter (gamepad) opens |
+| Opening a category (mouse) | On pointing, at the next look (five a second); in the ring under the open arc only after resting |
+| Picking (gamepad) | At the press, exactly at the middle between two places (no hysteresis) |
+| Wheel open when combat starts | Mouse: goes on in combat; gamepad: closes |
+| Recent in the wheel | As it was when combat started |
 | Gamepad sticks | The wheel keeps its stick, the other one works |
+| Gamepad pairs made by Charades (Forever) | Do nothing (the plain button keeps its binding); see Decisions |
 | Shortcuts | As today: unprotected windows open, protected ones say so |
 | Menu window, quick menu | Protected steps after combat (as today) |
 | Editing, Arrange in wheel, preview | After combat (as today) |
@@ -359,6 +363,12 @@ combat"). CHANGELOG, What's new notes with the restrictions, a short README sect
 - Replace today's out-of-combat stick blocking by ConsolePort's method once it works in combat
   (one mechanism), or keep both?
 - Menu window in combat: leave as today, or a secure button per row later?
+- Gamepad pairs (Forever) in combat: the runner could take the plain button (RT) and ask the
+  gamepad whether the modifier's button is held, but RT would lose its own binding in combat.
+  Worth it only for a button with no binding of its own.
+- A sequence cancelled with the panel's button in combat: the runner cannot hear of it; using
+  the same favorite again continues it. Fixing it needs the panel's button as a secure button
+  placed before combat.
 
 ## Other addons looked at
 
