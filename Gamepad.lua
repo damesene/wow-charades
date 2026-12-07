@@ -469,33 +469,13 @@ end
 
 -- Frames -----------------------------------------------------------------------------------
 
-local blocker -- takes the stick events (out of combat)
 local buttons -- in combat: takes the gamepad buttons while the wheel is open
-local dispatcher, swallow -- in combat: the sticks by their twins (see Twins below)
+local dispatcher, swallow -- the wheel's stick kept by its twins (see Twins below)
 local reading = false -- the wheel is open and reads the stick
 local holdUntil -- after the wheel closed: take the sticks until then, or until the stick rests
 local stickX, stickY, stickLength = 0, 0, 0
 local onButton -- the wheel's handler: onButton("enter" | "back" | "release")
 local CombatButtonDown, CombatButtonUp
-
--- Whether the blocker passes the event it is handling on to the game. Decided per event:
--- sticks are kept (from the character and camera), buttons go on to their bindings (the wheel
--- button's release, enter, back). The flag cannot change in combat: there it stays at "keep",
--- and the buttons frame takes the buttons instead.
-local function PassOn(frame, pass)
-    if not InCombatLockdown() then
-        frame:SetPropagateKeyboardInput(pass)
-    end
-end
-
--- Whether the frame keeps a stick's events from the game: the wheel's stick and the game's own
--- names for what it does (Camera and Look follow the right stick and the gyro, Movement the
--- left one); the other stick, and the rest, go on
-local KEPT_WITH = { Right = { Right = true, Camera = true, Look = true }, Left = { Left = true, Movement = true } }
-function G.KeepsStick(stick, wheelStick)
-    local kept = KEPT_WITH[wheelStick] or KEPT_WITH.Right
-    return kept[stick] == true
-end
 
 -- The wheel's stick moved: where it points; after the wheel closed, a stick back at rest frees
 -- the sticks again
@@ -506,26 +486,20 @@ local function ReadStick(stick, x, y, length)
     stickX, stickY, stickLength = x or 0, y or 0, length or 0
     if not reading and stickLength <= G.DeadZone() then
         holdUntil = nil
-        blocker:Hide()
-        if dispatcher then
-            dispatcher:Hide()
-        end
+        dispatcher:Hide()
     end
 end
 
-local function OnStick(self, stick, x, y, length)
-    PassOn(self, not G.KeepsStick(stick, G.Stick()))
-    ReadStick(stick, x, y, length)
-end
-
 -- Twins ------------------------------------------------------------------------------------
--- In combat a frame cannot change whether it passes input on, so the blocker would keep both
--- sticks and the buttons. ConsolePort's way instead (ConsolePort/Controller/Radial.lua, its
+-- A frame cannot change whether it passes input on in combat, so a frame deciding that per event
+-- would keep both sticks and the buttons there. ConsolePort's way instead, in and out of combat
+-- alike (ConsolePort/Controller/Radial.lua, its
 -- authors' observation, not documented): for each stick the game first sends a raw event
 -- (Left, Right, Gyro) and then its twin (Movement, Camera, Look), and only acts on the twin. A
 -- frame that keeps input (its flag set once, at load) is shown on the raw event of the wheel's
 -- stick and hidden as soon as the twin has reached it: it takes just that twin. Showing and
--- hiding work in combat. The other stick, and the buttons, reach the game.
+-- hiding work in combat. The other stick, and the buttons, reach the game (tried in game in WoW
+-- Forever).
 
 local TWIN = { Left = "Movement", Right = "Camera", Gyro = "Look" }
 local RAW_ORDER = { "Left", "Right", "Gyro" }
@@ -604,13 +578,13 @@ end
 
 -- Made at load: propagation flags cannot be set in combat, and the wheel can open in combat
 local function CreateFrames()
-    local frame = CreateFrame("Frame", nil, UIParent)
-    if not frame.EnableGamePadStick then
+    dispatcher = CreateFrame("Frame", nil, UIParent)
+    if not dispatcher.EnableGamePadStick then
+        dispatcher = nil
         return -- a client without gamepad support
     end
-    -- In combat: sees every stick event and passes it on; the swallow frame above it takes the
-    -- twins of the wheel's stick (Twins above). Their flags are set here, once.
-    dispatcher = CreateFrame("Frame", nil, UIParent)
+    -- Sees every stick event and passes it on; the swallow frame above it takes the twins of the
+    -- wheel's stick (Twins above). Their flags are set here, once.
     dispatcher:SetPropagateKeyboardInput(true)
     dispatcher:EnableGamePadStick(true)
     dispatcher:SetScript("OnGamePadStick", OnDispatch)
@@ -641,39 +615,6 @@ local function CreateFrames()
         self:Hide()
     end)
     swallow:Hide()
-    blocker = frame
-    -- Above everything, so it gets the stick events first; showing and hiding works in combat
-    blocker:SetFrameStrata("TOOLTIP")
-    -- Keeps what it gets unless it says otherwise (PassOn): a frame taking the sticks this way
-    -- would take the gamepad buttons too, so it takes them as well and passes each one on
-    blocker:SetPropagateKeyboardInput(false)
-    blocker:EnableGamePadStick(true)
-    blocker:SetScript("OnGamePadStick", OnStick)
-    if blocker.EnableGamePadButton then
-        blocker:EnableGamePadButton(true)
-        -- In combat it cannot pass them on (the flag is fixed then, to keep the sticks): with the
-        -- wheel open it hands them to the combat frame below, which may never get them itself
-        blocker:SetScript("OnGamePadButtonDown", function(self, button)
-            PassOn(self, true)
-            if buttons:IsShown() then
-                CombatButtonDown(button)
-            end
-        end)
-        blocker:SetScript("OnGamePadButtonUp", function(self, button)
-            PassOn(self, true)
-            if buttons:IsShown() then
-                CombatButtonUp(button)
-            end
-        end)
-    end
-    blocker:SetScript("OnUpdate", function(self)
-        -- In combat it would keep every button from the game: gone as soon as the wheel is
-        if not reading and (InCombatLockdown() or (holdUntil and GetTime() >= holdUntil)) then
-            holdUntil = nil
-            self:Hide()
-        end
-    end)
-    blocker:Hide()
 
     buttons = CreateFrame("Frame", nil, UIParent)
     buttons:SetFrameStrata("TOOLTIP")
@@ -694,12 +635,6 @@ local function CreateFrames()
     end)
     buttons:Hide()
 
-    -- Combat starts right after a button was passed on: keep the sticks in combat too (the last
-    -- moment the flag can change)
-    ns.OnCombatStart(function()
-        pcall(blocker.SetPropagateKeyboardInput, blocker, false)
-    end)
-
     -- For the debug output: every gamepad button the game reports, passed on untouched
     local watcher = CreateFrame("Frame", nil, UIParent)
     pcall(watcher.SetPropagateKeyboardInput, watcher, true)
@@ -708,15 +643,7 @@ local function CreateFrames()
     watcher:SetScript("OnGamePadButtonUp", function(_, button) G.Debug("button up " .. tostring(button)) end)
     watcher:Hide()
     G.watcher = watcher
-    G.frames = { blocker = blocker, buttons = buttons, dispatcher = dispatcher, swallow = swallow }
-end
-
--- "/charades gamepad twins": the combat way of keeping the sticks out of combat too, to try it
-G.twinsForced = false
-
--- Whether the sticks are kept by their twins now (in combat, or when tried out of combat)
-local function UseTwins()
-    return InCombatLockdown() or G.twinsForced
+    G.frames = { buttons = buttons, dispatcher = dispatcher, swallow = swallow }
 end
 
 function G.SetDebug(on)
@@ -730,18 +657,16 @@ end
 
 -- False in a client without gamepad support
 function G.IsSupported()
-    return blocker ~= nil
+    return dispatcher ~= nil
 end
 
 -- The wheel opened with the gamepad: read the stick; in combat also take the buttons, unless
 -- secureButtons (the secure wheel in combat has them bound to itself, CombatWheel.lua).
 -- handler(kind) gets "enter", "back" and (in combat) "release".
 function G.StartReading(handler, secureButtons)
-    if not blocker or not G.IsActive() then
+    if not dispatcher or not G.IsActive() then
         return false
     end
-    -- Keeping the sticks from the first event on (a button passed on last time set it to pass)
-    PassOn(blocker, false)
     -- Where the stick is now: it may already be pushed, and the event may only come on a change
     stickX, stickY, stickLength = 0, 0, 0
     local state = DeviceState()
@@ -753,15 +678,7 @@ function G.StartReading(handler, secureButtons)
         end
     end
     reading, holdUntil, onButton = true, nil, handler
-    -- (the secure wheel's buttons mean combat, also when it takes over the wheel as combat
-    -- starts, a moment before the game counts it)
-    if UseTwins() or secureButtons then
-        blocker:Hide()
-        dispatcher:Show()
-    else
-        dispatcher:Hide()
-        blocker:Show()
-    end
+    dispatcher:Show()
     if InCombatLockdown() and not secureButtons then
         buttons:Show()
     end
@@ -781,7 +698,6 @@ function G.StopReading()
     if stickLength > G.DeadZone() then
         holdUntil = GetTime() + HOLD_TIMEOUT
     else
-        blocker:Hide()
         dispatcher:Hide()
     end
 end
@@ -855,7 +771,7 @@ function G.Describe()
     local function Add(text)
         table.insert(lines, text)
     end
-    Add("gamepad support in this client: " .. (C_GamePad and "yes" or "no") .. (blocker and "" or " (no stick events)"))
+    Add("gamepad support in this client: " .. (C_GamePad and "yes" or "no") .. (dispatcher and "" or " (no stick events)"))
     if C_GamePad then
         Add("turned on in the game options: " .. ((C_GamePad.IsEnabled and C_GamePad.IsEnabled()) and "yes" or "no"))
         local device = C_GamePad.GetActiveDeviceID and C_GamePad.GetActiveDeviceID()
@@ -903,9 +819,9 @@ function G.Describe()
     end
     Add("stick: " .. G.Stick() .. ", dead zone " .. math.floor(G.DeadZone() * 100 + 0.5) .. " %")
     -- When the gamepad does nothing: whether a frame of Charades takes its input now
-    if blocker then
+    if dispatcher then
         local shown = {}
-        for _, name in ipairs({ "blocker", "buttons", "dispatcher", "swallow" }) do
+        for _, name in ipairs({ "buttons", "dispatcher", "swallow" }) do
             if G.frames[name]:IsShown() then
                 table.insert(shown, name)
             end

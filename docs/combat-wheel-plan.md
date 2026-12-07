@@ -10,8 +10,8 @@ Done (2026-12-06), not yet tested in game (the maintainer tests everything at on
 - Phase 4 for favorites, the compiler (`CombatPlan.lua`), and phase 5, the runner
   (`CombatCore.lua`): favorites, Continue and Cancel in combat; tests run the real snippets in a
   restricted environment in `tests/mock.lua`.
-- The gamepad stick method (phase 7, sticks only), in combat; `/charades gamepad twins` tries it
-  out of combat.
+- The gamepad stick method (phase 7, sticks only), in and out of combat (the old per-event
+  blocker is gone, decided 2026-12-07).
 - Chat the game blocks after all goes back to waiting for Continue at once.
 - Phase 6, the secure wheel core for the mouse (`CombatWheel.lua`): the wheel key points at the
   runner in combat; it places a protected anchor at the cursor (`SetPoint` with `"$cursor"`),
@@ -224,8 +224,8 @@ the enter button opens (gamepad).
   left stick as well as the right.
 - If the spike shows the trick failing on a client, the fallback is the camera speed CVars set to
   0 while the wheel is open (right stick only, saved and restored after a crash).
-- The same mechanism can replace today's per-event propagation out of combat too: one way of
-  blocking instead of two. What the user sees stays the same.
+- The same mechanism keeps the stick out of combat too (one way of blocking, decided 2026-12-07):
+  no delay, the buttons are never touched. Tried in game in WoW Forever, not on retail.
 - Forever's gamepad pairs in combat (CombatPairs.lua): LT and RT switch Forever's action bars, so
   neither the modifier's button nor the pair's button may be taken. The runner asks the gamepad
   at each tick of the state driver clock (`GetGamePadState`, in the restricted environment of
@@ -375,8 +375,7 @@ combat"). CHANGELOG, What's new notes with the restrictions, a short README sect
 
 - The channel rule (phase 2) also removes Continue presses out of combat. That changes today's
   behaviour, for the better: ship it on its own?
-- Replace today's out-of-combat stick blocking by ConsolePort's method once it works in combat
-  (one mechanism), or keep both?
+- Out-of-combat stick blocking: decided 2026-12-07, ConsolePort's method in and out of combat.
 - Menu window in combat: leave as today, or a secure button per row later?
 - Gamepad pairs (Forever) in combat: built by polling (see above), with the pace on the Gamepad
   page (0.2 s by default, the game's own). Is 0.2 s fast enough in game, or should the default

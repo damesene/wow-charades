@@ -50,17 +50,20 @@ secureHalf(CharadesSecureWheel, "WheelPad", false)
 check("gamepad: none in use, letting go closes as the wheel key", not CharadesWheel.shown)
 
 C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = function() return 1 end }
-local blocker, padButtons
+local sticks, padButtons
 for _, w in ipairs(all) do
   if w.scripts.OnGamePadButtonUp and w ~= G.watcher and w ~= rawget(_G, "CharadesKeyCatcher") and w ~= rawget(_G, "CharadesPadCatcher") and w ~= rawget(_G, "CharadesPadPairs") then padButtons = w end
 end
-blocker = G.frames.blocker
+sticks = G.frames.dispatcher
+-- (the raw event shows the swallow frame for its twin; the end of the frame hides it again)
+local function frameEnd() G.frames.swallow.scripts.OnUpdate(G.frames.swallow) end
 local function stick(clock, length, name)
   local r = math.rad(clock)
-  blocker.scripts.OnGamePadStick(blocker, name or "Right", math.sin(r) * (length or 1), math.cos(r) * (length or 1), length or 1)
+  sticks.scripts.OnGamePadStick(sticks, name or "Right", math.sin(r) * (length or 1), math.cos(r) * (length or 1), length or 1)
+  frameEnd()
   CharadesWheel.scripts.OnUpdate(CharadesWheel)
 end
-local function rest() blocker.scripts.OnGamePadStick(blocker, "Right", 0, 0, 0); CharadesWheel.scripts.OnUpdate(CharadesWheel) end
+local function rest() sticks.scripts.OnGamePadStick(sticks, "Right", 0, 0, 0); frameEnd(); CharadesWheel.scripts.OnUpdate(CharadesWheel) end
 local function press() secureHalf(CharadesSecureWheel, "WheelPad", true) end
 local function letGo() secureHalf(CharadesSecureWheel, "WheelPad", false) end
 local function enter() secureClick(CharadesSecureWheel, "PadEnter") end
@@ -78,32 +81,12 @@ local function shownItems()
   return list
 end
 
--- the frame that keeps the sticks from the character and camera passes the buttons on to their
--- bindings (the wheel button's release, enter, back), event by event
-blocker.scripts.OnGamePadButtonDown(blocker, "PADRTRIGGER")
-check("gamepad: a button goes on to its binding", blocker.propagate == true)
-blocker.scripts.OnGamePadStick(blocker, "Right", 0, 1, 1)
-check("gamepad: the wheel's stick is kept", blocker.propagate == false)
-blocker.scripts.OnGamePadStick(blocker, "Left", 0, 1, 1)
-check("gamepad: the other stick goes on, to walk while choosing", blocker.propagate == true)
-blocker.scripts.OnGamePadStick(blocker, "Camera", 0, 1, 1)
-check("gamepad: what the game makes of the wheel's stick is kept too", blocker.propagate == false)
-check("gamepad: with the left stick for the wheel, walking is kept and the camera goes on",
-    G.KeepsStick("Left", "Left") and G.KeepsStick("Movement", "Left") and not G.KeepsStick("Right", "Left")
-    and not G.KeepsStick("Camera", "Left") and not G.KeepsStick("Movement", "Right") and G.KeepsStick("Look", "Right"))
-blocker.scripts.OnGamePadButtonUp(blocker, "PADRTRIGGER")
-check("gamepad: a button's release goes on as well", blocker.propagate == true)
-press()
-check("gamepad: the wheel opens keeping the sticks", blocker.propagate == false)
-letGo(); rest()
-inCombat = true
-blocker.propagate = false
-blocker.scripts.OnGamePadButtonDown(blocker, "PADRTRIGGER")
-check("gamepad: in combat the flag is left alone", blocker.propagate == false)
-inCombat = false
+-- out of combat as in combat the wheel keeps its stick by the twins (see the twins checks), and
+-- no frame of the gamepad's takes the buttons out of combat: they reach their bindings
 press()
 check("gamepad: opens on Favorites' items, in the middle of the screen", CharadesWheel.center.text == "Favorites" and CharadesWheel.cx == 0 and CharadesWheel.cy == 0)
-check("gamepad: the sticks are taken from the character and camera", G.IsReading() and blocker.shown)
+check("gamepad: the sticks are taken from the character and camera, the buttons left to their bindings", G.IsReading() and sticks.shown
+  and not padButtons.shown and not sticks.scripts.OnGamePadButtonDown)
 check("gamepad: enter and back click the wheel", overrides["PADLTRIGGER"].button == "PadEnter" and overrides["PAD2"].button == "PadBack")
 local function nodeAlpha(title)
   for _, w in ipairs(all) do
@@ -127,9 +110,9 @@ check("gamepad: the other stick does not point", CharadesWheel.center.text == ns
 log = {}
 letGo()
 check("gamepad: letting go uses the item", #log == 1 and not CharadesWheel.shown and overrides["PADLTRIGGER"] == nil)
-check("gamepad: a stick still pushed stays taken after closing", not G.IsReading() and blocker.shown)
+check("gamepad: a stick still pushed stays taken after closing", not G.IsReading() and sticks.shown)
 rest()
-check("gamepad: back in the middle, the stick is free again", not blocker.shown)
+check("gamepad: back in the middle, the stick is free again", not sticks.shown)
 
 -- back to the categories, a category previewed, a category of one action
 press()
@@ -286,7 +269,7 @@ check("gamepad: the right stick does not point when the left one is chosen", Cha
 stick(120, 1, "Left")
 check("gamepad: the left one does", CharadesWheel.center.text == ns.LabelFor("/roar"))
 letGo()
-blocker.scripts.OnGamePadStick(blocker, "Left", 0, 0, 0)
+sticks.scripts.OnGamePadStick(sticks, "Left", 0, 0, 0); frameEnd()
 ns.db.gamepadStick = "RIGHT"
 ns.db.gamepadBack = "PAD3"
 press()
@@ -503,8 +486,7 @@ check("gamepad combat: a repeated press does not reopen the wheel", CharadesWhee
 padButtons.scripts.OnGamePadButtonDown(padButtons, "PAD2")
 stick(nodeClock("Dance"))
 log = {}
--- (the stick's frame may get the button first: in combat it cannot pass it on, so it hands it over)
-blocker.scripts.OnGamePadButtonDown(blocker, "PADLTRIGGER")
+padButtons.scripts.OnGamePadButtonDown(padButtons, "PADLTRIGGER")
 check("gamepad combat: enter uses the category of one action", log[1] == "EMOTE:DANCE" and not CharadesWheel.shown and not padButtons.shown)
 rest()
 CharadesWheelPad.scripts.OnClick(CharadesWheelPad, "LeftButton", true)
@@ -877,15 +859,13 @@ local savedPad = C_GamePad
 C_GamePad = { IsEnabled = function() return true end, GetActiveDeviceID = function() return 1 end }
 inCombat = true
 G.StartReading(function() end)
-check("twins: in combat the wheel reads by the twins, not the blocker", d.shown and not G.frames.blocker.shown)
+check("twins: in combat the wheel reads by the twins", d.shown)
 G.StopReading()
 check("twins: closed, the dispatcher goes", not d.shown)
 inCombat = false
-G.twinsForced = true
 G.StartReading(function() end)
-check("twins: /charades gamepad twins uses them out of combat too", d.shown and not G.frames.blocker.shown)
+check("twins: out of combat too", d.shown)
 G.StopReading()
-G.twinsForced = false
 
 -- The wheel closed with its stick pushed: the dispatcher stays until the stick rests. The raw
 -- event that says so (still a little pushed, within the dead zone) shows the swallow frame and
