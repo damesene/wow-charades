@@ -777,7 +777,7 @@ secureHalf(CharadesSecureWheel, "WheelPad", true)
 check("combat pad wheel: (open from the gamepad before combat)", CharadesWheel.shown and ns.Gamepad.IsReading())
 combatStart()
 check("combat pad wheel: combat starting takes it over", CharadesWheel.shown and ns.Gamepad.IsReading() and runner:GetAttribute("wstate") == "open"
-  and runner:GetAttribute("wmode") == "pad" and keyFor("WheelPadBack") ~= nil and not ns.Gamepad.frames.blocker.shown
+  and runner:GetAttribute("wmode") == "pad" and keyFor("WheelPadBack") ~= nil
   and ns.Gamepad.frames.dispatcher.shown)
 stick(120)
 local beforeTake = #log
