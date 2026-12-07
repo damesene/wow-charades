@@ -70,6 +70,7 @@ check("combat: and then waits for the Continue key", seq.steps[2].status == "rea
 local waitRow = CharadesSequencePanel.rows[2]
 check("combat: the panel shows it waiting for you (not blocked), with the key", waitRow.icon.tex == ns.STEP_WAITS_ICON
   and waitRow.right.text == "press F9")
+check("combat: the panel's Continue is off while the runner leads", CharadesSequencePanel.continue.enabled == false)
 before = #log
 press("Continue")
 check("combat: Continue sends it", macros(before) == "/e waves" and seq.steps[2].status == "done")
@@ -89,6 +90,15 @@ do
   fireTimer()
   check("combat: without a Continue key the step says to use the action again", again.steps[2].status == "ready" and again.steps[2].note == "use it again"
     and CharadesSequencePanel.rows[2].icon.tex == ns.STEP_WAITS_ICON)
+  -- the panel's Continue cannot send it in combat: off, and its tooltip says what does
+  local continueButton = CharadesSequencePanel.continue
+  local tipLines = {}
+  local realAddLine = GameTooltip.AddLine
+  GameTooltip.AddLine = function(_, line) table.insert(tipLines, line) end
+  continueButton.scripts.OnEnter(continueButton)
+  GameTooltip.AddLine = realAddLine
+  check("combat: the panel's Continue is off while the runner leads, its tooltip says to use the action again",
+    continueButton.enabled == false and table.concat(tipLines, " "):find("Use the same action again", 1, true) ~= nil)
   before = #log
   press("Fav1")
   check("combat: and using it again sends it", macros(before) == "/e waves" and again.steps[2].status == "done")
@@ -377,6 +387,49 @@ for _ = 1, 20 do
   press("Cancel")
 end
 check("combat: a step that may still be chat counts as one to come, whatever is picked later", counted)
+
+-- WoW Forever's Character window (protected in combat) opens through the game's button with the
+-- runner's press, as out of combat through a click; not with the gamepad UI on (it runs tainted)
+CreateFrame("Button", "CharacterMicroButton")
+favoriteTen("/charades open character; /bow; /charades open character")
+before = #log
+press("Fav10")
+check("combat: Character at the start opens with the press, by the game's button", macros(before) == "/click CharacterMicroButton"
+  and not table.concat(log, "\n", before + 1):find("OPEN:", 1, true))
+fireTimer(); fireTimer()
+local windowStep = ns.GetSequence().steps[3]
+check("combat: Character after a pause waits for Continue", windowStep.status == "ready" and windowStep.note == "press F9")
+before = #log
+press("Continue")
+check("combat: and Continue opens it by the game's button", macros(before) == "/click CharacterMicroButton"
+  and ns.GetSequence().steps[3].status == "done" and ns.GetSequence().done)
+press("Cancel")
+CreateFrame("Button", "SpellbookMicroButton"); CreateFrame("Button", "TalentMicroButton"); CreateFrame("Button", "ProfessionMicroButton")
+local clickedAll = true
+for id, button in pairs({ spellbook = "SpellbookMicroButton", talents = "TalentMicroButton", professions = "ProfessionMicroButton" }) do
+  favoriteTen("/charades open " .. id)
+  before = #log
+  press("Fav10")
+  clickedAll = clickedAll and macros(before) == "/click " .. button
+  press("Cancel")
+end
+check("combat: Spellbook, Talents and Professions open with the press too, by the game's buttons", clickedAll)
+SpellbookMicroButton, TalentMicroButton, ProfessionMicroButton = nil, nil, nil
+favoriteTen("/charades open map")
+before = #log
+press("Fav10")
+check("combat: a window the game does not protect still opens from our code", macros(before) == ""
+  and table.concat(log, "\n", before + 1):find("OPEN:map", 1, true) ~= nil)
+press("Cancel")
+InputUtil = { IsGamepadUIEnabled = function() return true end }
+favoriteTen("/charades open character")
+before = #log
+press("Fav10")
+InputUtil = nil
+check("combat: with the gamepad UI on at the start of combat Character only says so", macros(before) == ""
+  and table.concat(log, "\n", before + 1):find("with the gamepad UI on, Charades cannot open Character", 1, true) ~= nil)
+press("Cancel")
+CharacterMicroButton = nil
 
 -- combat starting while a /queue waits: a mark passed on before combat stays passed
 combatEnd()
@@ -863,7 +916,7 @@ stateTick()
 check("combat pairs: a wheel opened and closed between two ticks leaves the pair bound", boundTo("PAD1") == "Cancel")
 ns.db.gamepadBack = nil
 -- WoW Forever's gamepad UI binds LB to its own button while the wheel is open: taken back while
--- held; a release missed all the same closes the wheel at the fifth tick, using nothing
+-- held; a release missed all the same closes the wheel at the third tick, using nothing
 combatEnd(); combatStart()
 hold("PADLTRIGGER", true); stateTick()
 hold("PADLSHOULDER", true); stick(nil)
@@ -874,12 +927,12 @@ check("combat pairs: LB taken by another while the wheel is open: bound to the w
 overrides["PADLSHOULDER"] = { name = "InputFunctionBindingButton_PADLSHOULDER", button = "LeftButton" }
 stick(120)
 local beforeMissed = #log
-hold("PADLSHOULDER"); for _ = 1, 4 do stateTick() end; CharadesWheel.scripts.OnUpdate(CharadesWheel)
-check("combat pairs: (a release missed: the wheel waits four ticks, a trigger eased off may read as up early)",
+hold("PADLSHOULDER"); for _ = 1, 2 do stateTick() end; CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("combat pairs: (a release missed: the wheel waits two ticks, a trigger eased off may read as up early)",
   CharadesWheel.shown and runner:GetAttribute("wstate") == "open")
 stateTick()
 CharadesWheel.scripts.OnUpdate(CharadesWheel)
-check("combat pairs: a release missed closes the wheel at the fifth tick, using nothing", not CharadesWheel.shown
+check("combat pairs: a release missed closes the wheel at the third tick, using nothing", not CharadesWheel.shown
   and runner:GetAttribute("wstate") == "closed" and #log == beforeMissed)
 -- the wheel opened by another button: the pair's LB, never held during this opening, closes
 -- nothing; also when it was held while the wheel was open a moment before (no tick between)

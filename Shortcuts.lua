@@ -23,10 +23,11 @@ ns.Shortcuts = S
 -- servers: there the call does nothing). notIn: clients (ns.Flavor) where the window is not, though
 -- nothing in the game says so (WoW Forever has everything for achievements, but its call opens
 -- nothing). clicks: the game's own buttons that open the window (the micro menu), tried in order;
--- see S.ClickLine.
+-- see S.ClickLine. combatClickIn: the clients (ns.Flavor) where a protected window opens in
+-- combat through that button with the combat runner's press; see S.CombatClickLine.
 S.WINDOWS = {
     { id = "character", name = "Character", icon = "inv_misc_head_human_01", frames = { "CharacterFrame" },
-        protectedIn = { forever = true },
+        protectedIn = { forever = true }, combatClickIn = { forever = true },
         clicks = { "CharacterMicroButton" },
         ways = { { call = "ToggleCharacter", args = { "PaperDollFrame" }, needs = "PaperDollFrame" } } },
     { id = "reputation", name = "Reputation", icon = "inv_scroll_08", frames = { "CharacterFrame" },
@@ -42,7 +43,7 @@ S.WINDOWS = {
         protectedIn = { forever = true },
         ways = { { call = "ToggleCharacter", args = { "HonorFrame" }, needs = "HonorFrame" } } },
     { id = "spellbook", name = "Spellbook", icon = "inv_misc_book_09", protected = true,
-        frames = { "PlayerSpellsFrame", "SpellBookFrame" },
+        frames = { "PlayerSpellsFrame", "SpellBookFrame" }, combatClickIn = { forever = true },
         clicks = { "SpellbookMicroButton" },
         ways = {
             { call = "PlayerSpellsUtil.ToggleSpellBookFrame" },
@@ -50,6 +51,7 @@ S.WINDOWS = {
         } },
     { id = "talents", name = "Talents", icon = "ability_marksmanship", protected = true,
         frames = { "PlayerSpellsFrame", "ClassTalentFrame", "PlayerTalentFrame", "TalentFrame" },
+        combatClickIn = { forever = true },
         clicks = { "PlayerSpellsMicroButton", "TalentMicroButton" },
         ways = {
             { call = "PlayerSpellsUtil.ToggleClassTalentOrSpecFrame" },
@@ -58,7 +60,7 @@ S.WINDOWS = {
     -- (its pages hold the game's secure spell buttons: showing it is protected in combat; WoW
     -- Forever shows the book as a page of ProfessionsFrame)
     { id = "professions", name = "Professions", icon = "trade_blacksmithing", protected = true,
-        frames = { "ProfessionsBookFrame", "ProfessionsFrame" },
+        frames = { "ProfessionsBookFrame", "ProfessionsFrame" }, combatClickIn = { forever = true },
         clicks = { "ProfessionMicroButton" },
         ways = { { call = "ToggleProfessionsBook" } } },
     { id = "map", name = "Map", icon = "inv_misc_map_01", frames = { "WorldMapFrame" },
@@ -227,6 +229,34 @@ function S.ClickLine(step)
     return nil
 end
 
+-- Whether this combat's windows may open through the runner's press, decided when combat
+-- starts (S.BeginCombat), so the runner's plans and the sequence agree for the whole combat
+local combatClicks = false
+
+-- WoW Forever's "Enable Gamepad UI"
+local function GamepadUIOn()
+    return InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() or false
+end
+
+-- Decides it for the combat that starts. With WoW Forever's gamepad UI on, the window opened by
+-- the runner's /click runs tainted: the game blocks its gamepad bindings (SetOverrideBindingClick)
+-- and later fails on values only its own code may read. Without it the window works (tried in
+-- game on Character, Spellbook, Talents and Professions).
+function S.BeginCombat()
+    combatClicks = not GamepadUIOn()
+end
+
+-- In combat: the macro line that opens the step's window through the game's button with the
+-- runner's press, for a window the game protects in combat and lets open so (combatClickIn);
+-- nil for the rest, which open from our code or say they cannot.
+function S.CombatClickLine(step)
+    local window = S.Find(S.FromStep(step))
+    if not (combatClicks and window and window.combatClickIn and window.combatClickIn[ns.Flavor()]) then
+        return nil
+    end
+    return S.ClickLine(step)
+end
+
 -- The step that opens a window, for the Edit action window and the defaults
 function S.StepFor(id)
     return "/charades open " .. id
@@ -235,6 +265,20 @@ end
 -- Whether the table marks the window protected in combat in this client
 local function MarkedProtected(window)
     return window.protected or (window.protectedIn ~= nil and window.protectedIn[ns.Flavor()] == true)
+end
+
+-- What a window says when it cannot open in combat. One the runner's press opens
+-- (combatClickIn) says what keeps it shut: the gamepad UI, or a way in without a key press
+-- (the menu); the others are the game's rule for all addons.
+local function BlockedMessage(window)
+    if window.combatClickIn and window.combatClickIn[ns.Flavor()] then
+        if GamepadUIOn() then
+            return "with the gamepad UI on, Charades cannot open " .. window.name
+                .. " in combat (with it off, a favorite's key or the wheel opens it)."
+        end
+        return "in combat Charades opens " .. window.name .. " only from a favorite's key or the wheel."
+    end
+    return "the game does not let addons open " .. window.name .. " in combat."
 end
 
 -- Whether opening the window now would be blocked: in combat, a window the game protects. The
@@ -256,6 +300,17 @@ function S.BlockedInCombat(window)
     return false
 end
 
+-- For the Edit action window's list: what the window does in combat in this client, or nil
+-- when it opens there as anywhere
+function S.CombatMark(window)
+    if not MarkedProtected(window) then
+        return nil
+    elseif window.combatClickIn and window.combatClickIn[ns.Flavor()] then
+        return "in combat: key or wheel, gamepad UI off"
+    end
+    return "not in combat"
+end
+
 -- For the Edit action window: what the step does, and whether it is a problem ("unknown")
 function S.Describe(step)
     local id = S.FromStep(step)
@@ -266,7 +321,9 @@ function S.Describe(step)
     if not WayFor(window) then
         return "unknown", "The " .. window.name .. " window is not in this client"
     end
-    if MarkedProtected(window) then
+    if MarkedProtected(window) and window.combatClickIn and window.combatClickIn[ns.Flavor()] then
+        return "command", "Opens " .. window.name .. " (in combat only from a key or the wheel, without the gamepad UI)"
+    elseif MarkedProtected(window) then
         return "command", "Opens " .. window.name .. " (not in combat)"
     end
     return "command", "Opens " .. window.name
@@ -287,7 +344,7 @@ function S.Open(id)
         return false
     end
     if S.BlockedInCombat(window) then
-        ns.Print("the game does not let addons open " .. window.name .. " in combat.")
+        ns.Print(BlockedMessage(window))
         return false
     end
     local call = Lookup(way.call)

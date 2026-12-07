@@ -149,7 +149,8 @@ instance):
   there batching sends at most one group line per press.
 - **Shortcuts**: out of combat a window waits for a click (our code opening it taints the game's
   panel); in combat the insecure part opens the windows the game does not protect and says so for
-  the rest (as today).
+  the rest (as today), except WoW Forever's Character, Spellbook, Talents and Professions without the gamepad UI:
+  the runner's press sends `/click` on the game's micro button (Shortcuts.CombatClickLine).
 
 The Edit action window shows which steps need a press and why ("`/s` outdoors needs a key
 press"), so the user can write actions that need no Continue.
@@ -275,8 +276,8 @@ the enter button opens (gamepad).
 | Wheel open when combat starts | Goes on in combat (mouse and gamepad) |
 | Recent in the wheel | As it was when combat started |
 | Gamepad sticks | The wheel keeps its stick, the other one works |
-| Gamepad pairs made by Charades (Forever) | Work from up to one tick (0.2 s, or the Gamepad page's pace) after the modifier's button is pressed; the other order (the pair's button first) does not open the wheel. With the gamepad UI on, the game may bind the pair's button to its own while the wheel is open: the runner binds it again at each tick while it is held; a release missed all the same closes the wheel after five ticks without using anything (a press shorter than a tick is not seen: Escape, back or the button pressed again ends it) |
-| Shortcuts | As today: unprotected windows open, protected ones say so (tried in WoW Forever: the runner's `/click` on the game's button opens Character in combat, but the window then runs tainted, so the game blocks its gamepad bindings and later secret-value comparisons; left out) |
+| Gamepad pairs made by Charades (Forever) | Work from up to one tick (0.2 s, or the Gamepad page's pace) after the modifier's button is pressed; the other order (the pair's button first) does not open the wheel. With the gamepad UI on, the game may bind the pair's button to its own while the wheel is open: the runner binds it again at each tick while it is held; a release missed all the same closes the wheel after three ticks (0.4 to 0.6 s at the game's pace) without using anything (a press shorter than a tick is not seen: Escape, back or the button pressed again ends it) |
+| Shortcuts | Unprotected windows open, protected ones say so. WoW Forever's Character, Spellbook, Talents and Professions open with the runner's press through `/click` on the game's micro button (after a pause it waits for Continue), only when the gamepad UI is off as combat starts: with it on the window runs tainted, the game blocks its gamepad bindings and later secret-value comparisons (both tried in game). Lua's `ToggleCharacter` fails in combat with or without the gamepad UI |
 | Menu window, quick menu | Protected steps after combat (as today) |
 | Editing, Arrange in wheel, preview | After combat (as today) |
 | The panel's Cancel button | Says to press the Cancel key (the runner cannot hear of the click); without that key it stops only what Lua runs |

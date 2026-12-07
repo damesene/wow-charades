@@ -490,16 +490,17 @@ local function RenderGuide()
         end
     elseif guideTopic == ShortcutsTab() then
         if query == "" then
-            Place("text", "Opens one of the game's windows, in combat too. The game does not let addons open "
-                .. "the ones marked in combat: they only say so in chat.", 0, 8)
+            Place("text", "Opens one of the game's windows, in combat too, except as marked: "
+                .. "a window that cannot open in combat says so in chat.", 0, 8)
         end
         for _, shortcut in ipairs(ns.Shortcuts.AvailableWindows()) do
             if ShortcutMatches(shortcut, query) then
                 shown = shown + 1
                 local step = ns.Shortcuts.StepFor(shortcut.id)
                 local text = shortcut.name .. "  " .. Colored("9fd0ff", step)
-                if shortcut.protected then
-                    text = text .. "  " .. Colored("777777", "not in combat")
+                local mark = ns.Shortcuts.CombatMark(shortcut)
+                if mark then
+                    text = text .. "  " .. Colored("777777", mark)
                 end
                 local top = y
                 local _, height = Place("example", text, 0, 4, width - 62)

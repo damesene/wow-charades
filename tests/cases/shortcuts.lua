@@ -51,8 +51,13 @@ check("shortcuts: an unprotected loaded frame opens in combat", opened() == "cha
 -- WoW Forever protects its Character window in combat, though its frame does not say so
 GetBuildInfo = FOREVER
 SlashCmdList.CHARADES("open character")
-check("shortcuts: in combat in WoW Forever the Character window only says so",
-    opened() == nil and last():find("does not let addons open Character in combat", 1, true) ~= nil)
+check("shortcuts: in combat in WoW Forever Character from the menu says only a key or the wheel opens it",
+    opened() == nil and last():find("opens Character only from a favorite's key or the wheel", 1, true) ~= nil)
+InputUtil = { IsGamepadUIEnabled = function() return true end }
+SlashCmdList.CHARADES("open character")
+InputUtil = nil
+check("shortcuts: with the gamepad UI on it says the gamepad UI keeps it shut",
+    opened() == nil and last():find("with the gamepad UI on, Charades cannot open Character in combat", 1, true) ~= nil)
 GetBuildInfo = RETAIL
 inCombat = false
 SlashCmdList.CHARADES("open spellbook")
@@ -137,6 +142,16 @@ local r = ns.SimulateAction("/charades open map", {}, {})
 check("shortcuts: described as opening its window", r.steps[1].kind == "command" and r.steps[1].description == "Opens Map" and #r.warnings == 0)
 r = ns.SimulateAction("/charades open talents", {}, {})
 check("shortcuts: a protected one says not in combat", r.steps[1].description:find("not in combat", 1, true) ~= nil)
+GetBuildInfo = FOREVER
+r = ns.SimulateAction("/charades open character", {}, {})
+check("shortcuts: WoW Forever's Character opens in combat only from a key or the wheel, without the gamepad UI",
+    r.steps[1].description == "Opens Character (in combat only from a key or the wheel, without the gamepad UI)")
+check("shortcuts: the list's mark in WoW Forever", S.CombatMark(S.Find("spellbook")) == "in combat: key or wheel, gamepad UI off"
+    and S.CombatMark(S.Find("reputation")) == "not in combat" and S.CombatMark(S.Find("map")) == nil)
+GetBuildInfo = RETAIL
+check("shortcuts: the list's mark on retail", S.CombatMark(S.Find("spellbook")) == "not in combat" and S.CombatMark(S.Find("character")) == nil)
+r = ns.SimulateAction("/charades open character", {}, {})
+check("shortcuts: retail's Character is not protected", r.steps[1].description == "Opens Character")
 r = ns.SimulateAction("/charades open nowhere", {}, {})
 check("shortcuts: an unknown window is a warning about the window", r.steps[1].kind == "unknown" and #r.warnings == 1
     and r.warnings[1]:find("nowhere", 1, true) ~= nil and r.warnings[1]:find("not a command", 1, true) == nil)

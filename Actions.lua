@@ -1037,16 +1037,24 @@ local function WaitsForClick(step)
     return not InCombatLockdown() and ns.Shortcuts.ClickLine(QueuedStep(step) or step) ~= nil
 end
 
+-- In combat: the runner's line that opens a step's window through the game's button
+-- (Shortcuts.CombatClickLine), or nil
+local function CombatClickLine(step)
+    return ns.Shortcuts.CombatClickLine(QueuedStep(step) or step)
+end
+
 -- In combat: whether a step needs a press whichever of its variants it takes (a variant that
--- is chat text or a secure command, or "/queue"). The secure runner and the sequence both ask
--- this, so they agree on which steps wait for Continue.
+-- is chat text or a secure command, a window the runner opens by the game's button, or
+-- "/queue"). The secure runner and the sequence both ask this, so they agree on which steps
+-- wait for Continue.
 function NodeNeedsPress(variants)
     if variants.queued then
         return true
     end
     for _, variant in ipairs(variants) do
         local text = variant.text
-        if text and (QueuedStep(text) or (NeedsSecure(text) and MacroLine(text) ~= nil)) then
+        if text and (QueuedStep(text) or (NeedsSecure(text) and MacroLine(text) ~= nil)
+                or CombatClickLine(text) ~= nil) then
             return true
         end
     end
@@ -1172,6 +1180,16 @@ local function CombatNote()
         end
     end
     return "after combat"
+end
+
+-- While the secure runner follows the sequence in combat, the panel's Continue button cannot
+-- send anything (the panel has no secure button in combat, and moving on from our code would
+-- leave the runner behind): what does instead, as CombatNote says it. nil when the button works.
+function ns.ContinueOnlyByKey()
+    if sequence and not sequence.done and sequence.run.combat and InCombatLockdown() then
+        return CombatNote()
+    end
+    return nil
 end
 
 -- The notes of a step that waits and that nothing you can do now sends (the panel marks them
@@ -2197,6 +2215,7 @@ ns.ActionParts = {
     NodeNeedsPress = NodeNeedsPress,
     QueuedStep = QueuedStep,
     MacroLine = MacroLine,
+    CombatClickLine = CombatClickLine,
     WithPipes = WithPipes,
     OwnCondition = OwnCondition,
     OwnHolds = function(part) return OwnHolds(part, {}) end,
