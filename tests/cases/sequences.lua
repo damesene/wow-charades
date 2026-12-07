@@ -271,6 +271,23 @@ state.exists = true
 timers[#timers].fn()
 check("lazy: a target found during the pause counts", last() == "EMOTE:ROAR")
 
+-- using an action again while it runs cuts the running pause short: the next step runs now and
+-- the ones after it keep their pauses; once it is done, using it starts it anew
+timers = {}
+ns.RunAction("/bow; /wait 2; /cheer; /wait 2; /dance")
+local bows = 0
+for _, line in ipairs(log) do if line == "EMOTE:BOW" then bows = bows + 1 end end
+ns.RunAction("/bow; /wait 2; /cheer; /wait 2; /dance")
+local bowsAfter = 0
+for _, line in ipairs(log) do if line == "EMOTE:BOW" then bowsAfter = bowsAfter + 1 end end
+check("again: using it during a pause runs the next step now, not the action anew",
+  last() == "EMOTE:CHEER" and bowsAfter == bows and ns.GetSequence().index == 3 and ns.GetSequence().steps[3].status == "waiting")
+timers[#timers].fn()
+check("again: the step after it keeps its pause", last() == "EMOTE:DANCE" and ns.GetSequence().done)
+ns.RunAction("/bow; /wait 2; /cheer; /wait 2; /dance")
+check("again: done, using it starts it anew", last() == "EMOTE:BOW" and ns.GetSequence().index == 2)
+ns.CancelSequence()
+
 -- a random pick, once shown, stays
 state.exists = true
 ns.RunAction("/bow; [exists] /e a | [exists] /e b | [exists] /e c")
@@ -490,7 +507,7 @@ state.exists = false
 ns.RunAction("/bow; [noexists] /s hi | [combat] /dance")
 timers[#timers].fn()
 state.exists = true
-ns.IsWaitingFor("/bow; [noexists] /s hi | [combat] /dance")
+ns.ContinuesOnUse("/bow; [noexists] /s hi | [combat] /dance")
 inCombat = true
 local before = #log
 ns.RefreshSequenceState()

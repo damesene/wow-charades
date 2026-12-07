@@ -51,8 +51,8 @@ function ns.CreateSecureButton(name, decide, finish, onPress)
         local plan = (not down) and decide(self, mouseButton) or false
         local macro
         if plan and plan.run then
-            if plan.continue or ns.IsWaitingFor(plan.action) then
-                -- The sequence of this action waits for you: this click continues it
+            if plan.continue or ns.ContinuesOnUse(plan.action) then
+                -- The sequence of this action runs: this click continues it
                 plan.continue = true
                 macro = ns.ContinueMacro()
             else

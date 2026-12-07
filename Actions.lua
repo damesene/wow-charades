@@ -1478,12 +1478,12 @@ function ns.RefreshSequenceState()
     end
 end
 
--- The sequence of this action waits for you, now or after the pause that runs
-function ns.IsWaitingFor(action)
+-- Whether using the action now continues its sequence rather than starting it anew: while it
+-- runs. Continuing runs the current step now (its pause cut short, or the step waiting for
+-- you); the steps after it keep their pauses. Once it is done, using it starts it again.
+function ns.ContinuesOnUse(action)
     Refresh()
-    local step = CurrentStep()
-    return step ~= nil and sequence.action == action
-        and (step.status == "ready" or (step.status == "waiting" and NeedsYou(step)))
+    return CurrentStep() ~= nil and sequence.action == action
 end
 
 -- The macro for a click that continues the sequence: the current step, when it is chat text, a
@@ -2073,8 +2073,8 @@ function ns.RunAction(action, secure, notRecent)
         ns.ContinueSequence(secure == ns.CONTINUED)
         return
     end
-    -- Using the action again while its sequence waits for you continues it
-    if secure == nil and ns.IsWaitingFor(action) then
+    -- Using the action again while its sequence runs continues it
+    if secure == nil and ns.ContinuesOnUse(action) then
         ns.ContinueSequence(false)
         return
     end
