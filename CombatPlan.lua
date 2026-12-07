@@ -176,7 +176,8 @@ function Plan.Compile(action, own)
                     kind, payload = "w", seconds
                 else
                     kind = parts.QueuedStep(variant.text) and "q" or "t"
-                    local line = parts.MacroLine(variant.text)
+                    -- (a window: the click on the game's button that opens it)
+                    local line = parts.CombatClickLine(variant.text) or parts.MacroLine(variant.text)
                     -- A step that needs no press runs out of the runner's hands, unless it is
                     -- queued: then the press runs it through the macro too (an emote, a command)
                     payload = line and parts.WithPipes(line) or ""

@@ -144,10 +144,11 @@ end
 -- gamepad UI may bind such a button to its own button meanwhile (a priority override of
 -- UIParent), and then the release never reaches the runner. Binding it again while it is held
 -- takes it back for the release; a release missed all the same (seen held while this opening of
--- the wheel lasts, then up five ticks, the wheel still open) closes the wheel without using
--- anything, as a tick is no key press. Five, not two: a trigger eased off reads as up before its
--- binding hears the release, and the game's clock may tick at once on events (a modifier let
--- go), so two ticks may be a frame apart. A button never seen held during this opening says
+-- the wheel lasts, then up three ticks, the wheel still open) closes the wheel without using
+-- anything, as a tick is no key press. Three, not one or two: a trigger eased off reads as up
+-- before its binding hears the release, and the game's clock may tick at once on events (a
+-- modifier let go), so two ticks may be a frame apart. More would leave the wheel hanging for
+-- too long (a second at five). A button never seen held during this opening says
 -- nothing (another button opened the wheel, or a press shorter than a tick: then Escape, back
 -- or the button pressed again ends it).
 if self:GetAttribute("wstate") == "open" then
@@ -163,7 +164,7 @@ if self:GetAttribute("wstate") == "open" then
                     self:SetBindingClick(true, key, self, "WheelPad")
                 elseif PHELD[key] then
                     PHELD[key] = PHELD[key] + 1
-                    if PHELD[key] >= 5 then
+                    if PHELD[key] >= 3 then
                         PHELD[key] = nil
                         self:RunAttribute("_wclose")
                         return

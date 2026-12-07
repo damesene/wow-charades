@@ -232,7 +232,7 @@ check("When needed: shown from the start when a step will wait", panelS.shown an
 check("/queue: no timer runs it", ns.GetSequence().steps[2].status == "waiting")
 timers[#timers].fn()
 check("/queue: an emote waits for you too", ns.GetSequence().steps[2].status == "ready" and last() == "EMOTE:WAVE" and panelS.state.text == "Waiting for you")
-check("panel shows the waiting step", panelS.continue.shown and panelS.continue.action == "/bow")
+check("panel shows the waiting step", panelS.continue.shown and panelS.continue.action == "/bow" and panelS.continue.enabled == true)
 panelS.continue.scripts.OnClick(panelS.continue, "LeftButton")
 check("Continue runs the waiting emote", last() == "EMOTE:BOW" and ns.GetSequence().index == 3)
 SetBinding("F9", "CHARADES_CONTINUE"); ns.UpdateSecureKeys()

@@ -238,7 +238,8 @@ local function Render()
         local current = display.steps[display.index]
         panel.continue:SetText("Continue" .. KeyHint())
         panel.continue.action = current and current.text or nil
-        panel.continue:SetEnabled(current ~= nil and display ~= PREVIEW)
+        -- (in combat the runner's keys move it on: the tooltip says which)
+        panel.continue:SetEnabled(current ~= nil and display ~= PREVIEW and not ns.ContinueOnlyByKey())
         panel.cancel:SetEnabled(display ~= PREVIEW)
         -- The step under the mouse may have changed to chat text: let the secure button cover it
         if panel.continue:IsMouseOver() and display ~= PREVIEW then
@@ -427,15 +428,29 @@ function ns.CreateSequencePanel()
     panel.continue = CreateButton("Continue", 160, function(self) ContinueClicked(self) end)
     panel.continue:SetPoint("BOTTOMLEFT", PADDING, PADDING)
     panel.continue.isContinue = true
+    -- (off in combat, it still shows its tooltip, which says what moves the action on)
+    panel.continue:SetMotionScriptsWhileDisabled(true)
     panel.continue.onSecureClick = function(owner, mouseButton, secureVariant)
         if mouseButton == "LeftButton" then
             ContinueClicked(owner, mouseButton, secureVariant)
         end
     end
-    ns.AddTooltip(panel.continue, "Continue", {
-        "Runs the waiting step now.",
-        "Using the same action again, or the Continue key, does the same.",
-    }, PlaceTooltip)
+    ns.AddTooltip(panel.continue, "Continue", function()
+        local how = ns.ContinueOnlyByKey()
+        if not how then
+            return { "Runs the waiting step now.", "Using the same action again, or the Continue key, does the same." }
+        end
+        local lines = { "In combat the game does not let this button run the action." }
+        local key = string.match(how, "^press (.+)$")
+        if key then
+            table.insert(lines, "Press " .. key .. " (the Continue key).")
+        elseif how == "use it again" then
+            table.insert(lines, "Use the same action again: its favorite's key or the wheel.")
+        else
+            table.insert(lines, "No key reaches this action in this combat: what waits for you runs after combat.")
+        end
+        return lines
+    end, PlaceTooltip)
     panel.continue:HookScript("OnEnter", function(self)
         ns.CoverWithSecureButton(self, self.onSecureClick)
     end)

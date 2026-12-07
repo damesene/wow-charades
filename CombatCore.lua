@@ -620,6 +620,7 @@ function Core.Load()
     if not runner or not ns.data or InCombatLockdown() then
         return
     end
+    ns.Shortcuts.BeginCombat()
     local own = {}
     local ids = {}
     actionsById = {}
