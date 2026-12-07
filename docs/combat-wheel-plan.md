@@ -282,7 +282,7 @@ the enter button opens (gamepad).
 | Editing, Arrange in wheel, preview | After combat (as today) |
 | The panel's Cancel button | Says to press the Cancel key (the runner cannot hear of the click); without that key it stops only what Lua runs |
 | A `/queue` inside a `/queue` whose first step has nothing that holds | The inner `/queue` keeps the wait for the press to itself: when none of its steps holds either, the outer `/queue`'s next step goes without a press (the sequence would wait). Rare; the fix would merge the groups at the press |
-| Using a favorite again | Continues while a step needing a press may still come, even during a pause before an emote, or after the sequence passed over a step whose condition has held since (the runner has no clock and hears of the sequence only through presses; out of combat it restarts then) |
+| Using a favorite again | Continues while a step needing a press may still come, even during a pause before an emote, or after the sequence passed over a step whose condition has held since (the runner has no clock and hears of the sequence only through presses): it sends the next step that needs a press, and the emotes before it run at once. Out of combat it continues while the sequence runs, the next step now and the rest with their pauses |
 
 ## Phases
 
@@ -382,9 +382,11 @@ combat"). CHANGELOG, What's new notes with the restrictions, a short README sect
   be 0.1 s?
 - The panel's Cancel button in combat now points at the Cancel key. A secure button on the panel
   would make the whole panel protected (it could not show, hide or move in combat), so not that.
-- Using a favorite again in combat continues instead of restarting when an emote's pause comes
-  first: the runner could count the wheel's 0.2 s pulse as a clock to match out of combat, at
-  the cost of a timing model in snippets. Leave, or build it?
+- Using a favorite again: decided 2026-12-07. Out of combat it continues while the sequence runs
+  (the running pause cut short, the steps after it keep theirs; started anew only once done). In
+  combat it stays as it is: the runner has no clock, so it cannot tell a pause before an emote
+  from a step waiting for a press, and sends the next step that needs one (the emotes before it
+  run at once). A clock from the 0.2 s pulse was turned down (a timing model in snippets).
 
 ## Other addons looked at
 
