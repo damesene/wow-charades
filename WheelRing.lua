@@ -125,8 +125,13 @@ function R.BandAt(distance, count)
     return bands
 end
 
--- The item (1..count) at a clock angle in an arc, or nil
-function R.ItemAt(center, count, band, clock)
+-- Just past either end of an arc (this share of an item's width), pointing still picks the
+-- item at that end: the arc's edge is not a cliff
+R.END_SLACK = 0.5
+
+-- The item (1..count) at a clock angle in an arc, or nil; slack: how far past the arc's ends
+-- (in items' widths) the item at the end still counts
+function R.ItemAt(center, count, band, clock, slack)
     if count <= 0 then
         return nil
     end
@@ -135,9 +140,24 @@ function R.ItemAt(center, count, band, clock)
     if inBand <= 0 then
         return nil
     end
-    local place = math.floor(Relative(clock, center) / R.ItemWidth(band) + (inBand + 1) / 2 + 0.5)
-    if place >= 1 and place <= inBand then
-        return first + place
+    -- Item k's middle is at k, its sector from k - 0.5 to k + 0.5
+    local at = Relative(clock, center) / R.ItemWidth(band) + (inBand + 1) / 2
+    slack = slack or 0
+    if at < 0.5 - slack or at >= inBand + 0.5 + slack then
+        return nil
+    end
+    return first + math.max(1, math.min(inBand, math.floor(at + 0.5)))
+end
+
+-- The item (1..count) pointed at from this distance and direction, or nil: the one in the arc at
+-- that distance (past the last arc, the last), else in an arc inside it (a second arc may be
+-- shorter). slack: as for R.ItemAt.
+function R.ItemNear(center, count, clock, distance, slack)
+    for band = R.BandAt(distance, count), 1, -1 do
+        local k = R.ItemAt(center, count, band, clock, slack)
+        if k then
+            return k
+        end
     end
     return nil
 end

@@ -71,7 +71,11 @@ local RefreshRing -- below: draws the ring wheel from what is open and selected
 -- on: the wheel is in gamepad mode; pointed: the category pointed at; item: the item pointed at
 -- The gamepad helpers below live on this table too (pad.Update, ...): Wheel.lua is near the
 -- limit of top-level locals
-local pad = { on = false, phase = "categories", PREVIEW_ALPHA = 0.45, pressed = {}, placeCache = {} }
+-- mouse: the gamepad wheel's rules driven by the mouse (the General page's Pick by: Direction):
+-- the cursor's direction from the middle is the stick, a left click the enter button
+local pad = { on = false, mouse = false, phase = "categories", PREVIEW_ALPHA = 0.45, pressed = {}, placeCache = {} }
+-- What the mouse picks by its direction past the categories (aim.Toward, aim.ItemAt)
+local aim = {}
 -- The wheel in combat, drawn from what the secure wheel decides (CombatWheel.lua). on: the wheel
 -- open now is that one.
 local combat = { on = false }
@@ -87,6 +91,23 @@ local function WheelScale()
     return math.max(Ring.MIN_SCALE, math.min(Ring.MAX_SCALE, scale))
 end
 ns.WheelScale = WheelScale
+
+-- The General page's Pick by: Direction (only the direction from the middle counts, as with
+-- a gamepad) rather than Place
+function aim.ByDirection()
+    return ns.db ~= nil and ns.db.wheelPick == "DIRECTION"
+end
+
+-- The items around the whole circle: in the gamepad wheel (also driven by the mouse), and while
+-- arranging a wheel that picks by direction (arranged as it shows them)
+function aim.Circle()
+    return pad.on or (arranging and aim.ByDirection())
+end
+
+-- The middle of the wheel, where the mouse points at nothing: the ring's hub, the boxes' dead zone
+function aim.Middle()
+    return IsRing() and Ring.HUB_RADIUS or DEAD_ZONE
+end
 
 -- Favorites has a place in the wheel unless turned off on the General page; empty, it is still there
 local function ShowsFavorites()
@@ -508,7 +529,7 @@ end
 
 local function ResizeWheel()
     if IsRing() then
-        local size = Ring.Size(itemCount, pad.on and itemCount > 0 and Ring.CircleBand(itemCount) or nil)
+        local size = Ring.Size(itemCount, aim.Circle() and itemCount > 0 and Ring.CircleBand(itemCount) or nil)
         wheel:SetSize(size, size)
         return
     end
@@ -637,7 +658,7 @@ local function OpenCategory(index)
 
     local slots = {}
     outerRadius = innerRadius
-    if pad.on then
+    if aim.Circle() then
         -- The gamepad: around the whole circle, the first item at the top (only the direction
         -- of the stick counts, so every direction is as easy to reach)
         local band = IsRing() and count > 0 and Ring.CircleBand(count)
@@ -726,6 +747,95 @@ local function CursorOffset()
     local cursorX, cursorY = GetCursorPosition()
     local centerX, centerY = wheel:GetCenter()
     return cursorX / scale - centerX, cursorY / scale - centerY
+end
+
+-- Past the categories only the direction counts: the category in the cursor's direction (ring:
+-- in that place, nil for a free one; boxes: the one nearest in direction)
+function aim.Toward(dx, dy)
+    if IsRing() then
+        local slot = Ring.InnerSlot((Ring.Polar(dx, dy)))
+        for index = 1, #sources do
+            if nodes[index].slot == slot then
+                return index
+            end
+        end
+        return nil
+    end
+    local angle = math.deg(math.atan2(dy, dx))
+    local best, bestAway
+    for index = 1, #sources do
+        local away = AngleDistance(angle, nodes[index].angle or 0)
+        if not bestAway or away < bestAway then
+            best, bestAway = index, away
+        end
+    end
+    return best
+end
+
+-- Where the categories end: past this distance only the direction counts
+function aim.From()
+    return IsRing() and Ring.ITEM_REACH or math.max(DEAD_ZONE, innerRadius + NODE_HEIGHT)
+end
+
+-- Past the categories (and the free places between them): opens the category the cursor's
+-- direction calls for and returns what it selects there (an item, or a category of one action),
+-- or nil. What pointing there selects is also what a click there uses.
+function aim.Past(dx, dy)
+    if dx * dx + dy * dy < aim.From() ^ 2 then
+        return nil
+    end
+    -- With nothing open, or a category with no items to keep (one action, or empty), the
+    -- category in that direction opens (a quick flick out of the middle skips the categories)
+    local toward = aim.Toward(dx, dy)
+    if toward and toward ~= openIndex and (not openIndex or itemCount == 0) then
+        OpenCategory(toward)
+    end
+    local open = openIndex and sources[openIndex]
+    if not open then
+        return nil
+    end
+    if open.direct then
+        -- A category of one action is selected as far out as the cursor points its way
+        return toward == openIndex and nodes[openIndex] or nil
+    end
+    local item = aim.ItemAt(dx, dy)
+    if not item and toward and sources[toward].direct then
+        -- Pointing away from the open category's items, at a category of one action: that action
+        OpenCategory(toward)
+        return nodes[toward]
+    end
+    -- Else just past the end of an arc, the item at that end
+    return item or aim.ItemAt(dx, dy, Ring.END_SLACK)
+end
+
+-- The open category's item the cursor points at past the categories, or nil. Ring: by direction
+-- (and distance only to tell its arcs apart); slack: past an arc's end, as Ring.ItemAt. Boxes:
+-- the nearest, when the cursor is near it or points its way from the middle.
+function aim.ItemAt(dx, dy, slack)
+    if itemCount == 0 or not openIndex then
+        return nil
+    end
+    if IsRing() then
+        local clock, distance = Ring.Polar(dx, dy)
+        local k = Ring.ItemNear(nodes[openIndex].clock, itemCount, clock, distance, slack)
+        return k and items[k] or nil
+    elseif slack then
+        return nil -- (the boxes' fan has its own tolerance)
+    end
+    local best, bestDistance
+    for index = 1, itemCount do
+        local item = items[index]
+        local ix, iy = item.x - dx, item.y - dy
+        local itemDistance = ix * ix + iy * iy
+        if not bestDistance or itemDistance < bestDistance then
+            best, bestDistance = item, itemDistance
+        end
+    end
+    local angle = math.deg(math.atan2(dy, dx))
+    if best and bestDistance > ITEM_WIDTH * ITEM_WIDTH and AngleDistance(angle, best.angle) > FAN_SELECT_TOLERANCE then
+        return nil
+    end
+    return best
 end
 
 -- Where the two icons sit: in the ring wheel both fit inside its larger hub
@@ -849,7 +959,7 @@ end
 -- trigger may count as up for the gamepad's state before its binding sees it let go.
 pad.RELEASE_WAIT, pad.SECURE_RELEASE_WAIT = 0.15, 1
 function pad.CheckRelease()
-    if InCombatLockdown() or ns.Gamepad.WheelButtonHeld() ~= false then
+    if pad.mouse or InCombatLockdown() or ns.Gamepad.WheelButtonHeld() ~= false then
         pad.upSince = nil
         return false
     end
@@ -881,8 +991,22 @@ function pad.IndicatorRadius()
     return ns.GamepadIndicator.ClearRadius(46, boxes, 8, 20)
 end
 
+-- The stick: the gamepad's, or picking by direction with the mouse, the cursor's direction
+-- from the middle (length 1; 0 in the middle, where it points at nothing)
+function pad.Stick()
+    if not pad.mouse then
+        return ns.Gamepad.StickState()
+    end
+    local dx, dy = CursorOffset()
+    local distance = math.sqrt(dx * dx + dy * dy)
+    if distance < aim.Middle() then
+        return 0, 0, 0
+    end
+    return dx / distance, dy / distance, 1
+end
+
 function pad.Update()
-    local x, y, length = ns.Gamepad.StickState()
+    local x, y, length = pad.Stick()
     local clock = ns.Gamepad.StickClock(x, y, length, ns.Gamepad.DeadZone())
     ns.GamepadIndicator.Update(wheel.indicator, clock, pad.indicatorRadius)
     if pad.phase == "items" then
@@ -1091,7 +1215,7 @@ function combat.PadUpdate()
             pad.ShowPhase("categories")
         end
     end
-    local x, y, length = ns.Gamepad.StickState()
+    local x, y, length = pad.Stick()
     ns.GamepadIndicator.Update(wheel.indicator, ns.Gamepad.StickClock(x, y, length, ns.Gamepad.DeadZone()), pad.indicatorRadius)
     local pointed, selected = ns.CombatWheel.PadDisplay(x, y, length)
     if pointed and not sources[pointed] then
@@ -1126,6 +1250,9 @@ local function OnUpdate()
     if pad.on then
         if pad.CheckRelease() then
             return
+        end
+        if pad.mouse then
+            UpdateModifierHint()
         end
         pad.Update()
         pad.UpdateHint()
@@ -1196,73 +1323,8 @@ local function OnUpdate()
         return
     end
 
-    if IsRing() then
-        -- Past the categories, the item in the arc at that distance and in that direction
-        local clock, distance = Ring.Polar(dx, dy)
-        if not openIndex and distance >= Ring.ITEM_REACH then
-            -- A quick flick out of the middle: the category in that direction
-            local slot = Ring.InnerSlot(clock)
-            for index = 1, #sources do
-                if nodes[index].slot == slot then
-                    OpenCategory(index)
-                    break
-                end
-            end
-        end
-        if distance < Ring.ITEM_REACH or itemCount == 0 or not openIndex then
-            SelectItem(nil)
-            return
-        end
-        -- An outer arc with nothing in that direction: the arc inside it (pointing past an item
-        -- of the first arc still selects it when a second arc is shorter)
-        local k
-        for band = Ring.BandAt(distance, itemCount), 1, -1 do
-            k = Ring.ItemAt(nodes[openIndex].clock, itemCount, band, clock)
-            if k then
-                break
-            end
-        end
-        SelectItem(k and items[k] or nil)
-        return
-    end
-
-    local distance = math.sqrt(dx * dx + dy * dy)
-    if not openIndex and distance >= innerRadius + NODE_HEIGHT then
-        -- A quick flick out of the middle that skipped the categories: the one in that direction
-        local angle = math.deg(math.atan2(dy, dx))
-        local best, bestDistance
-        for index = 1, #sources do
-            local away = AngleDistance(angle, nodes[index].angle or 0)
-            if not bestDistance or away < bestDistance then
-                best, bestDistance = index, away
-            end
-        end
-        if best then
-            OpenCategory(best)
-        end
-    end
-    if distance < math.max(DEAD_ZONE, innerRadius + NODE_HEIGHT) or itemCount == 0 then
-        SelectItem(nil)
-        return
-    end
-
-    -- The item nearest to the cursor, so rows work too; pointing well away from the fan
-    -- selects nothing
-    local best, bestDistance
-    for index = 1, itemCount do
-        local item = items[index]
-        local ix, iy = item.x - dx, item.y - dy
-        local itemDistance = ix * ix + iy * iy
-        if not bestDistance or itemDistance < bestDistance then
-            best, bestDistance = item, itemDistance
-        end
-    end
-    -- Selected when the cursor is near it, or points its way from the middle
-    local angle = math.deg(math.atan2(dy, dx))
-    if best and bestDistance > ITEM_WIDTH * ITEM_WIDTH and AngleDistance(angle, best.angle) > FAN_SELECT_TOLERANCE then
-        best = nil
-    end
-    SelectItem(best)
+    -- Past the categories (and the free places between them) only the direction counts
+    SelectItem(aim.Past(dx, dy))
 end
 
 local function ReleaseSecureCatcher()
@@ -1289,7 +1351,7 @@ local function CloseWheel(runSelected, secureVariant)
 end
 
 local DirectNodeUnderMouse -- below: a category of one action under the cursor
-local OpenItemUnderMouse -- below: an item of the open category under the cursor
+local OpenItemUnderMouse -- below: what a click on the open category's items uses
 
 local function ItemUnderMouse()
     -- An item of the open category first: its edge may overlap a neighbouring node's hit area
@@ -1302,23 +1364,15 @@ end
 
 function OpenItemUnderMouse()
     if IsRing() then
-        -- On an item's sector (or just past the last arc)
-        if itemCount == 0 or not openIndex then
-            return nil
-        end
-        local clock, distance = Ring.Polar(CursorOffset())
-        local band = Ring.BandAt(distance, itemCount)
-        local first = Ring.BandRadii(1)
-        local _, last = Ring.BandRadii(band)
-        if distance < first - Ring.BAND_GAP or distance > last + 20 then
-            return nil
-        end
-        -- As when pointing: an outer arc with nothing there gives the arc inside it
-        for inner = band, 1, -1 do
-            local k = Ring.ItemAt(nodes[openIndex].clock, itemCount, inner, clock)
-            if k then
-                return items[k]
-            end
+        -- Past the categories a click uses what pointing there selects: only the direction
+        -- counts there (an item, or a category of one action). In the gap just inside, an item
+        -- of the open category.
+        local dx, dy = CursorOffset()
+        local _, distance = Ring.Polar(dx, dy)
+        if distance >= Ring.ITEM_REACH then
+            return aim.Past(dx, dy)
+        elseif distance >= Ring.BAND_RADIUS1 - Ring.BAND_GAP then
+            return aim.ItemAt(dx, dy)
         end
         return nil
     end
@@ -1360,7 +1414,7 @@ local function DecideSecureClick(_, mouseButton)
         return pad.Plan(mouseButton == "PadEnter" and "enter" or "back")
     end
     if mouseButton == "WheelPad" then
-        if pad.on then
+        if pad.on and not pad.mouse then
             return pad.Plan("release")
         end
         -- Opened with a gamepad button but no gamepad in use: as the wheel key
@@ -1373,6 +1427,18 @@ local function DecideSecureClick(_, mouseButton)
     end
     if usesIcon and OnSettingsIcon() then
         return { options = true }
+    end
+    if pad.mouse then
+        -- Picking by direction: the gamepad's rules, with a left click as its enter button and
+        -- the right button (unless it closes the wheel) as its back button
+        if mouseButton == "WheelKey" then
+            return pad.Plan("release")
+        elseif mouseButton == "LeftButton" then
+            return pad.Plan("enter")
+        elseif mouseButton == "RightButton" then
+            return ns.db.wheelRightClickCancels and { close = true } or pad.Plan("back")
+        end
+        return nil
     end
     if mouseButton == "WheelKey" then
         -- With click-to-confirm, releasing the key only closes the wheel
@@ -1422,13 +1488,19 @@ local function OnWheelMouseDown(mouseButton)
         CloseWheel(false)
         return
     end
-    -- In gamepad mode the stick points; a left click would find items by the mouse's layout
+    -- In gamepad mode the stick points; a left click would find items by the mouse's layout.
+    -- Picking by direction with the mouse, a left click is the gamepad's enter button.
     if pad.on and mouseButton == "LeftButton" then
+        if pad.mouse then
+            pad.OnButton("enter")
+        end
         return
     end
     if mouseButton == "RightButton" then
         if ns.db.wheelRightClickCancels then
             CloseWheel(false)
+        elseif pad.mouse then
+            pad.OnButton("back")
         end
     elseif mouseButton == "LeftButton" and ns.db.wheelConfirmClick and selectedItem then
         CloseWheel(true)
@@ -1736,6 +1808,8 @@ end
 local layout
 
 local function ApplyLayout()
+    -- The items around the whole circle keep clear of the categories where they are now
+    pad.placeCache = {}
     if IsRing() then
         layout = ComputeRingLayout()
         innerRadius = layout.radius
@@ -1788,17 +1862,23 @@ local function PlaceRingArrangeButtons()
     local y = Ring.INNER_RADIUS2 + 14
     -- Any open item sector reaching into the place below the wheel where the buttons go?
     local above = false
-    for k = 1, itemCount do
-        local item = items[k]
-        if item.clock and item.band then
-            local r1, r2 = Ring.BandRadii(item.band)
-            for _, r in ipairs({ r1, (r1 + r2) / 2, r2 }) do
-                local half = Ring.ItemWidth(item.band) / 2
-                for _, offset in ipairs({ -half, 0, half }) do
-                    local angle = math.rad(item.clock + offset)
-                    local x, py = math.sin(angle) * r, math.cos(angle) * r
-                    if py < -(y - 4) and math.abs(x) < 130 then
-                        above = true
+    if aim.Circle() and itemCount > 0 then
+        -- Items around the whole circle (arranging a wheel that picks by direction): below them
+        local _, outer = Ring.BandRadii(Ring.CircleBand(itemCount))
+        y = outer + 10
+    else
+        for k = 1, itemCount do
+            local item = items[k]
+            if item.clock and item.band then
+                local r1, r2 = Ring.BandRadii(item.band)
+                for _, r in ipairs({ r1, (r1 + r2) / 2, r2 }) do
+                    local half = Ring.ItemWidth(item.band) / 2
+                    for _, offset in ipairs({ -half, 0, half }) do
+                        local angle = math.rad(item.clock + offset)
+                        local x, py = math.sin(angle) * r, math.cos(angle) * r
+                        if py < -(y - 4) and math.abs(x) < 130 then
+                            above = true
+                        end
                     end
                 end
             end
@@ -2193,8 +2273,24 @@ function pad.OnButton(kind)
     end
 end
 
--- fromPad: opened with a gamepad button; with a gamepad in use the stick points then
-local function OpenWheel(fromPad)
+-- The gamepad's rules for the mouse (Pick by: Direction), the wheel's middle at the cursor:
+-- on Favorites' items when it opens on Favorites, else on the categories
+function pad.StartMouse()
+    pad.on, pad.mouse = true, true
+    pad.hintOn, pad.hintReserve = false, 0
+    pad.indicatorRadius = pad.IndicatorRadius()
+    textSize.FitCenterIn(pad.indicatorRadius - 6)
+    if OpensOnFavorites() and layout.hasFavorites then
+        pad.ShowPhase("items", 1)
+    else
+        pad.ShowPhase("categories")
+    end
+end
+
+-- fromPad: opened with a gamepad button; with a gamepad in use the stick points then.
+-- byDirection: the mouse picks by direction (nil: as the General page says; the secure wheel in
+-- combat says what it does)
+local function OpenWheel(fromPad, byDirection)
     if not ns.data then
         return
     end
@@ -2203,12 +2299,28 @@ local function OpenWheel(fromPad)
     wheel.arrangeBar:Hide()
     wheel.hint:Hide()
     hoverNode, lastTime, stillSince = nil, nil, nil
-    pad.on, pad.phase, pad.pointed, pad.item, pad.pressed, pad.placeCache = false, "categories", nil, nil, {}, {}
+    pad.on, pad.mouse, pad.phase, pad.pointed, pad.item, pad.pressed, pad.placeCache = false, false, "categories", nil, nil, {}, {}
     pad.upSince = nil
     pad.on = fromPad and ns.Gamepad.StartReading(pad.OnButton, combat.on) or false
     pad.FadeCategories()
     BuildSources()
     ApplyLayout()
+    if byDirection == nil then
+        byDirection = aim.ByDirection()
+    end
+
+    if not pad.on and byDirection then
+        -- Its middle at the cursor: the cursor starts pointing at nothing
+        local scale = UIParent:GetEffectiveScale()
+        local cursorX, cursorY = GetCursorPosition()
+        wheel:ClearAllPoints()
+        wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cursorX / scale, cursorY / scale)
+        pad.StartMouse()
+        catcher:Show()
+        wheel:Show()
+        ShowSecureCatcher()
+        return
+    end
 
     if pad.on then
         -- In the middle of the screen (the cursor means nothing to a gamepad; a little higher
@@ -2283,12 +2395,15 @@ function ns.PreviewWheel()
     wheel.arrangeBar:Hide()
     hoverNode, lastTime, stillSince = nil, nil, nil
     ApplyWheelStyle()
+    pad.on, pad.mouse, pad.phase, pad.pointed, pad.item, pad.placeCache = false, false, "categories", nil, nil, {}
     BuildSources()
     ApplyLayout()
     wheel:ClearAllPoints()
     wheel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     -- As the wheel key would open it
-    if OpensOnFavorites() and layout.hasFavorites then
+    if aim.ByDirection() then
+        pad.StartMouse()
+    elseif OpensOnFavorites() and layout.hasFavorites then
         OpenCategory(1)
     else
         ShowNothingOpen()
@@ -2359,6 +2474,8 @@ function ns.ArrangeWheel()
     ApplyWheelStyle()
     BuildSources()
     HideItems()
+    -- (items around the whole circle, when it picks by direction: no button hints under it)
+    pad.hintReserve = 0
     arranging = true
     UpdateBoxMouse()
     arrangeRadius = nil
@@ -2390,7 +2507,7 @@ function ns.WheelCombatData()
     local taken
     if wheel:IsShown() and not (arranging or previewing or combat.on) then
         local x, y = wheel:GetCenter()
-        taken = { x = x, y = y, open = openIndex, pad = pad.on or nil }
+        taken = { x = x, y = y, open = openIndex, pad = pad.on or nil, mouse = pad.mouse or nil }
         if pad.on then
             taken.phase = pad.phase
             taken.open = pad.phase == "items" and openIndex or nil
@@ -2401,11 +2518,13 @@ function ns.WheelCombatData()
     end
     ApplyWheelStyle()
     arranging = false
-    pad.on = false
+    pad.on, pad.mouse = false, false
     BuildSources()
     ApplyLayout()
     local data = {
         ring = IsRing(),
+        direction = aim.ByDirection(),
+        endSlack = Ring.END_SLACK,
         nodes = {},
         openAt = (OpensOnFavorites() and layout.hasFavorites) and 1 or nil,
         nodeHalfWidth = NODE_WIDTH / 2 + NODE_HOVER_PADDING,
@@ -2456,7 +2575,14 @@ function ns.WheelCombatData()
     if data.openAt then
         data.offsetX, data.offsetY = nodes[1].x, nodes[1].y
     end
-    if taken and taken.pad then
+    if taken and taken.mouse then
+        -- Picking by direction: open again where it was, the phase as the secure wheel has it
+        data.taken = taken
+        combat.on = true
+        OpenWheel(false, true)
+        wheel:ClearAllPoints()
+        wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)
+    elseif taken and taken.pad then
         -- The gamepad wheel opens again for the secure wheel, in the phase it was in
         data.taken = taken
         combat.on = true
@@ -2482,8 +2608,8 @@ function ns.WheelCombatData()
 end
 
 -- Shows or closes the wheel as the secure wheel in combat has it (CombatWheel.lua); fromPad:
--- opened with the gamepad
-function ns.ShowCombatWheel(shown, fromPad)
+-- opened with the gamepad; byDirection: the mouse picks by direction
+function ns.ShowCombatWheel(shown, fromPad, byDirection)
     if not wheel or shown == (wheel:IsShown() and combat.on) then
         return
     end
@@ -2493,7 +2619,7 @@ function ns.ShowCombatWheel(shown, fromPad)
         end
         -- (before it opens: the gamepad wheel then leaves its buttons to the secure wheel)
         combat.on = true
-        OpenWheel(fromPad)
+        OpenWheel(fromPad, byDirection or false)
         if pad.on then
             combat.PadUpdate()
         else
@@ -2542,7 +2668,7 @@ function ns.CreateWheel()
     wheel:SetScript("OnUpdate", OnUpdate)
     wheel:SetScript("OnHide", function()
         ns.Gamepad.StopReading()
-        pad.on = false
+        pad.on, pad.mouse = false, false
         combat.on = false
         pad.FadeCategories()
         -- (the preview and Arrange in wheel show the wheel without OpenWheel)
@@ -2723,7 +2849,7 @@ function ns.CreateWheel()
         -- A repeated press while it is open does not reopen it (it would lose the phase). A
         -- press while the wheel is open from the keyboard is ignored, and so is its release.
         if down and wheel:IsShown() then
-            self.ignored = not pad.on
+            self.ignored = not pad.on or pad.mouse
             return
         elseif not down and self.ignored then
             self.ignored = false

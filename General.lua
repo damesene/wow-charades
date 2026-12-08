@@ -280,7 +280,16 @@ local function CreateWheelSection(x)
         "Release the key: point at an item and let go of the wheel key.",
         "Left click: hold the key and click an item. Releasing the key closes the wheel without doing anything.",
     })
-    page.showFavoritesCheck = CreateCheck(x, -390, "Show Favorites", function() return ns.db.wheelShowFavorites ~= false end, function(value)
+    page.pickDropdown = CreateDropdownRow(x, -388, "Pick by", 130, {
+        { key = "PLACE", text = "Place" },
+        { key = "DIRECTION", text = "Direction" },
+    }, function() return ns.db.wheelPick == "DIRECTION" and "DIRECTION" or "PLACE" end, function(key)
+        ns.db.wheelPick = key
+    end, {
+        "Place: point at a category to open it, then further out at one of its actions. Past the categories only the direction counts.",
+        "Direction: only the direction from the middle counts, as with a gamepad. Point at a category and left click to show its actions around the whole circle, then point at one. A category of one action is used as it is; a click in the middle goes back to the categories.",
+    })
+    page.showFavoritesCheck = CreateCheck(x, -416, "Show Favorites", function() return ns.db.wheelShowFavorites ~= false end, function(value)
         ns.db.wheelShowFavorites = value
         for _, refresh in ipairs(refreshers) do
             refresh()
@@ -293,10 +302,10 @@ local function CreateWheelSection(x)
         "Favorites stay in the menu, the quick menu and their key bindings either way.",
     })
     -- Indented under Show Favorites: it only matters while Favorites is in the wheel
-    page.openFavoritesCheck = CreateCheck(x + 26, -416, "Open on Favorites", function() return ns.db.wheelOpenFavorites ~= false end, function(value)
+    page.openFavoritesCheck = CreateCheck(x + 26, -442, "Open on Favorites", function() return ns.db.wheelOpenFavorites ~= false end, function(value)
         ns.db.wheelOpenFavorites = value
     end, {
-        "On: the wheel opens with Favorites under the cursor and its items ready; a short flick picks one.",
+        "On: the wheel opens with Favorites under the cursor and its items ready; a short flick picks one. Picking by direction: with Favorites' actions around the circle.",
         "Off: the cursor starts in the middle of the wheel and nothing is open.",
     })
     table.insert(refreshers, function()
@@ -306,10 +315,11 @@ local function CreateWheelSection(x)
         page.openFavoritesCheck.label:SetAlpha(on and 1 or 0.45)
     end)
     local cancelGet, cancelSet = Setting("wheelRightClickCancels")
-    CreateCheck(x, -444, "Right-click closes the wheel", cancelGet, cancelSet, {
+    CreateCheck(x, -470, "Right-click closes the wheel", cancelGet, cancelSet, {
         "Works wherever the cursor is, also over an item. Escape always closes the wheel.",
+        "Off, picking by direction: a right click goes back to the categories.",
     })
-    page.modifierIconsCheck = CreateCheck(x, -472, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)
+    page.modifierIconsCheck = CreateCheck(x, -498, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)
         ns.db.wheelModifierIcons = value
         for _, refresh in ipairs(refreshers) do
             refresh()
@@ -319,7 +329,7 @@ local function CreateWheelSection(x)
         "Off: holding it does nothing.",
     })
     -- Indented under the checkbox: the key belongs to the icons
-    page.modifierDropdown = CreateDropdownRow(x + 26, -498, "Hold this key", 80, {
+    page.modifierDropdown = CreateDropdownRow(x + 26, -524, "Hold this key", 80, {
         { key = "SHIFT", text = "Shift" },
         { key = "CTRL", text = "Ctrl" },
         { key = "ALT", text = "Alt" },

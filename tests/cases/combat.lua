@@ -561,6 +561,16 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   -- a category of one action is that action
   move(nodes[3].x, nodes[3].y)
   check("combat wheel: a category of one action is selected itself" .. tag, env().OPEN == 3 and env().SEL == -1 and CharadesWheel.center.text == "Cheer")
+  -- past the categories only the direction counts: further out it stays selected, and from the
+  -- open items of another category, pointing its way past them selects it
+  move(nodes[3].x * 3, nodes[3].y * 3)
+  check("combat wheel: further out in its direction it stays selected" .. tag, env().OPEN == 3 and env().SEL == -1 and CharadesWheel.center.text == "Cheer")
+  move(0, 0)
+  move(nodes[3].x * 3, nodes[3].y * 3)
+  check("combat wheel: a flick out of the middle past it selects it" .. tag, env().OPEN == 3 and env().SEL == -1)
+  move(nodes[2].x, nodes[2].y)
+  move(nodes[3].x * 3, nodes[3].y * 3)
+  check("combat wheel: pointing its way past the open category's items selects it" .. tag, env().OPEN == 3 and env().SEL == -1 and CharadesWheel.center.text == "Cheer")
   -- the middle closes the open category
   move(0, 0)
   check("combat wheel: the middle closes it" .. tag, env().OPEN == nil and env().SEL == 0)
@@ -583,19 +593,24 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   before = #log
   secureClick(catcherC, "LeftButton")
   check("combat wheel: a click on an item uses it" .. tag, macros(before) == "/y Bye" and not CharadesWheel.shown)
-  -- a click next to an item (pointing at it, not on it) does not use it, as out of combat
+  -- Boxes: a click next to an item (pointing at it, not on it) does not use it, as out of
+  -- combat. The ring: past the categories only the direction counts, a click further out uses it.
   openWheel()
   move(nodes[2].x, nodes[2].y)
   bye = frames("item")[2]
   local offX = style == "BOXES" and 70 or 0
-  local offR = style == "RING" and 60 or 0
+  local offR = style == "RING" and 120 or 0
   local length = math.sqrt(bye.x * bye.x + bye.y * bye.y)
   move(bye.x + offX + bye.x / length * offR, bye.y + bye.y / length * offR)
   local pointed = env().SEL
   before = #log
   secureClick(catcherC, "LeftButton")
-  check("combat wheel: a click next to an item does not use it" .. tag, pointed == 2 and macros(before) == "" and CharadesWheel.shown)
-  secureClick(runner, "WheelEscape")
+  if style == "RING" then
+    check("combat wheel: a click further out in an item's direction uses it" .. tag, pointed == 2 and macros(before) == "/y Bye" and not CharadesWheel.shown)
+  else
+    check("combat wheel: a click next to an item does not use it" .. tag, pointed == 2 and macros(before) == "" and CharadesWheel.shown)
+    secureClick(runner, "WheelEscape")
+  end
   -- Escape closes it without using anything
   openWheel()
   move(nodes[2].x, nodes[2].y); move(hi.x, hi.y)
@@ -616,6 +631,164 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   combatEnd()
 end
 ns.SetWheelStyle("RING")
+
+-- past the categories the wheel out of combat and the runner's "_point" pick alike: every
+-- direction, from an open category of 3 and one of 11 (two arcs), near and far
+do
+  local titles = { "Favorites", "Talk", "Cheer", "Many" }
+  local labels = { {}, {}, {}, {} }
+  for k, action in ipairs(ns.data.favorites) do labels[1][k] = ns.LabelFor(action) end
+  for i, category in ipairs(ns.data.categories) do
+    for k, item in ipairs(category.items) do labels[i + 1][k] = item.label end
+  end
+  for _, style in ipairs({ "RING", "BOXES" }) do
+    ns.SetWheelStyle(style)
+    local cases = {}
+    for _, index in ipairs({ 2, 4 }) do
+      cursor = { 500, 400 }
+      Charades_Wheel("down")
+      local n = frames("node")[index]
+      local r = math.sqrt(n.x * n.x + n.y * n.y)
+      local distances = style == "RING" and { ns.WheelRing.BandMiddle(1), ns.WheelRing.BandMiddle(2), 500 } or { r * 1.6, r * 2.5, 700 }
+      CharadesWheel:Hide()
+      for _, distance in ipairs(distances) do
+        for clock = 2.5, 360, 5 do
+          table.insert(cases, { index = index, x = math.sin(math.rad(clock)) * distance, y = math.cos(math.rad(clock)) * distance })
+        end
+      end
+    end
+    -- out of combat: open the category, then point there
+    for _, case in ipairs(cases) do
+      cursor = { 500, 400 }
+      Charades_Wheel("down")
+      local n = frames("node")[case.index]
+      cursor = { 500 + n.x, 400 + n.y }
+      CharadesWheel.scripts.OnUpdate(CharadesWheel); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+      cursor = { 500 + case.x, 400 + case.y }
+      CharadesWheel.scripts.OnUpdate(CharadesWheel)
+      case.lua = CharadesWheel.center.text
+      CharadesWheel:Hide()
+    end
+    -- in combat: the same open category, the same point
+    combatStart()
+    local mismatch = {}
+    for _, case in ipairs(cases) do
+      runner:SetAttribute("wopen", case.index)
+      local open, selected = ns.CombatWheel.Pick(case.x, case.y)
+      local text = ""
+      if selected == -1 then
+        text = titles[open]
+      elseif selected > 0 then
+        text = labels[open][selected]
+      elseif open and titles[open] ~= "Cheer" then
+        text = titles[open]
+      end
+      if text ~= case.lua then
+        table.insert(mismatch, case.index .. "@" .. math.floor(case.x) .. "," .. math.floor(case.y) .. " " .. tostring(case.lua) .. "/" .. tostring(text))
+      end
+    end
+    runner:SetAttribute("wopen", 0)
+    combatEnd()
+    check("combat wheel: past the categories it picks as out of combat (" .. style .. ", " .. #cases .. " points)", #mismatch == 0,
+      table.concat(mismatch, "; "))
+  end
+  ns.SetWheelStyle("RING")
+end
+
+-- picking by direction in combat ("dir"): the gamepad's rules, with the cursor's direction from
+-- the middle as the stick, a left click as the enter button
+do
+  local function dir(clock, distance)
+    move(math.sin(math.rad(clock)) * distance, math.cos(math.rad(clock)) * distance)
+  end
+  local function clockOf(n) return n.clock or (90 - n.angle) % 360 end
+  local function itemsShown() local n = 0; for _ in pairs(frames("item")) do n = n + 1 end return n end
+  -- a click on the wheel, then a frame: the screen follows the runner
+  local function click(button)
+    secureClick(catcherC, button)
+    CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  end
+  ns.db.wheelPick = "DIRECTION"
+  ns.db.wheelRightClickCancels = true
+  for _, style in ipairs({ "RING", "BOXES" }) do
+    local tag = " (" .. style .. ")"
+    ns.SetWheelStyle(style)
+    ns.CancelSequence()
+    combatStart()
+    cursor = { 500, 400 }
+    secureHalf(runner, "WheelKey", true)
+    check("combat dir: the press opens it by direction, on Favorites' actions" .. tag, env().MODE == "dir" and env().PHASE == "items"
+      and env().PADOPEN == 1 and runner:GetAttribute("wmode") == "dir" and CharadesWheel.shown and catcherC.shown
+      and not CharadesCombatWheelProbe.shown and overrides["ESCAPE"] ~= nil)
+    dir(180, 60)
+    check("combat dir: just out of the middle the direction picks, runner and screen alike" .. tag, env().SEL == 2
+      and CharadesWheel.center.text == ns.LabelFor("Ahoj"))
+    dir(180, 700)
+    local before = #log
+    secureHalf(runner, "WheelKey", false)
+    check("combat dir: releasing the key uses it" .. tag, macros(before) == "/s Ahoj" and not CharadesWheel.shown and not catcherC.shown
+      and overrides["ESCAPE"] == nil)
+    -- a click in the middle goes back; pointing at a category, a click enters it
+    ns.CancelSequence()
+    cursor = { 500, 400 }
+    secureHalf(runner, "WheelKey", true)
+    dir(0, 0)
+    click("LeftButton")
+    check("combat dir: a click in the middle goes back to the categories" .. tag, env().PHASE == "categories" and CharadesWheel.shown and itemsShown() == 0)
+    local talk = frames("node")[2]
+    dir(clockOf(talk), 500)
+    check("combat dir: pointing at a category shows it" .. tag, env().POINTED == 2 and CharadesWheel.center.text == "Talk" and itemsShown() == 3)
+    click("LeftButton")
+    check("combat dir: a click enters it" .. tag, env().PHASE == "items" and env().PADOPEN == 2 and frames("item")[1].alpha == 1)
+    dir(frames("item")[2].clock, 500)
+    check("combat dir: its action in that direction" .. tag, env().SEL == 2 and CharadesWheel.center.text == "Bye")
+    before = #log
+    click("LeftButton")
+    check("combat dir: a click uses it" .. tag, macros(before) == "/y Bye" and not CharadesWheel.shown)
+    -- a category of one action, released on
+    ns.CancelSequence()
+    cursor = { 500, 400 }
+    secureHalf(runner, "WheelKey", true)
+    dir(0, 0)
+    click("LeftButton")
+    dir(clockOf(frames("node")[3]), 500)
+    before = #log
+    secureHalf(runner, "WheelKey", false)
+    local after = table.concat(log, ",", before + 1)
+    check("combat dir: a category of one action is used on the release" .. tag, (after:find("CHEER") or after:find("cheer")) ~= nil and not CharadesWheel.shown, after)
+    -- the right button closes it (General page), Escape too
+    ns.CancelSequence()
+    cursor = { 500, 400 }
+    secureHalf(runner, "WheelKey", true)
+    click("RightButton")
+    check("combat dir: right-click closes it" .. tag, not CharadesWheel.shown and runner:GetAttribute("wstate") == "closed")
+    cursor = { 500, 400 }
+    secureHalf(runner, "WheelKey", true)
+    secureClick(runner, "WheelEscape")
+    check("combat dir: Escape closes it" .. tag, not CharadesWheel.shown and not catcherC.shown)
+    combatEnd()
+  end
+  ns.SetWheelStyle("RING")
+  -- combat starting while it is open: the runner goes on in the phase it was in
+  ns.CancelSequence()
+  cursor = { 500, 400 }
+  secureHalf(CharadesSecureWheel, "WheelKey", true)
+  secureClick(CharadesSecureWheel, "LeftButton")
+  local talk = frames("node")[2]
+  cursor = { 500 + math.sin(math.rad(talk.clock)) * 500, 400 + math.cos(math.rad(talk.clock)) * 500 }
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  secureClick(CharadesSecureWheel, "LeftButton")
+  combatStart()
+  check("combat dir: taken over at combat start, in its phase", runner:GetAttribute("wstate") == "open" and runner:GetAttribute("wmode") == "dir"
+    and runner:GetAttribute("wphase") == "items" and runner:GetAttribute("wpadopen") == 2 and CharadesWheel.shown and catcherC.shown)
+  dir(0, 500)
+  local before = #log
+  secureHalf(CharadesSecureWheel, "WheelKey", false)
+  check("combat dir: taken over, the release uses the item pointed at", macros(before) == "/s Hi there" and not CharadesWheel.shown)
+  combatEnd()
+  ns.CancelSequence()
+  ns.db.wheelPick = "PLACE"
+end
 
 -- combat starting while the wheel is open with the mouse: the key's release may come to the
 -- out-of-combat wheel button that got its press; it acts for the runner then
