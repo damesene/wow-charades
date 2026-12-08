@@ -10,6 +10,10 @@
 
 - **Past the categories only the direction counts.** A category of one action stays selected as far out as you point its way (before, only while the cursor was on it), also after a quick flick out of the middle, and pointing its way past another category's actions selects it. An item stays selected just past the end of its arc (half an item's width), unless a category of one action is there. In the ring a click past the categories uses what is selected (before, only up to 20 px past the last arc).
 
+### Fixed
+
+- **The gamepad wheel in combat, style Boxes:** with many actions in a category (placed on an ellipse, not evenly apart), the stick could pick the neighbour of the box it pointed at. It now picks the box it points at, as out of combat.
+
 ## 1.7.0
 
 ### New

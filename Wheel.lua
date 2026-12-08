@@ -2503,8 +2503,13 @@ function ns.ResetWheelArrangement()
 end
 
 -- The clocks of count items around the whole circle, as the wheel places them with reserve kept
--- for the button hints
-function combat.CircleClocks(count, reserve)
+-- for the button hints. cache: kept by the caller while the categories stay where they are (the
+-- search takes a moment, and only the count and the reserve change its result then).
+function combat.CircleClocks(count, reserve, cache)
+    local key = count .. ":" .. reserve
+    if cache[key] then
+        return cache[key]
+    end
     local clocks = {}
     for k = 1, count do
         clocks[k] = ns.Gamepad.CircleClock(k, count)
@@ -2518,6 +2523,7 @@ function combat.CircleClocks(count, reserve)
         clocks[k] = place.clock
     end
     pad.hintReserve, pad.placeCache = saved, {}
+    cache[key] = clocks
     return clocks
 end
 
@@ -2579,6 +2585,8 @@ function ns.WheelCombatData()
     data.deadZone = ns.Gamepad.DeadZone()
     data.padReach = IsRing() and Ring.INNER_WIDTH / 2 or 180
     local padClocks = pad.CategoryClocks()
+    local circles = {} -- (combat.CircleClocks)
+    local hintReserve = pad.HintReserve(ns.db.gamepadHints ~= false)
     for index = 1, #sources do
         local node, source = nodes[index], sources[index]
         if not node:IsShown() then
@@ -2592,11 +2600,11 @@ function ns.WheelCombatData()
         end
         -- Around the whole circle, where the gamepad wheel (with its hints) and the wheel that
         -- picks by direction (without) show them: in Boxes not evenly apart
-        local padClocks, dirClocks = combat.CircleClocks(count, pad.HintReserve(ns.db.gamepadHints ~= false)), combat.CircleClocks(count, 0)
+        local itemPadClocks, itemDirClocks = combat.CircleClocks(count, hintReserve, circles), combat.CircleClocks(count, 0, circles)
         for k, slot in ipairs(combat.MouseSlots(index, count)) do
             local radians = math.rad(slot.angle)
             entry.items[k] = { action = source.entries[k].action, x = math.cos(radians) * slot.radius,
-                y = math.sin(radians) * slot.radius, angle = slot.angle, padClock = padClocks[k], dirClock = dirClocks[k] }
+                y = math.sin(radians) * slot.radius, angle = slot.angle, padClock = itemPadClocks[k], dirClock = itemDirClocks[k] }
         end
         table.insert(data.nodes, entry)
     end

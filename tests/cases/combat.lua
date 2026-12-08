@@ -784,6 +784,7 @@ do
   local wrong, uneven = {}, false
   for k, item in pairs(frames("item")) do
     if math.abs(item.clock - (k - 1) * 360 / 11) > 1 then uneven = true end
+    dir(0, 0) -- (from the middle: the pick before would stay within the hysteresis of a close neighbour)
     dir(item.clock, 900)
     if env().SEL ~= k or CharadesWheel.center.text ~= item.labelText then table.insert(wrong, k .. ":" .. tostring(env().SEL)) end
   end
@@ -1054,6 +1055,39 @@ secureHalf(runner, "WheelPadEnter", false)
 check("combat pad wheel: an enter pressed before it opened does not count", CharadesWheel.shown and env().PHASE == "items")
 secureClick(runner, "WheelEscape")
 combatEnd()
+-- Boxes on a wide screen: the items' ellipse (with room kept for the button hints) puts them not
+-- evenly apart; the runner picks the box the stick points at, as the screen shows it
+do
+  ns.SetWheelStyle("BOXES")
+  local savedW, savedH = rawget(UIParent, "GetWidth"), rawget(UIParent, "GetHeight")
+  rawset(UIParent, "GetWidth", function() return 1600 end); rawset(UIParent, "GetHeight", function() return 300 end)
+  ns.db.gamepadHints = true
+  ns.CancelSequence()
+  combatStart()
+  stick(nil)
+  secureHalf(runner, "WheelPad", true)
+  padPress("WheelPadBack")
+  local many
+  for _, n in pairs(frames("node")) do if n.labelText == "Many" then many = n end end
+  stick((90 - many.angle) % 360)
+  padPress("WheelPadEnter")
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  local wrong, uneven = {}, false
+  for k, item in pairs(frames("item")) do
+    if math.abs(item.clock - (k - 1) * 360 / 11) > 1 then uneven = true end
+    -- (from the middle: the pick before would stay within the hysteresis of a close neighbour)
+    stick(nil); stateTick()
+    stick(item.clock)
+    stateTick()
+    if env().SEL ~= k or CharadesWheel.center.text ~= item.labelText then table.insert(wrong, k .. ":" .. tostring(env().SEL)) end
+  end
+  check("combat pad wheel: (Boxes on a wide screen: the items not evenly apart)", uneven and env().PADOPEN == many.index)
+  check("combat pad wheel: Boxes, the runner picks the box the stick points at", #wrong == 0, table.concat(wrong, ", "))
+  secureClick(runner, "WheelEscape")
+  combatEnd()
+  rawset(UIParent, "GetWidth", savedW); rawset(UIParent, "GetHeight", savedH)
+  ns.SetWheelStyle("RING")
+end
 SetBinding("PADRTRIGGER"); SetBinding(padBackKey); ns.UpdateSecureKeys()
 
 -- gamepad pairs in combat (WoW Forever, CombatPairs.lua): the runner looks at the gamepad at each
