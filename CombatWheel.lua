@@ -98,9 +98,10 @@ for i = 1, w.count do
     node.items = newtable()
     local k = 0
     for entry in gmatch(list or "", "[^;]+") do
-        local plan, ix, iy, ia = strsplit(":", entry)
+        local plan, ix, iy, ia, pc, dc = strsplit(":", entry)
         local item = newtable()
         item.plan, item.x, item.y, item.angle = tonumber(plan) or 0, tonumber(ix) or 0, tonumber(iy) or 0, tonumber(ia) or 0
+        item.padClock, item.dirClock = tonumber(pc) or -1, tonumber(dc) or -1
         k = k + 1
         node.items[k] = item
     end
@@ -347,7 +348,13 @@ local best, bestAway, prevAway = nil, nil, nil
 for i = 1, count do
     local center = -1
     if items then
-        center = (i - 1) * 360 / count
+        -- where the wheel shows it around the circle (Boxes: on an ellipse, with or without the
+        -- gamepad's button hints under the wheel)
+        local item = w.nodes[PADOPEN].items[i]
+        center = MODE == "dir" and item.dirClock or item.padClock
+        if center < 0 then
+            center = (i - 1) * 360 / count
+        end
     else
         center = w.nodes[i].padClock
     end
@@ -977,6 +984,7 @@ local function Load(add, runner)
         local items = {}
         for k, item in ipairs(node.items) do
             items[k] = (add(item.action) or 0) .. ":" .. Number(item.x) .. ":" .. Number(item.y) .. ":" .. Number(item.angle)
+                .. ":" .. Number(item.padClock) .. ":" .. Number(item.dirClock)
         end
         runner:SetAttribute("wnode" .. index, table.concat({
             node.direct and add(node.direct) or 0, node.slot, Number(node.clock), Number(node.x), Number(node.y),

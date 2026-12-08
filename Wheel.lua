@@ -1133,13 +1133,19 @@ local function SequencePanelRect()
         bottom = panel:GetBottom() * scale - midY, top = panel:GetTop() * scale - midY }
 end
 
+-- The room the button hints keep under the gamepad wheel in Boxes (its items' ellipse is that
+-- much lower); hintOn: the hints are shown
+function pad.HintReserve(hintOn)
+    local Hints = ns.GamepadHints
+    return hintOn and not IsRing() and (Hints.HEIGHT + Hints.GAP + Hints.MARGIN) or 0
+end
+
 -- Where the gamepad wheel goes, and the hints under it (or over it, or nowhere when there is
 -- no room without covering the wheel or the sequence panel). Before the phase is shown, the
 -- room for the hints is kept, so the boxes' circle stays above it.
 function pad.PrepareHint()
-    local Hints = ns.GamepadHints
     pad.hintOn = ns.db.gamepadHints ~= false
-    pad.hintReserve = pad.hintOn and not IsRing() and (Hints.HEIGHT + Hints.GAP + Hints.MARGIN) or 0
+    pad.hintReserve = pad.HintReserve(pad.hintOn)
     wheel:ClearAllPoints()
     wheel:SetPoint("CENTER", UIParent, "CENTER", 0, pad.hintReserve / 2)
     wheel.hint:Hide()
@@ -2496,6 +2502,25 @@ function ns.ResetWheelArrangement()
     ResetArrangement()
 end
 
+-- The clocks of count items around the whole circle, as the wheel places them with reserve kept
+-- for the button hints
+function combat.CircleClocks(count, reserve)
+    local clocks = {}
+    for k = 1, count do
+        clocks[k] = ns.Gamepad.CircleClock(k, count)
+    end
+    if count == 0 or IsRing() then
+        return clocks
+    end
+    local saved = pad.hintReserve
+    pad.hintReserve, pad.placeCache = reserve, {}
+    for k, place in ipairs(pad.CirclePlaces(clocks)) do
+        clocks[k] = place.clock
+    end
+    pad.hintReserve, pad.placeCache = saved, {}
+    return clocks
+end
+
 -- The wheel as the secure wheel in combat needs it (CombatWheel.lua): the layout of a wheel
 -- opened now, with the mouse. Positions in the wheel's units, from its middle. When the wheel
 -- is open with the mouse (combat starts while you choose), data.taken says where it is and what
@@ -2565,10 +2590,13 @@ function ns.WheelCombatData()
         if IsRing() then
             entry.fan = math.min(count, Ring.BAND_ITEMS) * Ring.ItemWidth(1) / 2
         end
+        -- Around the whole circle, where the gamepad wheel (with its hints) and the wheel that
+        -- picks by direction (without) show them: in Boxes not evenly apart
+        local padClocks, dirClocks = combat.CircleClocks(count, pad.HintReserve(ns.db.gamepadHints ~= false)), combat.CircleClocks(count, 0)
         for k, slot in ipairs(combat.MouseSlots(index, count)) do
             local radians = math.rad(slot.angle)
             entry.items[k] = { action = source.entries[k].action, x = math.cos(radians) * slot.radius,
-                y = math.sin(radians) * slot.radius, angle = slot.angle }
+                y = math.sin(radians) * slot.radius, angle = slot.angle, padClock = padClocks[k], dirClock = dirClocks[k] }
         end
         table.insert(data.nodes, entry)
     end
@@ -2586,7 +2614,7 @@ function ns.WheelCombatData()
         -- The gamepad wheel opens again for the secure wheel, in the phase it was in
         data.taken = taken
         combat.on = true
-        OpenWheel(true)
+        OpenWheel(true, false)
         if not pad.on then
             CloseWheel(false)
             data.taken = nil
@@ -2758,8 +2786,12 @@ function ns.CreateWheel()
                 ToggleArrangeItems(self)
                 return
             end
-            -- In gamepad mode the stick and its buttons choose (pad.phase would not follow)
+            -- In gamepad mode the stick and its buttons choose (pad.phase would not follow);
+            -- picking by direction, a click on a box is a click anywhere
             if pad.on then
+                if pad.mouse then
+                    OnWheelMouseDown("LeftButton")
+                end
                 return
             end
             local source = sources[self.index]
@@ -2788,8 +2820,14 @@ function ns.CreateWheel()
         local item = CreateBox(ITEM_WIDTH, ITEM_HEIGHT)
         -- Clicking works too, for people who prefer it over releasing the key
         item:SetScript("OnClick", function(self)
-            -- In gamepad mode the stick and its buttons choose (a faint preview is not chosen)
-            if arranging or pad.on then
+            -- In gamepad mode the stick and its buttons choose (a faint preview is not chosen);
+            -- picking by direction, a click on a box is a click anywhere
+            if arranging then
+                return
+            elseif pad.on then
+                if pad.mouse then
+                    OnWheelMouseDown("LeftButton")
+                end
                 return
             end
             if previewing then

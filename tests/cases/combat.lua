@@ -768,6 +768,30 @@ do
     check("combat dir: Escape closes it" .. tag, not CharadesWheel.shown and not catcherC.shown)
     combatEnd()
   end
+  -- Boxes: the actions sit on an ellipse (a wide screen), not evenly apart in direction: the
+  -- runner picks the box the cursor points at, as the screen shows it
+  ns.SetWheelStyle("BOXES")
+  local savedW, savedH = rawget(UIParent, "GetWidth"), rawget(UIParent, "GetHeight")
+  rawset(UIParent, "GetWidth", function() return 1600 end); rawset(UIParent, "GetHeight", function() return 300 end)
+  ns.CancelSequence()
+  combatStart()
+  cursor = { 500, 400 }
+  secureHalf(runner, "WheelKey", true)
+  dir(0, 0)
+  click("LeftButton")
+  dir(clockOf(frames("node")[4]), 500)
+  click("LeftButton")
+  local wrong, uneven = {}, false
+  for k, item in pairs(frames("item")) do
+    if math.abs(item.clock - (k - 1) * 360 / 11) > 1 then uneven = true end
+    dir(item.clock, 900)
+    if env().SEL ~= k or CharadesWheel.center.text ~= item.labelText then table.insert(wrong, k .. ":" .. tostring(env().SEL)) end
+  end
+  check("combat dir: (Boxes on a wide screen: the actions not evenly apart)", uneven and env().PADOPEN == 4)
+  check("combat dir: Boxes, the runner picks the action the cursor points at", #wrong == 0, table.concat(wrong, ", "))
+  secureClick(runner, "WheelEscape")
+  combatEnd()
+  rawset(UIParent, "GetWidth", savedW); rawset(UIParent, "GetHeight", savedH)
   ns.SetWheelStyle("RING")
   -- combat starting while it is open: the runner goes on in the phase it was in
   ns.CancelSequence()
@@ -957,6 +981,19 @@ local beforeTake = #log
 -- (the release of the button pressed before combat may come to the button that got the press)
 secureHalf(CharadesSecureWheel, "WheelPad", false)
 check("combat pad wheel: letting go uses what the stick points at", macros(beforeTake) == "/s Ahoj" and not CharadesWheel.shown)
+combatEnd()
+ns.CancelSequence()
+-- the gamepad no longer in use as combat starts: the wheel closes, also when the mouse picks by
+-- direction (it does not come back as the mouse's wheel while the runner reads the stick)
+stick(nil)
+secureHalf(CharadesSecureWheel, "WheelPad", true)
+ns.db.wheelPick = "DIRECTION"
+local padEnabled = C_GamePad.IsEnabled
+C_GamePad.IsEnabled = function() return false end
+combatStart()
+check("combat pad wheel: the gamepad gone as combat starts, it closes", not CharadesWheel.shown and runner:GetAttribute("wstate") == "closed")
+C_GamePad.IsEnabled = padEnabled
+ns.db.wheelPick = "PLACE"
 combatEnd()
 ns.CancelSequence()
 -- Continue on the gamepad's back button too: the wheel takes the button while open only
