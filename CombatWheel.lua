@@ -984,7 +984,7 @@ local function Load(add, runner)
         local items = {}
         for k, item in ipairs(node.items) do
             items[k] = (add(item.action) or 0) .. ":" .. Number(item.x) .. ":" .. Number(item.y) .. ":" .. Number(item.angle)
-                .. ":" .. Number(item.padClock) .. ":" .. Number(item.dirClock)
+                .. ":" .. Number(item.padClock or -1) .. ":" .. Number(item.dirClock or -1)
         end
         runner:SetAttribute("wnode" .. index, table.concat({
             node.direct and add(node.direct) or 0, node.slot, Number(node.clock), Number(node.x), Number(node.y),
