@@ -50,16 +50,46 @@ check("direct: it lights up as selected", direct.sector.fill.vertex[1] == ns.THE
 log = {}
 secureClick(CharadesSecureWheel, "WheelKey")
 check("direct: releasing the key on it runs its action", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
--- further out in its direction: nothing selected, releasing does nothing
+-- further out in its direction only the direction counts: still selected, releasing uses it
 cursor = { 500, 400 }
 Charades_Wheel("down")
 ringAt(direct.slot * 30, R.INNER_MIDDLE)
 ringAt(direct.slot * 30, R.INNER_MIDDLE)
-ringAt(direct.slot * 30, R.BandMiddle(1))
-check("direct: further out selects nothing", not direct.sector.fill.vertex or direct.sector.fill.vertex[1] ~= ns.THEMES.MODERN.styles.normal.activeBg[1])
+ringAt(direct.slot * 30, R.BandMiddle(3) + 40)
+check("direct: further out in its direction it stays selected", direct.sector.fill.vertex and direct.sector.fill.vertex[1] == ns.THEMES.MODERN.styles.normal.activeBg[1]
+  and CharadesWheel.center.text == "Just roar")
 log = {}
 secureClick(CharadesSecureWheel, "WheelKey")
-check("direct: releasing there does nothing", #log == 0 and not CharadesWheel.shown)
+check("direct: releasing there runs its action", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
+-- a flick straight out of the middle past it (skipping the ring) selects it too
+cursor = { 500, 400 }
+Charades_Wheel("down")
+ringAt(0, 10)
+ringAt(direct.slot * 30, R.BandMiddle(2))
+check("direct: a flick out of the middle past it selects it", CharadesWheel.center.text == "Just roar")
+-- from Favorites' items (open on Favorites), pointing past the ring at it selects it
+ringAt(0, R.BandMiddle(1))
+check("direct: (Favorites' item selected)", CharadesWheel.center.text ~= "Just roar")
+ringAt(direct.slot * 30, R.BandMiddle(1))
+check("direct: pointing at it past the ring, away from the open items, selects it", CharadesWheel.center.text == "Just roar")
+log = {}
+cursor = { 500 + math.sin(math.rad(direct.slot * 30)) * 300, 400 + math.cos(math.rad(direct.slot * 30)) * 300 }
+secureClick(CharadesSecureWheel, "LeftButton")
+check("direct: a click past the ring in its direction runs it", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
+-- past the ring at a free place: nothing
+cursor = { 500, 400 }
+Charades_Wheel("down")
+ringAt(direct.slot * 30, R.INNER_MIDDLE)
+ringAt(direct.slot * 30, R.INNER_MIDDLE)
+local freeClock
+for slot = 0, 11 do
+  local taken = false
+  for _, w in ipairs(all) do if rawget(w, "parent") == CharadesWheel and w.shown and rawget(w, "index") and w.slot == slot then taken = true end end
+  if not taken and not freeClock then freeClock = slot * 30 end
+end
+ringAt(freeClock, R.BandMiddle(1))
+check("direct: past the ring at a free place nothing is selected", CharadesWheel.center.text == "")
+CharadesWheel:Hide()
 -- from an open group to the direct category: the group's items close
 cursor = { 500, 400 }
 Charades_Wheel("down")
@@ -124,14 +154,14 @@ Charades_Wheel("down")
 check("direct: Favorites with one item opens its item", CharadesWheel.center.text == "Favorites" and lipShown(node("Group")))
 CharadesWheel:Hide()
 
--- further out from a direct category the hub is empty: releasing there uses nothing
+-- further out from a direct category the hub still names it
 cursor = { 500, 400 }
 Charades_Wheel("down")
 direct = node("Just roar")
 ringAt(direct.slot * 30, R.INNER_MIDDLE)
 ringAt(direct.slot * 30, R.INNER_MIDDLE)
 ringAt(direct.slot * 30, R.BandMiddle(1))
-check("direct: further out the hub is empty", CharadesWheel.center.text == "")
+check("direct: further out the hub names it", CharadesWheel.center.text == "Just roar")
 CharadesWheel:Hide()
 -- a click on an open item's inner edge, over a direct neighbour, uses the item
 ns.data.categories[1].items = {}
@@ -147,6 +177,38 @@ log = {}
 secureClick(CharadesSecureWheel, "LeftButton")
 check("direct: an item's edge over a direct neighbour runs the item", last() == "EMOTE:BOW")
 CharadesWheel:Hide()
+-- just past the end of an arc the item at that end is still selected, unless a category of one
+-- action is in that direction: that one wins
+ns.data.categories[1].items = { { label = "G1", action = "/bow" }, { label = "G2", action = "/wave" }, { label = "G3", action = "/cheer" } }
+cursor = { 500, 400 }
+Charades_Wheel("down")
+group, direct = node("Group"), node("Just roar")
+ringAt(group.slot * 30, R.INNER_MIDDLE)
+ringAt(group.slot * 30, R.INNER_MIDDLE)
+local edge = 1.5 * R.ItemWidth(1)
+ringAt(120 - edge - 4, R.BandMiddle(1))
+check("direct: just past the start of an arc, its first item", CharadesWheel.center.text == "G1")
+ringAt(120 - edge - R.END_SLACK * R.ItemWidth(1) - 2, R.BandMiddle(1))
+check("direct: further past it, nothing", CharadesWheel.center.text == "Group")
+ringAt(150, R.BandMiddle(1))
+check("direct: (its end's slack reaches the direct neighbour's middle)", 120 + edge + R.END_SLACK * R.ItemWidth(1) > 150)
+check("direct: there the direct neighbour wins over the slack", CharadesWheel.center.text == "Just roar")
+CharadesWheel:Hide()
+-- Boxes: past a direct category's box, in its direction, it stays selected
+ns.SetWheelStyle("BOXES")
+cursor = { 500, 400 }
+Charades_Wheel("down")
+direct = node("Just roar")
+cursor = { 500 + direct.x, 400 + direct.y }
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+cursor = { 500 + direct.x * 2.5, 400 + direct.y * 2.5 }
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("direct: Boxes, past its box in its direction it stays selected", CharadesWheel.center.text == "Just roar")
+log = {}
+secureClick(CharadesSecureWheel, "WheelKey")
+check("direct: Boxes, releasing there runs it", last() == "EMOTE:ROAR")
+ns.SetWheelStyle("RING")
 ns.data.categories[1].wheelAngle, ns.data.categories[2].wheelAngle = nil, nil
 
 ns.data.favorites, ns.data.categories = savedFavorites, savedCategories

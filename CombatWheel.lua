@@ -9,7 +9,10 @@ local _, ns = ...
 --   - pointing at a category opens it; in the ring a category under the open arc's items opens
 --     only when the cursor rests on it (on its way to an item it would switch by mistake)
 --   - the middle closes it; a flick out of the middle opens the category in that direction
---   - past the categories, the item pointed at is the selected one
+--   - past the categories only the direction counts: the open category's item pointed at, or a
+--     category of one action in that direction
+-- Picking by direction (the General page), the wheel follows the gamepad's rules ("dir"): the
+-- cursor's direction from the middle is the stick, a left click the enter button.
 -- The secure code looks at the cursor whenever it moves: a tiny protected frame ("probe") sits
 -- on the cursor and the game's hover driver hides it when the cursor leaves it, which runs a
 -- snippet that looks and puts it back. Moving faster than the quick speed loses the probe (the
@@ -25,9 +28,10 @@ local _, ns = ...
 -- button takes the mouse clicks while the wheel is open, and Escape closes it.
 --
 -- The runner's attributes the Lua side reads (Wheel.lua through the functions below, and
--- CombatCore.lua): "wstate" (open/closed), "wmode" (mouse/pad), "wopen" (the open category, 0
--- none), "wphase" and "wpadopen" (gamepad), "wpadprev" (the gamepad's last pick), "wtaken" (a
--- wheel taken over at combat start), "ownkeys" (CombatCore's key=button list).
+-- CombatCore.lua): "wstate" (open/closed), "wmode" (mouse, pad, or dir: the mouse picking by
+-- direction), "wopen" (the open category, 0 none), "wphase" and "wpadopen" (gamepad and dir),
+-- "wpadprev" (their last pick), "wtaken" (a wheel taken over at combat start), "ownkeys"
+-- (CombatCore's key=button list).
 
 local W = {}
 ns.CombatWheel = W
@@ -43,7 +47,7 @@ local PROBE_SIZE = 2
 local HEAD = {
     "style", "hub", "reach", "selectFrom", "openAt", "ox", "oy", "halfW", "halfH", "itemW", "tol", "still",
     "count", "way", "slots", "innerW", "bands", "bandItems", "r1", "depth", "gap", "widths", "deadZone",
-    "padReach", "stick", "padKeys", "itemH", "quickStep", "hysteresis",
+    "padReach", "stick", "padKeys", "itemH", "quickStep", "hysteresis", "direction", "slack",
 }
 
 -- The secure frames (made with the runner, see Create)
@@ -63,6 +67,7 @@ local w = newtable()
 local ]=] .. table.concat(HEAD, ", ") .. [=[ = strsplit("\031", head)
 w.itemH = tonumber(itemH) or 0
 w.quickStep, w.hysteresis = tonumber(quickStep) or 12, tonumber(hysteresis) or 0
+w.direction, w.slack = direction == "1", tonumber(slack) or 0
 w.deadZone, w.padReach, w.stick, w.padKeys = tonumber(deadZone) or 0.1, tonumber(padReach) or 180, tonumber(stick), padKeys or ""
 w.ring = style == "ring"
 w.hub, w.reach, w.selectFrom = tonumber(hub), tonumber(reach), tonumber(selectFrom)
@@ -158,38 +163,50 @@ if d < w.hub then
     SEL = 0
     return
 end
-if not OPEN and d >= w.reach then
-    if w.ring then
-        local slot = math.floor((clock + w.innerW / 2) / w.innerW) % w.slots
-        for i = 1, w.count do
-            if not OPEN and w.nodes[i].slot == slot then
-                OPEN = i
-            end
+-- Past the categories (and the free places between them) only the direction counts
+SEL = 0
+if d < w.selectFrom then
+    return
+end
+-- The category in that direction: in the ring the one in that place, in Boxes the nearest
+local toward = nil
+if w.ring then
+    local slot = math.floor((clock + w.innerW / 2) / w.innerW) % w.slots
+    for i = 1, w.count do
+        if not toward and w.nodes[i].slot == slot then
+            toward = i
         end
-    else
-        local best, bestAway = nil, nil
-        for i = 1, w.count do
-            local away = math.abs(angle - w.nodes[i].angle) % 360
-            if away > 180 then
-                away = 360 - away
-            end
-            if not bestAway or away < bestAway then
-                best, bestAway = i, away
-            end
+    end
+else
+    local bestAway = nil
+    for i = 1, w.count do
+        local away = math.abs(angle - w.nodes[i].angle) % 360
+        if away > 180 then
+            away = 360 - away
         end
-        OPEN = best
+        if not bestAway or away < bestAway then
+            toward, bestAway = i, away
+        end
     end
 end
-SEL = 0
-if not OPEN or d < w.selectFrom then
+-- With nothing open, or a category with no items to keep (one action, or empty), the one in
+-- that direction opens (a quick flick out of the middle skips the categories)
+if toward and toward ~= OPEN and (not OPEN or w.nodes[OPEN].count == 0) then
+    OPEN = toward
+end
+if not OPEN then
     return
 end
 local open = w.nodes[OPEN]
-local count = open.count
-if count == 0 then
+if open.direct > 0 then
+    -- one action: selected as far out as the cursor points its way
+    if toward == OPEN then
+        SEL = -1
+    end
     return
 end
-if w.ring then
+local count = open.count
+if count > 0 and w.ring then
     local bands = math.min(w.bands, math.ceil(count / w.bandItems))
     local band = bands
     for b = bands - 1, 1, -1 do
@@ -198,85 +215,87 @@ if w.ring then
             band = b
         end
     end
-    for b = band, 1, -1 do
-        if SEL == 0 then
-            local first = (b - 1) * w.bandItems
-            local inBand = math.min(w.bandItems, count - first)
-            if inBand > 0 then
-                local relative = (clock - open.clock + 180) % 360 - 180
-                local place = math.floor(relative / w.widths[b] + (inBand + 1) / 2 + 0.5)
-                if place >= 1 and place <= inBand then
-                    SEL = first + place
+    -- the arc at that distance, else one inside it (Ring.ItemNear); only when none has an item
+    -- there and no category of one action is there (below), the item just past an arc's end
+    local relative = (clock - open.clock + 180) % 360 - 180
+    for pass = 0, 1 do
+        if pass == 1 and SEL == 0 and toward and w.nodes[toward].direct > 0 then
+            OPEN = toward
+            SEL = -1
+            return
+        end
+        local slack = pass * w.slack
+        for b = band, 1, -1 do
+            if SEL == 0 then
+                local first = (b - 1) * w.bandItems
+                local inBand = math.min(w.bandItems, count - first)
+                if inBand > 0 then
+                    local at = relative / w.widths[b] + (inBand + 1) / 2
+                    if at >= 0.5 - slack and at < inBand + 0.5 + slack then
+                        SEL = first + math.max(1, math.min(inBand, math.floor(at + 0.5)))
+                    end
                 end
             end
         end
     end
-    return
-end
-local best, bestDistance = 0, nil
-for k = 1, count do
-    local item = open.items[k]
-    local ix, iy = item.x - dx, item.y - dy
-    local distance = ix * ix + iy * iy
-    if not bestDistance or distance < bestDistance then
-        best, bestDistance = k, distance
+elseif count > 0 then
+    local best, bestDistance = 0, nil
+    for k = 1, count do
+        local item = open.items[k]
+        local ix, iy = item.x - dx, item.y - dy
+        local distance = ix * ix + iy * iy
+        if not bestDistance or distance < bestDistance then
+            best, bestDistance = k, distance
+        end
     end
-end
-if best > 0 and bestDistance > w.itemW * w.itemW then
-    local away = math.abs(angle - open.items[best].angle) % 360
-    if away > 180 then
-        away = 360 - away
+    if best > 0 and bestDistance > w.itemW * w.itemW then
+        local away = math.abs(angle - open.items[best].angle) % 360
+        if away > 180 then
+            away = 360 - away
+        end
+        if away > w.tolerance then
+            best = 0
+        end
     end
-    if away > w.tolerance then
-        best = 0
-    end
+    SEL = best
 end
-SEL = best
+-- pointing away from the open category's items, at a category of one action: that action
+if SEL == 0 and toward and w.nodes[toward].direct > 0 then
+    OPEN = toward
+    SEL = -1
+end
 ]=]
 
 -- What a click at dx, dy is on: the plan id of the item of the open category right under it, or
--- of a category of one action under it; 0 for nothing. The rules of Wheel.lua's ItemUnderMouse.
+-- of a category of one action under it; in the ring past the categories, of what pointing there
+-- selects (SEL, from the look the release just took); 0 for nothing. The rules of Wheel.lua's
+-- ItemUnderMouse.
 local UNDER = [=[
 local dx, dy = ...
 local w = WHEEL
 local clock = math.deg(math.atan2(dx, dy)) % 360
 local d = math.sqrt(dx * dx + dy * dy)
 local open = OPEN and w.nodes[OPEN]
-if open and open.count > 0 then
-    if w.ring then
-        local count = open.count
-        local bands = math.min(w.bands, math.ceil(count / w.bandItems))
-        local band = bands
-        for b = bands - 1, 1, -1 do
-            if d < w.r1 + (b - 1) * (w.depth + w.gap) + w.depth + w.gap / 2 then
-                band = b
-            end
+if w.ring then
+    if d >= w.selectFrom then
+        -- past the categories only the direction counts: what pointing there selects (the
+        -- release looked just now)
+        if open and SEL == -1 then
+            return open.direct
+        elseif open and SEL > 0 and open.items[SEL] then
+            return open.items[SEL].plan
         end
-        local last = w.r1 + (band - 1) * (w.depth + w.gap) + w.depth
-        if d >= w.r1 - w.gap and d <= last + 20 then
-            for b = band, 1, -1 do
-                local first = (b - 1) * w.bandItems
-                local inBand = math.min(w.bandItems, count - first)
-                if inBand > 0 then
-                    local relative = (clock - open.clock + 180) % 360 - 180
-                    local place = math.floor(relative / w.widths[b] + (inBand + 1) / 2 + 0.5)
-                    if place >= 1 and place <= inBand then
-                        return open.items[first + place].plan
-                    end
-                end
-            end
-        end
-    else
-        for k = 1, open.count do
-            local item = open.items[k]
-            if math.abs(dx - item.x) <= w.itemW / 2 and math.abs(dy - item.y) <= w.itemH / 2 then
-                return item.plan
-            end
+        return 0
+    end
+    if open and open.count > 0 and d >= w.r1 - w.gap then
+        -- in the gap just inside: an item of the open category (its first arc)
+        local inBand = math.min(w.bandItems, open.count)
+        local place = math.floor(((clock - open.clock + 180) % 360 - 180) / w.widths[1] + (inBand + 1) / 2 + 0.5)
+        if place >= 1 and place <= inBand then
+            return open.items[place].plan
         end
     end
-end
-if w.ring then
-    if d >= w.hub and d < w.reach then
+    if d >= w.hub then
         local slot = math.floor((clock + w.innerW / 2) / w.innerW) % w.slots
         for i = 1, w.count do
             if w.nodes[i].slot == slot then
@@ -285,6 +304,14 @@ if w.ring then
         end
     end
     return 0
+end
+if open and open.count > 0 then
+    for k = 1, open.count do
+        local item = open.items[k]
+        if math.abs(dx - item.x) <= w.itemW / 2 and math.abs(dy - item.y) <= w.itemH / 2 then
+            return item.plan
+        end
+    end
 end
 for i = 1, w.count do
     local n = w.nodes[i]
@@ -383,15 +410,24 @@ PRESSED = newtable()
 -- was open, CombatPairs.lua)
 WOPENS = (WOPENS or 0) + 1
 OPEN, SEL, POINTED, STILLX, STILLY, LASTX, LASTY, ARMX, ARMY = WHEEL.openAt, 0, nil, nil, nil, nil, nil, nil, nil
-if button == "WheelPad" then
-    MODE = "pad"
+if button == "WheelPad" or WHEEL.direction then
+    -- The gamepad's rules: with the stick, or ("dir") with the cursor's direction from the
+    -- wheel's middle, which is at the cursor; its clicks are the enter and back buttons
+    MODE = button == "WheelPad" and "pad" or "dir"
     PHASE, PADOPEN, PREV = "categories", nil, nil
     self:SetAttribute("wpadprev", 0)
     if WHEEL.openAt then
         PHASE, PADOPEN = "items", WHEEL.openAt
     end
-    for key, which in gmatch(WHEEL.padKeys, "([^;=]+)=([^;]+)") do
-        self:SetBindingClick(true, key, self, which)
+    if MODE == "pad" then
+        for key, which in gmatch(WHEEL.padKeys, "([^;=]+)=([^;]+)") do
+            self:SetBindingClick(true, key, self, which)
+        end
+    else
+        local anchor = self:GetFrameRef("wanchor")
+        anchor:ClearAllPoints()
+        anchor:SetPoint("CENTER", "$cursor", 0, 0)
+        self:GetFrameRef("wcatcher"):Show()
     end
     self:SetAttribute("wphase", PHASE)
     self:SetAttribute("wpadopen", PADOPEN or 0)
@@ -451,14 +487,31 @@ if MODE == "mouse" then
 end
 ]=]
 
--- The gamepad's stick now, through the pad rules
+-- The gamepad's stick now, through the pad rules; picking by direction with the mouse ("dir"),
+-- the cursor's direction from the middle as the stick (length 1; 0 in the middle)
 local PAD_SAMPLE = [=[
-local state = GetGamePadState()
-local stick = state and state.sticks and WHEEL.stick and state.sticks[WHEEL.stick]
-if stick then
-    self:RunAttribute("_padpoint", stick.x, stick.y, stick.len, PREV)
+if MODE == "dir" then
+    local fx, fy = self:GetFrameRef("wanchor"):GetMousePosition()
+    if fx then
+        local size = self:GetAttribute("wsize")
+        local dx, dy = (fx - 0.5) * size, (fy - 0.5) * size
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d >= WHEEL.hub then
+            self:RunAttribute("_padpoint", dx / d, dy / d, 1, PREV)
+        else
+            self:RunAttribute("_padpoint", 0, 0, 0, PREV)
+        end
+    else
+        POINTED, SEL = nil, 0
+    end
 else
-    POINTED, SEL = nil, 0
+    local state = GetGamePadState()
+    local stick = state and state.sticks and WHEEL.stick and state.sticks[WHEEL.stick]
+    if stick then
+        self:RunAttribute("_padpoint", stick.x, stick.y, stick.len, PREV)
+    else
+        POINTED, SEL = nil, 0
+    end
 end
 if PHASE == "items" then
     PREV = SEL > 0 and SEL or nil
@@ -471,10 +524,11 @@ self:SetAttribute("wpadprev", PREV or 0)
 -- A gamepad button let go while the wheel is open: the plan id of what it uses, or nil. The
 -- rules of Gamepad.lua's Plan: letting go of the wheel button uses what is pointed at (with
 -- click-to-confirm it only closes); enter enters the category pointed at, or uses the item or
--- the category of one action; back goes back to the categories.
+-- the category of one action; back goes back to the categories. click: a mouse click as the
+-- enter or back button (picking by direction), which needs no press while the wheel was open.
 local PAD_RELEASE = [=[
-local button = ...
-if (button == "WheelPadEnter" or button == "WheelPadBack") and not PRESSED[button] then
+local button, click = ...
+if (button == "WheelPadEnter" or button == "WheelPadBack") and not PRESSED[button] and not click then
     return nil
 end
 PRESSED[button] = nil
@@ -600,6 +654,26 @@ if MODE == "pad" then
     end
     return nil
 end
+if MODE == "dir" then
+    -- Picking by direction: the wheel key as the gamepad's wheel button, a left click as its
+    -- enter button, the right button as its back button (unless it closes the wheel)
+    if button == "WheelRight" and self:GetAttribute("wrightcancels") then
+        self:RunAttribute("_wclose")
+        return nil
+    end
+    local as = nil
+    if button == "WheelKey" then
+        as = "WheelPad"
+    elseif button == "WheelClick" then
+        as = "WheelPadEnter"
+    elseif button == "WheelRight" then
+        as = "WheelPadBack"
+    end
+    if as then
+        return self:RunAttribute("_padrelease", as, 1)
+    end
+    return nil
+end
 if button ~= "WheelKey" and button ~= "WheelClick" and button ~= "WheelRight" then
     return nil
 end
@@ -670,7 +744,7 @@ end
 if self:GetAttribute("wstate") ~= "open" or not WHEEL then
     return
 end
-if MODE == "pad" then
+if MODE ~= "mouse" then
     self:RunAttribute("_padsample")
     return
 end
@@ -888,6 +962,7 @@ local function Load(add, runner)
         r1 = Number(data.bandRadius1), depth = Number(data.bandDepth), gap = Number(data.bandGap), widths = table.concat(widths, ","),
         deadZone = Number(data.deadZone), padReach = Number(data.padReach), stick = ns.Gamepad.StickIndex() or 0,
         padKeys = PadKeys(), itemH = Number(data.itemHeight), quickStep = Number(data.quickStep), hysteresis = Number(data.hysteresis),
+        direction = data.direction and "1" or "0", slack = Number(data.endSlack),
     }
     local fields = {}
     for index, name in ipairs(HEAD) do
@@ -912,10 +987,14 @@ local function Load(add, runner)
     local taken = data.taken
     if taken then
         if taken.pad then
-            runner:SetAttribute("wmode", "pad")
+            runner:SetAttribute("wmode", taken.mouse and "dir" or "pad")
             runner:SetAttribute("wphase", taken.phase)
             runner:SetAttribute("wpadopen", taken.open or 0)
             runner:SetAttribute("wpadprev", 0)
+            if taken.mouse then
+                anchor:ClearAllPoints()
+                anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)
+            end
         else
             anchor:ClearAllPoints()
             anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)
@@ -947,7 +1026,7 @@ local function Bind(runner)
     end
     runner:SetAttribute("ownkeys", table.concat(own, ";"))
     if W.taken then
-        if W.taken.pad then
+        if W.taken.pad and not W.taken.mouse then
             for _, entry in ipairs(ns.Gamepad.WheelButtonKeys()) do
                 SetOverrideBindingClick(runner, true, entry[1], runner:GetName(), entry[2] == "enter" and "WheelPadEnter" or "WheelPadBack")
             end
@@ -978,7 +1057,8 @@ end
 
 -- After a press: the wheel shows open or closed as the secure wheel has it
 local function Sync(runner)
-    ns.ShowCombatWheel(runner:GetAttribute("wstate") == "open", runner:GetAttribute("wmode") == "pad")
+    local mode = runner:GetAttribute("wmode")
+    ns.ShowCombatWheel(runner:GetAttribute("wstate") == "open", mode == "pad", mode == "dir")
 end
 
 local function Create(runner)

@@ -48,6 +48,7 @@ local SETTING_DEFAULTS = {
     panelView = "mine", -- "mine" or "all"
     wheelRightClickCancels = true,
     wheelConfirmClick = false,
+    wheelPick = "PLACE", -- what picks in the wheel: PLACE (where the cursor is; past the categories its direction) or DIRECTION (only its direction, the gamepad's rules)
     wheelModifierIcons = true, -- off: holding the modifier in the wheel does nothing
     wheelModifier = "SHIFT", -- held in the open wheel for Arrange and Options: SHIFT, CTRL or ALT
     wheelShowFavorites = true, -- off: no Favorites in the wheel, its place is free for a category
