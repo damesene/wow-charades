@@ -164,6 +164,11 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   log = {}
   CharadesWheelCatcher.scripts.OnMouseDown(CharadesWheelCatcher, "LeftButton")
   check("direction: a click closes the preview, nothing used" .. tag, #log == 0 and not CharadesWheel.shown)
+  -- a click right on a box (Boxes take the mouse) closes it too
+  ns.PreviewWheel()
+  items = shownItems()
+  items[1].scripts.OnClick(items[1])
+  check("direction: a click on an action's box closes the preview, nothing used" .. tag, #log == 0 and not CharadesWheel.shown)
 end
 ns.SetWheelStyle("RING")
 
