@@ -737,6 +737,11 @@ do
   ns.db.wheelRightClickCancels = false
   combatStart()
   openWheel()
+  move(0, 120)
+  local combatDot = CharadesWheel.indicator.views.DOT and CharadesWheel.indicator.views.DOT.dot
+  check("combat wheel: the indicator shows the cursor's direction", combatDot and combatDot.shown and combatDot.cy > 15)
+  secureClick(runner, "WheelEscape")
+  openWheel()
   secureClick(catcherC, "RightButton")
   CharadesWheel.scripts.OnUpdate(CharadesWheel)
   check("combat wheel: the right button as Back closes the open category", env().OPEN == nil and env().SHUT == 1

@@ -1029,6 +1029,28 @@ function pad.Stick()
     return dx / distance, dy / distance, 1
 end
 
+-- The direction indicator for the mouse picking by place, in the ring (the gamepad's, as the
+-- Gamepad page sets it): the cursor's direction from the middle, hidden in the hub. It shows
+-- which way counts past the categories, and which category Back keeps closed. Not in Boxes.
+function aim.StartIndicator()
+    aim.indicator = IsRing() and ns.GamepadIndicator.Kind() ~= nil
+    if aim.indicator then
+        -- (the name in the middle keeps its width: the indicator may pass over its ends)
+        pad.indicatorRadius = pad.IndicatorRadius()
+    end
+end
+
+function aim.ShowIndicator(dx, dy)
+    if not aim.indicator then
+        return
+    end
+    local clock = nil
+    if dx * dx + dy * dy >= aim.Middle() ^ 2 then
+        clock = math.deg(math.atan2(dx, dy)) % 360
+    end
+    ns.GamepadIndicator.Update(wheel.indicator, clock, pad.indicatorRadius)
+end
+
 function pad.Update()
     local x, y, length = pad.Stick()
     local clock = ns.Gamepad.StickClock(x, y, length, ns.Gamepad.DeadZone())
@@ -1212,6 +1234,7 @@ end
 -- the cursor is now (CombatWheel.lua)
 function combat.Update()
     local dx, dy = CursorOffset()
+    aim.ShowIndicator(dx, dy)
     local open, selected = ns.CombatWheel.Display(dx, dy)
     if open ~= openIndex then
         if open and sources[open] then
@@ -1298,6 +1321,7 @@ local function OnUpdate()
     end
     UpdateModifierHint()
     local dx, dy = CursorOffset()
+    aim.ShowIndicator(dx, dy)
 
     -- How fast the cursor moves
     local now = GetTime()
@@ -2345,7 +2369,7 @@ local function OpenWheel(fromPad, byDirection)
     wheel.arrangeBar:Hide()
     wheel.hint:Hide()
     hoverNode, lastTime, stillSince = nil, nil, nil
-    aim.shut = nil
+    aim.shut, aim.indicator = nil, false
     pad.on, pad.mouse, pad.phase, pad.pointed, pad.item, pad.pressed, pad.placeCache = false, false, "categories", nil, nil, {}, {}
     pad.upSince = nil
     pad.on = fromPad and ns.Gamepad.StartReading(pad.OnButton, combat.on) or false
@@ -2408,6 +2432,7 @@ local function OpenWheel(fromPad, byDirection)
     wheel:ClearAllPoints()
     wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cursorX / scale - offsetX, cursorY / scale - offsetY)
 
+    aim.StartIndicator()
     if onFavorites then
         OpenCategory(1)
     else
@@ -2448,12 +2473,16 @@ function ns.PreviewWheel()
     wheel:ClearAllPoints()
     wheel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     -- As the wheel key would open it
+    aim.shut, aim.indicator = nil, false
     if aim.ByDirection() then
         pad.StartMouse()
-    elseif OpensOnFavorites() and layout.hasFavorites then
-        OpenCategory(1)
     else
-        ShowNothingOpen()
+        aim.StartIndicator()
+        if OpensOnFavorites() and layout.hasFavorites then
+            OpenCategory(1)
+        else
+            ShowNothingOpen()
+        end
     end
     previewing = true
     catcher:Show()
@@ -2750,6 +2779,7 @@ function ns.CreateWheel()
         pad.FadeCategories()
         -- (the preview and Arrange in wheel show the wheel without OpenWheel)
         wheel.hint:Hide()
+        aim.indicator = false
         ns.GamepadIndicator.Hide(wheel.indicator)
         catcher:Hide()
         ReleaseSecureCatcher()

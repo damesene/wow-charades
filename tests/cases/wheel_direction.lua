@@ -187,5 +187,30 @@ open()
 local placeItems = shownItems()
 check("direction: Place again, Favorites' actions in an arc over it", placeItems[2].clock == 0 and math.abs(placeItems[1].clock - (360 - R.ItemWidth(1))) < 1e-6)
 CharadesWheel:Hide()
+-- Place: in the ring the direction indicator shows the cursor's direction from the middle too
+local function dot() local view = CharadesWheel.indicator.views.DOT; return view and view.dot end
+ns.db.wheelOpenFavorites = false
+open()
+at(90, 300)
+check("place: the indicator shows the cursor's direction", dot() and dot().shown and dot().cx > 15 and math.abs(dot().cy) < 1e-6)
+at(0, 3)
+check("place: in the middle it hides", not dot().shown)
+at(180, 300)
+check("place: the other way", dot().shown and dot().cy < -15 and math.abs(dot().cx) < 1e-6)
+CharadesWheel:Hide()
+check("place: closing the wheel hides it", not dot().shown)
+ns.db.gamepadIndicator = "OFF"
+open()
+at(90, 300)
+check("place: Off shows none", not dot().shown)
+CharadesWheel:Hide()
+ns.db.gamepadIndicator = "DOT"
+ns.SetWheelStyle("BOXES")
+open()
+at(90, 300)
+check("place: not in Boxes", not dot().shown)
+CharadesWheel:Hide()
+ns.db.wheelOpenFavorites = true
+ns.SetWheelStyle("RING")
 
 ns.data.categories, ns.data.favorites, ns.db.showRecent = savedCategories, savedFavorites, savedRecent
