@@ -25,7 +25,11 @@ SetBinding("F5", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
 check("wheel key bound to the secure catcher from the start", overrides["F5"] ~= nil and overrides["F5"].name == "CharadesSecureWheel" and overrides["F5"].button == "WheelKey")
 -- press opens the wheel, release runs the item pointed at: both reach the secure catcher
 secureHalf(CharadesSecureWheel, "WheelKey", true)
-check("wheel key press opens the wheel", CharadesWheel.shown and CharadesSecureWheel.shown)
+check("wheel key press opens the wheel", CharadesWheel.shown and CharadesSecureWheelClicks.shown)
+-- The game drops the key's release when a mouse click reaches the button the key is bound to
+-- in between (seen in game): the clicks have their own button
+check("the clicks go to another button than the wheel key", not CharadesSecureWheel.shown and CharadesSecureWheelClicks.strata == "FULLSCREEN_DIALOG"
+  and overrides["F5"].name ~= "CharadesSecureWheelClicks")
 secureHalf(CharadesSecureWheel, "WheelKey", true)
 check("key repeat keeps the wheel where it is", CharadesWheel.shown)
 pointAt("Řev"); secureHalf(CharadesSecureWheel, "WheelKey", false)
@@ -39,7 +43,7 @@ pointAt("Ahoj"); check("fan item 2 (up-right)", CharadesWheel.center.text == "Ah
 at(-90, 400); check("away from fan selects nothing", CharadesWheel.center.text == "Favorites")
 pointAt("Ahoj"); secureClick(CharadesSecureWheel, "WheelKey")
 check("wheel release sends chat via macro", last() == "MACRO:/s Ahoj" and CharadesWheel.shown == false)
-check("secure catcher hidden, key stays bound", not CharadesSecureWheel.shown and overrides["F5"] ~= nil)
+check("secure catcher hidden, key stays bound", not CharadesSecureWheelClicks.shown and overrides["F5"] ~= nil)
 local count2 = #log
 Charades_Wheel("up"); check("late release does nothing more", #log == count2)
 -- switch category by pointing at its node
@@ -66,7 +70,9 @@ check("category item selected", CharadesWheel.center.text == "Řev")
 Charades_Wheel("up"); check("category item runs", last() == "EMOTE:ROAR")
 Charades_Wheel("down"); at(0, 5); Charades_Wheel("up")
 check("dead zone does nothing", last() == "EMOTE:ROAR")
--- right-click cancels (default on), anywhere
+-- the right button: Back by default; set to close the wheel, it closes it anywhere
+check("right button: Back by default", ns.db.wheelRightClickCancels == false)
+ns.db.wheelRightClickCancels = true
 local catcherW = CharadesWheelCatcher
 Charades_Wheel("down"); pointAt("Ahoj")
 check("catcher shown with wheel", catcherW.shown)
@@ -86,16 +92,16 @@ CharadesWheel.scripts.OnUpdate(CharadesWheel)
 check("right button as Back: back on it, it stays closed", CharadesWheel.shown and CharadesWheel.center.text == "")
 before = #log
 secureClick(CharadesSecureWheel, "WheelKey"); check("right button as Back: the release then uses nothing", #log == before and not CharadesWheel.shown)
-Charades_Wheel("down"); pointAt("Ahoj"); secureClick(CharadesSecureWheel, "RightButton")
+Charades_Wheel("down"); pointAt("Ahoj"); secureClick(CharadesSecureWheelClicks, "RightButton")
 check("right button as Back: also as the secure click", CharadesWheel.shown and CharadesWheel.center.text == "")
 at(0, 5)
 at(90, 200)
 check("right button as Back: after the middle, its way opens it again", CharadesWheel.center.text == "Favorites")
 at(0, 5)
-secureClick(CharadesSecureWheel, "RightButton")
-check("right button as Back: with nothing open it closes the wheel", not CharadesWheel.shown)
-Charades_Wheel("down"); at(0, 5); catcherW.scripts.OnMouseDown(catcherW, "RightButton")
-check("right button as Back: so does the right button on the catcher", not CharadesWheel.shown)
+secureClick(CharadesSecureWheelClicks, "RightButton")
+check("right button as Back: with nothing open it does nothing (never closes the wheel)", CharadesWheel.shown)
+catcherW.scripts.OnMouseDown(catcherW, "RightButton")
+check("right button as Back: nor on the catcher", CharadesWheel.shown)
 Charades_Wheel("up")
 ns.db.wheelRightClickCancels = true
 -- click to confirm mode
@@ -104,7 +110,7 @@ before = #log
 Charades_Wheel("down"); pointAt("Ahoj"); secureClick(CharadesSecureWheel, "WheelKey")
 check("confirm mode: release closes without running", not CharadesWheel.shown and #log == before)
 Charades_Wheel("down"); pointAt("Ahoj")
-secureClick(CharadesSecureWheel, "LeftButton")
+secureClick(CharadesSecureWheelClicks, "LeftButton")
 check("confirm mode: left click while holding runs", last() == "MACRO:/s Ahoj" and not CharadesWheel.shown)
 before = #log
 Charades_Wheel("up")
@@ -119,7 +125,7 @@ Charades_Wheel("down"); pointAt("Řev")
 local roarItem
 for _, w in ipairs(all) do if rawget(w, "labelText") == "Řev" and w.shown and rawget(w, "angle") then roarItem = w end end
 rawset(roarItem, "mouseOver", true)
-secureClick(CharadesSecureWheel, "LeftButton")
+secureClick(CharadesSecureWheelClicks, "LeftButton")
 check("wheel click on emote item runs it", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
 rawset(roarItem, "mouseOver", nil)
 
@@ -135,7 +141,7 @@ for _, w in ipairs(all) do if rawget(w, "events") and w.events.PLAYER_REGEN_DISA
 Charades_Wheel("down")
 secureEvents.scripts.OnEvent(secureEvents, "PLAYER_REGEN_DISABLED")
 inCombat = true
-check("combat start with the wheel open: the secure wheel takes it over, its key points at the runner", not CharadesSecureWheel.shown
+check("combat start with the wheel open: the secure wheel takes it over, its key points at the runner", not CharadesSecureWheelClicks.shown
   and CharadesWheel.shown and CharadesCombatWheelCatcher.shown and CharadesCombatRunner:GetAttribute("wstate") == "open"
   and overrides["F5"] ~= nil and overrides["F5"].name == "CharadesCombatRunner" and overrides["F5"].button == "WheelKey")
 pointAt("Ahoj")
@@ -377,7 +383,7 @@ local function dragTo(node, angle)
 end
 local catA, catB = ns.data.categories[1], ns.data.categories[2]
 ns.ArrangeWheel()
-check("arrange opens the wheel without items", CharadesWheel.shown and CharadesWheel.arrangeBar.shown and not CharadesSecureWheel.shown and CharadesWheel.center.text:find("Drag") ~= nil)
+check("arrange opens the wheel without items", CharadesWheel.shown and CharadesWheel.arrangeBar.shown and not CharadesSecureWheelClicks.shown and CharadesWheel.center.text:find("Drag") ~= nil)
 local itemShown = false
 for _, w in ipairs(all) do if rawget(w, "labelText") and w.shown and rawget(w, "angle") and rawget(w, "parent") == CharadesWheel and not rawget(w, "index") then itemShown = true end end
 check("arrange shows no items", not itemShown)
@@ -488,7 +494,7 @@ Charades_Wheel("down"); cursor = { wheelCenterX, wheelCenterY }; CharadesWheel.s
 secureClick(CharadesSecureWheel, "WheelKey")
 check("click-to-confirm: releasing on the icon only closes", not CharadesWheel.shown)
 Charades_Wheel("down"); cursor = { wheelCenterX, wheelCenterY }; CharadesWheel.scripts.OnUpdate(CharadesWheel)
-secureClick(CharadesSecureWheel, "LeftButton")
+secureClick(CharadesSecureWheelClicks, "LeftButton")
 check("click-to-confirm: clicking the icon opens Arrange", CharadesWheel.shown and CharadesWheel.arrangeBar.shown)
 CharadesWheel:Hide()
 ns.db.wheelConfirmClick = false

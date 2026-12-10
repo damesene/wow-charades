@@ -694,11 +694,6 @@ if MODE == "dir" then
     elseif button == "WheelRight" then
         as = "WheelPadBack"
     end
-    if as == "WheelPadBack" and PHASE ~= "items" then
-        -- Back with nothing to go back from: the wheel closes
-        self:RunAttribute("_wclose")
-        return nil
-    end
     if as then
         return self:RunAttribute("_padrelease", as, 1)
     end
@@ -712,15 +707,13 @@ if button == "WheelRight" then
         self:RunAttribute("_wclose")
         return nil
     end
-    -- Back (Wheel.lua aim.Back): the open category closes and stays closed; with none open,
-    -- the wheel closes
+    -- Back (Wheel.lua aim.Back): the open category closes and stays closed; it never closes
+    -- the wheel, as the gamepad's back
     self:RunAttribute("_wsample")
     if OPEN then
         SHUT, OPEN, SEL = OPEN, nil, 0
         self:SetAttribute("wopen", 0)
         self:SetAttribute("wshut", SHUT)
-    else
-        self:RunAttribute("_wclose")
     end
     return nil
 end

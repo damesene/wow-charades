@@ -165,7 +165,7 @@ log = {}
 -- the mouse over another category (the mock wheel's middle is 500, 400)
 local dance = math.rad(nodeClock("Dance"))
 cursor = { 500 + math.sin(dance) * ns.WheelRing.INNER_MIDDLE, 400 + math.cos(dance) * ns.WheelRing.INNER_MIDDLE }
-secureClick(CharadesSecureWheel, "LeftButton")
+secureClick(CharadesSecureWheelClicks, "LeftButton")
 CharadesWheelCatcher.scripts.OnMouseDown(CharadesWheelCatcher, "LeftButton")
 cursor = { 500, 400 }
 for _, w in ipairs(shownItems()) do w.scripts.OnClick(w, "LeftButton") end

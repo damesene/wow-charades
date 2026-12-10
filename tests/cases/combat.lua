@@ -747,7 +747,8 @@ do
   move(0, 2)
   check("combat wheel: the middle ends it", env().SHUT == nil and runner:GetAttribute("wshut") == 0)
   secureClick(catcherC, "RightButton")
-  check("combat wheel: Back with nothing open closes the wheel", runner:GetAttribute("wstate") == "closed")
+  check("combat wheel: Back with nothing open does nothing (never closes the wheel)", runner:GetAttribute("wstate") == "open")
+  secureClick(runner, "WheelEscape")
   CharadesWheel.scripts.OnUpdate(CharadesWheel)
   combatEnd()
   ns.db.wheelRightClickCancels = true
@@ -829,7 +830,8 @@ do
     check("combat dir: else right-click goes back to the categories" .. tag, CharadesWheel.shown and env().PHASE == "categories"
       and runner:GetAttribute("wstate") == "open")
     click("RightButton")
-    check("combat dir: and on the categories it closes the wheel" .. tag, not CharadesWheel.shown and runner:GetAttribute("wstate") == "closed")
+    check("combat dir: on the categories it does nothing (never closes the wheel)" .. tag, CharadesWheel.shown and runner:GetAttribute("wstate") == "open")
+    secureClick(runner, "WheelEscape")
     combatEnd()
     ns.db.wheelRightClickCancels = true
     combatStart()
@@ -869,11 +871,11 @@ do
   ns.CancelSequence()
   cursor = { 500, 400 }
   secureHalf(CharadesSecureWheel, "WheelKey", true)
-  secureClick(CharadesSecureWheel, "LeftButton")
+  secureClick(CharadesSecureWheelClicks, "LeftButton")
   local talk = frames("node")[2]
   cursor = { 500 + math.sin(math.rad(talk.clock)) * 500, 400 + math.cos(math.rad(talk.clock)) * 500 }
   CharadesWheel.scripts.OnUpdate(CharadesWheel)
-  secureClick(CharadesSecureWheel, "LeftButton")
+  secureClick(CharadesSecureWheelClicks, "LeftButton")
   combatStart()
   check("combat dir: taken over at combat start, in its phase", runner:GetAttribute("wstate") == "open" and runner:GetAttribute("wmode") == "dir"
     and runner:GetAttribute("wphase") == "items" and runner:GetAttribute("wpadopen") == 2 and CharadesWheel.shown and catcherC.shown)

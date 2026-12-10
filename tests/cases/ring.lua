@@ -485,7 +485,7 @@ local _, _, sitPast = R.ItemPlace(0, 10, 1)
 local _, past = R.BandRadii(2)
 cursor = { 500 + math.sin(math.rad(sitPast)) * (past + 10), 400 + math.cos(math.rad(sitPast)) * (past + 10) }
 log = {}
-secureClick(CharadesSecureWheel, "LeftButton")
+secureClick(CharadesSecureWheelClicks, "LeftButton")
 check("ring: a click past an item uses it", (last() == "EMOTE:SIT" or last() == "CHATBOX:/sit") and not CharadesWheel.shown)
 ns.data.favorites = { "/sit", "/point", "/wave", "/dance", "/cheer", "/bow" }
 

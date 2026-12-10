@@ -47,6 +47,10 @@ local catcher -- invisible full-screen frame under the wheel that receives click
 -- Secure full-screen button over the wheel, out of combat only: takes every click and the
 -- release of the wheel key, so chat text in the chosen item can be sent (Secure.lua)
 local secureCatcher
+-- The mouse's clicks on the open wheel go to their own secure button: a click on the button the
+-- wheel key is bound to made the game drop the key's release (seen in game: the wheel stayed
+-- open after a left click, picking by direction)
+local secureClicks
 local nodes, items = {}, {}
 local sources = {}
 local openIndex
@@ -944,7 +948,8 @@ end
 -- The right button as Back (General page), picking by place: the open category closes and
 -- stays closed while the cursor is on it or points its way past the categories, so another
 -- category can be reached by direction alone. Another category or the middle ends that. The
--- secure wheel in combat does the same ("SHUT" in CombatWheel.lua). False: nothing was open.
+-- secure wheel in combat does the same ("SHUT" in CombatWheel.lua). It never closes the wheel,
+-- as the gamepad's back. False: nothing was open.
 function aim.Back()
     if not openIndex then
         return false
@@ -1361,7 +1366,7 @@ end
 
 local function ReleaseSecureCatcher()
     if secureCatcher and not InCombatLockdown() then
-        secureCatcher:Hide()
+        secureClicks:Hide()
         -- The gamepad's enter and back buttons (ns.Gamepad.BindButtons)
         ClearOverrideBindings(secureCatcher)
     end
@@ -1468,8 +1473,8 @@ local function DecideSecureClick(_, mouseButton)
         elseif mouseButton == "LeftButton" then
             return pad.Plan("enter")
         elseif mouseButton == "RightButton" then
-            -- Back; with nothing to go back from, it closes the wheel
-            return ns.db.wheelRightClickCancels and { close = true } or pad.Plan("back") or { close = true }
+            -- Back (as the gamepad's, it never closes the wheel)
+            return ns.db.wheelRightClickCancels and { close = true } or pad.Plan("back")
         end
         return nil
     end
@@ -1481,8 +1486,8 @@ local function DecideSecureClick(_, mouseButton)
         if ns.db.wheelRightClickCancels then
             return { close = true }
         elseif not pad.on then
-            -- Back: the open category closes; with none open, the wheel
-            return openIndex and { shut = true } or { close = true }
+            -- Back: the open category closes (never the wheel, as the gamepad's back)
+            return openIndex and { shut = true } or nil
         end
     elseif mouseButton == "LeftButton" and not pad.on then
         local item = ItemUnderMouse()
@@ -1516,7 +1521,7 @@ end
 
 local function ShowSecureCatcher()
     if secureCatcher and not InCombatLockdown() then
-        secureCatcher:Show()
+        secureClicks:Show()
     end
 end
 
@@ -1538,15 +1543,10 @@ local function OnWheelMouseDown(mouseButton)
         if ns.db.wheelRightClickCancels then
             CloseWheel(false)
         elseif pad.mouse then
-            -- Back; with nothing to go back from, it closes the wheel
-            local plan = pad.Plan("back")
-            if plan then
-                FinishSecureClick(nil, nil, plan)
-            else
-                CloseWheel(false)
-            end
-        elseif not pad.on and not aim.Back() then
-            CloseWheel(false)
+            -- Back (as the gamepad's, it never closes the wheel)
+            pad.OnButton("back")
+        elseif not pad.on then
+            aim.Back()
         end
     elseif mouseButton == "LeftButton" and ns.db.wheelConfirmClick and selectedItem then
         CloseWheel(true)
@@ -2947,10 +2947,15 @@ function ns.CreateWheel()
     padButton:Hide()
     -- Combat starting while its key is held: the key's release may still come here
     ns.CombatWheel.Forward(secureCatcher)
-    secureCatcher:SetAllPoints(UIParent)
-    secureCatcher:SetFrameStrata("FULLSCREEN_DIALOG")
-    secureCatcher:SetFrameLevel(100)
+    -- (hidden: key bindings click it all the same)
     secureCatcher:Hide()
+    secureClicks = ns.CreateSecureButton("CharadesSecureWheelClicks", DecideSecureClick, FinishSecureClick, function(_, mouseButton)
+        ns.Gamepad.Debug("click down " .. tostring(mouseButton))
+    end)
+    secureClicks:SetAllPoints(UIParent)
+    secureClicks:SetFrameStrata("FULLSCREEN_DIALOG")
+    secureClicks:SetFrameLevel(100)
+    secureClicks:Hide()
     -- In combat the secure wheel takes over (CombatWheel.lua). A wheel open when combat starts
     -- closes, unless the secure wheel took it over.
     ns.OnCombatStart(function()
