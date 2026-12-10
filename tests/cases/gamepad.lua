@@ -718,6 +718,17 @@ recommended.scripts.OnClick(recommended)
 local cannot
 for _, w in ipairs(all) do if type(w.text) == "string" and w.text:find("^The wheel button stays") then cannot = w end end
 check("gamepad page: only what it cannot set left: said, nothing asked", popup == nil and cannot ~= nil and cannot.text:find("Enter stays", 1, true) ~= nil)
+-- Left shoulder one of the modifiers: no pair with it; Back staying on Right shoulder: Enter stays
+cvars.GamePadEmulateShift, cvars.GamePadEmulateCtrl, cvars.GamePadEmulateAlt = "PADLSHOULDER", nil, nil
+ns.db.gamepadEnter, ns.db.gamepadBack = "AUTO", "PADRSHOULDER"
+local realIsModifier = G.IsModifierButton
+G.IsModifierButton = function(button) return button == "PADRSTICK" or realIsModifier(button) end
+local plan = G.RecommendedPlan()
+G.IsModifierButton = realIsModifier
+check("gamepad page: Left shoulder a modifier: the wheel button stays", plan.wheelKey == nil and plan.modifier == nil
+  and table.concat(plan.costs, "\n"):find("Left shoulder is one of the game's gamepad modifiers", 1, true) ~= nil)
+check("gamepad page: Enter never set to the button Back keeps", plan.enter == nil and plan.back == nil
+  and table.concat(plan.costs, "\n"):find("Enter stays: Right shoulder is Back now.", 1, true) ~= nil)
 inCombat = true
 recommended.scripts.OnClick(recommended)
 check("gamepad page: the recommended layout not in combat", popup == nil)

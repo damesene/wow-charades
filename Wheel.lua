@@ -1569,7 +1569,7 @@ local function OnWheelMouseDown(mouseButton)
         elseif pad.mouse then
             -- Back (as the gamepad's, it never closes the wheel)
             pad.OnButton("back")
-        elseif not pad.on then
+        elseif not pad.on and not arranging then
             aim.Back()
         end
     elseif mouseButton == "LeftButton" and ns.db.wheelConfirmClick and selectedItem then
