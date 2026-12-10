@@ -1027,6 +1027,7 @@ local function Load(add, runner)
             runner:SetAttribute("wphase", taken.phase)
             runner:SetAttribute("wpadopen", taken.open or 0)
             runner:SetAttribute("wpadprev", 0)
+            runner:SetAttribute("wshut", 0)
             if taken.mouse then
                 anchor:ClearAllPoints()
                 anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)

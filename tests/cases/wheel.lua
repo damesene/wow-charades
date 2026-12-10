@@ -390,6 +390,11 @@ check("arrange shows no items", not itemShown)
 local nodeA = wheelNode(catA.title)
 nodeA.scripts.OnClick(nodeA)
 check("clicking a node while arranging opens nothing", CharadesWheel.center.text:find("Drag") ~= nil)
+local savedCancels = ns.db.wheelRightClickCancels
+ns.db.wheelRightClickCancels = false
+CharadesWheelCatcher.scripts.OnMouseDown(CharadesWheelCatcher, "RightButton")
+check("the right button as Back does nothing while arranging", CharadesWheel.shown and CharadesWheel.center.text:find("Drag") ~= nil)
+ns.db.wheelRightClickCancels = savedCancels
 dragTo(nodeA, 181)
 check("drop snaps and is saved", catA.wheelAngle == 270 and math.abs((wheelNode(catA.title).angle % 360) - 180) < 0.01)
 local nodeB = wheelNode(catB.title)

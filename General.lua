@@ -322,7 +322,7 @@ local function CreateWheelSection(x)
         ns.db.wheelRightClickCancels = key ~= "BACK"
     end, {
         "Close the wheel: a right click closes it wherever the cursor is, also over an item.",
-        "Back: a right click closes the open category, so another one can be reached by direction alone (it stays closed until the cursor leaves it or goes to the middle). Picking by direction: back to the categories. It never closes the wheel, as the gamepad's back.",
+        "Back: a right click closes the open category, so another one can be reached by direction alone (it stays closed until the cursor goes to the middle or another category opens). Picking by direction: back to the categories. It never closes the wheel, as the gamepad's back.",
         "Escape always closes the wheel. Back is the default for new players; the setting saved before stays as it was.",
     })
     page.modifierIconsCheck = CreateCheck(x, -498, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)

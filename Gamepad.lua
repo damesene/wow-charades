@@ -271,7 +271,11 @@ function G.RecommendedPlan()
     local R = G.RECOMMENDED
     local plan = { changes = {}, costs = {} }
     local modifier = G.ModifierOf(R.trigger)
-    if not modifier then
+    if G.IsModifierButton(R.wheel) then
+        -- Two modifiers held make no pair
+        table.insert(plan.costs, "The wheel button stays: Left shoulder is one of the game's gamepad modifiers (right).")
+        modifier = false
+    elseif not modifier then
         for _, free in ipairs(G.MODIFIERS) do
             if not G.ModifierButton(free) then
                 modifier = free
@@ -300,7 +304,7 @@ function G.RecommendedPlan()
                 table.insert(plan.costs, "The wheel's gamepad button " .. ns.GamepadHints.ShortName(current) .. " gives way to LT+LB.")
             end
         end
-    else
+    elseif modifier == nil then
         table.insert(plan.costs, "The wheel button stays: LT+LB needs Left trigger as the game's Shift, Ctrl or Alt, and all three have other buttons (right).")
     end
     if ns.db.gamepadStick ~= R.stick then
@@ -318,6 +322,19 @@ function G.RecommendedPlan()
                 table.insert(plan.changes, title .. ": " .. G.ButtonName(button) .. ".")
             end
         end
+    end
+    -- One of them staying on the button the other would take: that one stays too
+    local enter, back = plan.enter or G.EnterButton(), plan.back or G.BackButton()
+    if enter == back and (plan.enter or plan.back) then
+        local which, title = plan.enter and "enter" or "back", plan.enter and "Enter" or "Back"
+        for index, line in ipairs(plan.changes) do
+            if line == title .. ": " .. G.ButtonName(plan[which]) .. "." then
+                table.remove(plan.changes, index)
+                break
+            end
+        end
+        table.insert(plan.costs, title .. " stays: " .. G.ButtonName(plan[which]) .. " is " .. (which == "enter" and "Back" or "Enter") .. " now.")
+        plan[which] = nil
     end
     return plan
 end
