@@ -18,6 +18,11 @@ general.scripts.OnShow(general)
 check("direction: Pick by is Place by default", ns.db.wheelPick == "PLACE" and general.pickDropdown.text.text == "Place")
 pick(general.pickDropdown, "DIRECTION")
 check("direction: Pick by switches to Direction", ns.db.wheelPick == "DIRECTION" and general.pickDropdown.text.text == "Direction")
+check("right button: Close the wheel by default", ns.db.wheelRightClickCancels == true and general.rightDropdown.text.text == "Close the wheel")
+pick(general.rightDropdown, "BACK")
+check("right button: Back", ns.db.wheelRightClickCancels == false and general.rightDropdown.text.text == "Back")
+pick(general.rightDropdown, "CLOSE")
+check("right button: Close the wheel again", ns.db.wheelRightClickCancels == true)
 
 -- the cursor this far from the wheel's middle (the mock's wheel is at 500, 400), in a clock direction
 local function at(clock, distance)
@@ -107,6 +112,12 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   open()
   secureClick(CharadesSecureWheel, "RightButton")
   check("direction: else it goes back to the categories" .. tag, CharadesWheel.shown and center() == "" and next(shownItems()) == nil)
+  CharadesWheelCatcher.scripts.OnMouseDown(CharadesWheelCatcher, "RightButton")
+  check("direction: and on the categories it closes the wheel" .. tag, not CharadesWheel.shown)
+  open()
+  secureClick(CharadesSecureWheel, "RightButton")
+  secureClick(CharadesSecureWheel, "RightButton")
+  check("direction: so does the secure click" .. tag, not CharadesWheel.shown)
   CharadesWheel:Hide()
   ns.db.wheelRightClickCancels = true
 

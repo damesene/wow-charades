@@ -127,7 +127,7 @@ check("bundled icon path", ns.IconPath("@wave") == "Interface\\AddOns\\Charades\
 check("subcategory registered", subpage ~= nil)
 local generalChecks = 0
 for _, w in ipairs(all) do if rawget(w, "parent") == ns.generalPage and rawget(w, "get") then generalChecks = generalChecks + 1 end end
-check("general page has 10 on/off options", generalChecks == 10)
+check("general page has 9 on/off options", generalChecks == 9)
 ns.generalPage:Show()
 local hideCheck
 for _, w in ipairs(all) do if rawget(w, "parent") == ns.generalPage and rawget(w, "get") and w.get() == false and w.checked == false then hideCheck = w end end

@@ -691,8 +691,66 @@ do
     combatEnd()
     check("combat wheel: past the categories it picks as out of combat (" .. style .. ", " .. #cases .. " points)", #mismatch == 0,
       table.concat(mismatch, "; "))
+    -- the same after Back closed the category (right button): it stays closed its way
+    ns.db.wheelRightClickCancels = false
+    for _, case in ipairs(cases) do
+      cursor = { 500, 400 }
+      Charades_Wheel("down")
+      local n = frames("node")[case.index]
+      cursor = { 500 + n.x, 400 + n.y }
+      CharadesWheel.scripts.OnUpdate(CharadesWheel); CharadesWheel.scripts.OnUpdate(CharadesWheel)
+      CharadesWheelCatcher.scripts.OnMouseDown(CharadesWheelCatcher, "RightButton")
+      cursor = { 500 + case.x, 400 + case.y }
+      CharadesWheel.scripts.OnUpdate(CharadesWheel)
+      case.lua = CharadesWheel.center.text
+      CharadesWheel:Hide()
+    end
+    combatStart()
+    mismatch = {}
+    local closedSome = 0
+    for _, case in ipairs(cases) do
+      runner:SetAttribute("wopen", 0)
+      runner:SetAttribute("wshut", case.index)
+      local open, selected = ns.CombatWheel.Pick(case.x, case.y)
+      local text = ""
+      if selected == -1 then
+        text = titles[open]
+      elseif selected > 0 then
+        text = labels[open][selected]
+      elseif open and titles[open] ~= "Cheer" then
+        text = titles[open]
+      end
+      if text == "" then closedSome = closedSome + 1 end
+      if text ~= case.lua then
+        table.insert(mismatch, case.index .. "@" .. math.floor(case.x) .. "," .. math.floor(case.y) .. " " .. tostring(case.lua) .. "/" .. tostring(text))
+      end
+    end
+    runner:SetAttribute("wshut", 0)
+    combatEnd()
+    ns.db.wheelRightClickCancels = true
+    check("combat wheel: after Back it picks as out of combat (" .. style .. ", " .. #cases .. " points)", #mismatch == 0 and closedSome > 0,
+      table.concat(mismatch, "; "))
   end
   ns.SetWheelStyle("RING")
+  -- the right button as Back in combat: the open category closes and stays closed; with none
+  -- open, the wheel closes
+  ns.db.wheelRightClickCancels = false
+  combatStart()
+  openWheel()
+  secureClick(catcherC, "RightButton")
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  check("combat wheel: the right button as Back closes the open category", env().OPEN == nil and env().SHUT == 1
+    and runner:GetAttribute("wshut") == 1 and runner:GetAttribute("wstate") == "open" and CharadesWheel.shown and CharadesWheel.center.text == "")
+  local favoritesNode = frames("node")[1]
+  move(favoritesNode.x, favoritesNode.y)
+  check("combat wheel: back on it, it stays closed", env().OPEN == nil and env().SHUT == 1 and CharadesWheel.center.text == "")
+  move(0, 2)
+  check("combat wheel: the middle ends it", env().SHUT == nil and runner:GetAttribute("wshut") == 0)
+  secureClick(catcherC, "RightButton")
+  check("combat wheel: Back with nothing open closes the wheel", runner:GetAttribute("wstate") == "closed")
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  combatEnd()
+  ns.db.wheelRightClickCancels = true
 end
 
 -- picking by direction in combat ("dir"): the gamepad's rules, with the cursor's direction from
@@ -762,6 +820,19 @@ do
     secureHalf(runner, "WheelKey", true)
     click("RightButton")
     check("combat dir: right-click closes it" .. tag, not CharadesWheel.shown and runner:GetAttribute("wstate") == "closed")
+    combatEnd()
+    ns.db.wheelRightClickCancels = false
+    combatStart()
+    cursor = { 500, 400 }
+    secureHalf(runner, "WheelKey", true)
+    click("RightButton")
+    check("combat dir: else right-click goes back to the categories" .. tag, CharadesWheel.shown and env().PHASE == "categories"
+      and runner:GetAttribute("wstate") == "open")
+    click("RightButton")
+    check("combat dir: and on the categories it closes the wheel" .. tag, not CharadesWheel.shown and runner:GetAttribute("wstate") == "closed")
+    combatEnd()
+    ns.db.wheelRightClickCancels = true
+    combatStart()
     cursor = { 500, 400 }
     secureHalf(runner, "WheelKey", true)
     secureClick(runner, "WheelEscape")
