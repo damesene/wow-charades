@@ -371,6 +371,7 @@ function ns.CreateGamepadPage(parentCategory)
             ns.db.gamepadIndicator = value
         end, {
             "Shows where the stick points in the wheel, round its middle. Only the direction: it does not move further out the more the stick is pushed.",
+            "With the mouse it shows the cursor's direction from the middle the same way.",
             "Hidden while the stick rests.",
         })
         CreateCaptureRow(widgets, LEFT, -228, "Enter", "button", "gamepadEnter", "AUTO", ButtonText("gamepadEnter", "AUTO"), {
