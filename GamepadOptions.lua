@@ -111,6 +111,42 @@ local function ChangeModifier(modifier, button)
         .. G.ModifierTitle(modifier) .. "?\n\n" .. table.concat(costs, "\n"), nil, { apply = Apply })
 end
 
+-- The recommended layout, after a question saying what it changes and costs
+StaticPopupDialogs["CHARADES_GAMEPAD_RECOMMENDED"] = {
+    text = "%s",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = function(_, data)
+        data.apply()
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+local function SetRecommended()
+    if InCombatLockdown() then
+        SetStatus("Not in combat.", true)
+        return
+    end
+    local plan = G.RecommendedPlan()
+    if #plan.changes == 0 then
+        SetStatus(#plan.costs > 0 and table.concat(plan.costs, " ") or "The recommended layout is set already.", #plan.costs > 0)
+        return
+    end
+    local text = "Set the recommended gamepad layout?\n\n" .. table.concat(plan.changes, "\n")
+    if #plan.costs > 0 then
+        text = text .. "\n\n" .. table.concat(plan.costs, "\n")
+    end
+    StaticPopup_Show("CHARADES_GAMEPAD_RECOMMENDED", text, nil, { apply = function()
+        local ok, why = G.ApplyRecommended(plan)
+        SetStatus(ok and "The recommended layout is set." or why, not ok)
+        if page:IsShown() then
+            Refresh()
+        end
+    end })
+end
+
 -- A pressed gamepad button for the row waiting. Enter and back are plain buttons; the wheel's
 -- may be a pair (a modifier held, then another button); a modifier row takes any button.
 local function Take(pressed)
@@ -277,6 +313,19 @@ function ns.CreateGamepadPage(parentCategory)
         title:SetFontObject(ns.fonts.title)
         title:SetPoint("TOPLEFT", LEFT, -14)
         title:SetText("Charades: Gamepad")
+
+        local recommended = widgets.Button("Recommended layout", ROW_BUTTON_WIDTH, function()
+            StopCapture()
+            SetRecommended()
+        end, {
+            "Sets a layout for both hands (you are asked first, with what it changes):",
+            "Wheel button: LT+LB, held by the left hand.",
+            "Stick: right stick, the right thumb points.",
+            "Enter: RB (right shoulder), the right index finger.",
+            "Back: right stick press.",
+            "LT+LB is a pair: when Left trigger is none of the game's gamepad modifiers (right), it becomes the first one without a button.",
+        })
+        recommended:SetPoint("TOPLEFT", RIGHT + widgets.LABEL_WIDTH + 6, -12)
 
         warning = page:CreateFontString(nil, "OVERLAY")
         warning:SetFontObject(ns.fonts.small)

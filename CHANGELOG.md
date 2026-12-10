@@ -5,6 +5,7 @@
 ### New
 
 - **Pick by: Direction** (General page): the wheel picks by the cursor's direction from the middle alone, however far out you go, as with a gamepad. Point at a category and left-click to show its actions around the whole circle, then point at one and release the key (or click). A category of one action is used as it is; a click in the middle goes back to the categories, and so does a right click when *Right-click closes the wheel* is off. *Place* (the default) keeps the wheel as before. Arrange in wheel and Preview show the actions around the circle too, and it works in combat.
+- **Recommended layout** (Gamepad page): one button sets a layout for both hands: the wheel on LT+LB, the right stick to point, RB to enter, the right stick's press to go back. Its tooltip lists what it sets; a question says what changes and what it costs (a binding taken over, Left trigger becoming one of the game's gamepad modifiers) before anything changes. Nothing is set on its own.
 
 ### Changed
 

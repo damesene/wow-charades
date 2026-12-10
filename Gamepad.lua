@@ -260,6 +260,95 @@ function G.WheelButtons()
     return found
 end
 
+-- The recommended layout (a button on the Gamepad page, never set on its own): the left hand
+-- holds the wheel open (LT+LB), the right thumb points (right stick) and goes back (its press),
+-- the right index finger enters (RB). LT+LB is a pair, so LT must be one of the game's modifiers.
+G.RECOMMENDED = { trigger = "PADLTRIGGER", wheel = "PADLSHOULDER", stick = "RIGHT", enter = "PADRSHOULDER", back = "PADRSTICK" }
+
+-- What the recommended layout would change now: { changes = lines, costs = lines, and what to
+-- set: modifier (LT becomes it), wheelKey, stick, enter, back }. No changes: it is set already.
+function G.RecommendedPlan()
+    local R = G.RECOMMENDED
+    local plan = { changes = {}, costs = {} }
+    local modifier = G.ModifierOf(R.trigger)
+    if not modifier then
+        for _, free in ipairs(G.MODIFIERS) do
+            if not G.ModifierButton(free) then
+                modifier = free
+                break
+            end
+        end
+        if modifier then
+            plan.modifier = modifier
+            table.insert(plan.changes, "Left trigger becomes the game's gamepad " .. G.ModifierTitle(modifier) .. " (for the pair LT+LB).")
+            for _, line in ipairs(G.ModifierChangeCosts(modifier, R.trigger)) do
+                table.insert(plan.costs, line)
+            end
+        end
+    end
+    if modifier then
+        local key = modifier .. "-" .. R.wheel
+        local current = ns.GamepadKeyOf("CHARADES_WHEEL")
+        if current ~= key then
+            plan.wheelKey = key
+            table.insert(plan.changes, "Wheel button: LT+LB.")
+            local action = GetBindingAction(key)
+            if action and action ~= "" and action ~= "CHARADES_WHEEL" then
+                table.insert(plan.costs, "LT+LB does \"" .. ActionName(action) .. "\" in the game: it will open the wheel instead.")
+            end
+            if current then
+                table.insert(plan.costs, "The wheel's gamepad button " .. ns.GamepadHints.ShortName(current) .. " gives way to LT+LB.")
+            end
+        end
+    else
+        table.insert(plan.costs, "The wheel button stays: LT+LB needs Left trigger as the game's Shift, Ctrl or Alt, and all three have other buttons (right).")
+    end
+    if ns.db.gamepadStick ~= R.stick then
+        plan.stick = R.stick
+        table.insert(plan.changes, "Stick: right stick.")
+    end
+    for _, part in ipairs({ { "enter", "gamepadEnter", "Enter" }, { "back", "gamepadBack", "Back" } }) do
+        local which, setting, title = part[1], part[2], part[3]
+        local button = R[which]
+        if ns.db[setting] ~= button then
+            if G.IsModifierButton(button) then
+                table.insert(plan.costs, title .. " stays: " .. G.ButtonName(button) .. " is one of the game's gamepad modifiers (right).")
+            else
+                plan[which] = button
+                table.insert(plan.changes, title .. ": " .. G.ButtonName(button) .. ".")
+            end
+        end
+    end
+    return plan
+end
+
+-- Sets what the plan says. Returns true, or false and why.
+function G.ApplyRecommended(plan)
+    if InCombatLockdown() then
+        return false, "Not in combat."
+    end
+    if plan.modifier then
+        local ok, why = G.SetModifier(plan.modifier, G.RECOMMENDED.trigger)
+        if not ok then
+            return false, why
+        end
+    end
+    if plan.wheelKey then
+        ns.BindGamepadKey("CHARADES_WHEEL", plan.wheelKey)
+        ns.UpdateSecureKeys()
+    end
+    if plan.stick then
+        ns.db.gamepadStick = plan.stick
+    end
+    if plan.enter then
+        ns.db.gamepadEnter = plan.enter
+    end
+    if plan.back then
+        ns.db.gamepadBack = plan.back
+    end
+    return true
+end
+
 -- Settings (Gamepad options page) ----------------------------------------------------------
 
 -- The raw stick the wheel follows: "Left" or "Right"
