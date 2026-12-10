@@ -4,7 +4,8 @@ local _, ns = ...
 -- protected: an addon may not send them, only a click or key press on a secure button may, the
 -- same way a macro does. Charades puts such a button where the click or key press lands:
 --   CharadesSecureOverlay  over the menu or quick-menu item under the mouse
---   CharadesSecureWheel    over the whole wheel while it is open, and on the wheel key (Wheel.lua)
+--   CharadesSecureWheel    on the wheel key (Wheel.lua)
+--   CharadesSecureWheelClicks  over the whole wheel while it is open, for the mouse's clicks
 --   CharadesSecureKeys     on the keys bound to favorites
 -- The same click also opens the game's windows for shortcuts (/click on the game's own button),
 -- since our code opening them taints the game's panels.

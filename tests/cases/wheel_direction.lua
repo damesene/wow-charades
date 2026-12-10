@@ -18,7 +18,7 @@ general.scripts.OnShow(general)
 check("direction: Pick by is Place by default", ns.db.wheelPick == "PLACE" and general.pickDropdown.text.text == "Place")
 pick(general.pickDropdown, "DIRECTION")
 check("direction: Pick by switches to Direction", ns.db.wheelPick == "DIRECTION" and general.pickDropdown.text.text == "Direction")
-check("right button: Close the wheel by default", ns.db.wheelRightClickCancels == true and general.rightDropdown.text.text == "Close the wheel")
+check("right button: Close the wheel as set here", ns.db.wheelRightClickCancels == true and general.rightDropdown.text.text == "Close the wheel")
 pick(general.rightDropdown, "BACK")
 check("right button: Back", ns.db.wheelRightClickCancels == false and general.rightDropdown.text.text == "Back")
 pick(general.rightDropdown, "CLOSE")
@@ -70,25 +70,25 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   -- a click in the middle goes back to the categories; pointing at one shows its actions faintly
   open()
   at(0, 5)
-  secureClick(CharadesSecureWheel, "LeftButton")
+  secureClick(CharadesSecureWheelClicks, "LeftButton")
   check("direction: a click in the middle goes back to the categories" .. tag, CharadesWheel.shown and center() == "" and next(shownItems()) == nil)
   local greetings = node("Greetings")
   at(clockOf(greetings), far)
   items = shownItems()
   check("direction: pointing at a category shows its actions faintly" .. tag, center() == "Greetings" and items[1] and items[1].alpha < 1)
-  secureClick(CharadesSecureWheel, "LeftButton")
+  secureClick(CharadesSecureWheelClicks, "LeftButton")
   items = shownItems()
   check("direction: a click enters it" .. tag, CharadesWheel.shown and items[1].alpha == 1)
   at(items[2].clock, far)
   check("direction: its action in that direction" .. tag, center() == "Bow")
   log = {}
-  secureClick(CharadesSecureWheel, "LeftButton")
+  secureClick(CharadesSecureWheelClicks, "LeftButton")
   check("direction: a click uses it" .. tag, last() == "EMOTE:BOW" and not CharadesWheel.shown)
 
   -- a category of one action is that action
   open()
   at(0, 5)
-  secureClick(CharadesSecureWheel, "LeftButton")
+  secureClick(CharadesSecureWheelClicks, "LeftButton")
   at(clockOf(node("Dance")), far)
   check("direction: a category of one action is selected" .. tag, center() == "Dance")
   log = {}
@@ -98,7 +98,7 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   -- the release on a category of actions only closes
   open()
   at(0, 5)
-  secureClick(CharadesSecureWheel, "LeftButton")
+  secureClick(CharadesSecureWheelClicks, "LeftButton")
   at(clockOf(node("Greetings")), far)
   log = {}
   secureHalf(CharadesSecureWheel, "WheelKey", false)
@@ -106,18 +106,16 @@ for _, style in ipairs({ "RING", "BOXES" }) do
 
   -- the right button: closes (General page), or else goes back to the categories
   open()
-  secureClick(CharadesSecureWheel, "RightButton")
+  secureClick(CharadesSecureWheelClicks, "RightButton")
   check("direction: right-click closes" .. tag, not CharadesWheel.shown)
   ns.db.wheelRightClickCancels = false
   open()
-  secureClick(CharadesSecureWheel, "RightButton")
+  secureClick(CharadesSecureWheelClicks, "RightButton")
   check("direction: else it goes back to the categories" .. tag, CharadesWheel.shown and center() == "" and next(shownItems()) == nil)
   CharadesWheelCatcher.scripts.OnMouseDown(CharadesWheelCatcher, "RightButton")
-  check("direction: and on the categories it closes the wheel" .. tag, not CharadesWheel.shown)
-  open()
-  secureClick(CharadesSecureWheel, "RightButton")
-  secureClick(CharadesSecureWheel, "RightButton")
-  check("direction: so does the secure click" .. tag, not CharadesWheel.shown)
+  check("direction: on the categories it does nothing (never closes the wheel)" .. tag, CharadesWheel.shown and center() == "")
+  secureClick(CharadesSecureWheelClicks, "RightButton")
+  check("direction: nor as the secure click" .. tag, CharadesWheel.shown)
   CharadesWheel:Hide()
   ns.db.wheelRightClickCancels = true
 
@@ -131,7 +129,7 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   check("direction: with click-to-confirm the release only closes" .. tag, #log == 0 and not CharadesWheel.shown)
   open()
   at(shownItems()[1].clock, far)
-  secureClick(CharadesSecureWheel, "LeftButton")
+  secureClick(CharadesSecureWheelClicks, "LeftButton")
   check("direction: with click-to-confirm a click uses it" .. tag, last() == "EMOTE:CHEER" and not CharadesWheel.shown)
   ns.db.wheelConfirmClick = false
 
@@ -141,7 +139,7 @@ for _, style in ipairs({ "RING", "BOXES" }) do
   cursor = { 500, 400 + (style == "RING" and 4 or 0) }
   CharadesWheel.scripts.OnUpdate(CharadesWheel)
   check("direction: holding the modifier shows the icons" .. tag, CharadesWheel.arrangeIcon.shown and not CharadesWheel.center.shown)
-  secureClick(CharadesSecureWheel, "LeftButton")
+  secureClick(CharadesSecureWheelClicks, "LeftButton")
   mods.shift = false
   check("direction: a click on Arrange arranges the wheel" .. tag, CharadesWheel.shown and CharadesWheel.arrangeBar.shown)
 

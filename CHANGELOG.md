@@ -5,7 +5,7 @@
 ### New
 
 - **Pick by: Direction** (General page): the wheel picks by the cursor's direction from the middle alone, however far out you go, as with a gamepad. Point at a category and left-click to show its actions around the whole circle, then point at one and release the key (or click). A category of one action is used as it is; a click in the middle goes back to the categories, and so does a right click with *Right button: Back*. *Place* (the default) keeps the wheel as before. Arrange in wheel and Preview show the actions around the circle too, and it works in combat.
-- **Right button: Back** (General page, instead of the checkbox *Right-click closes the wheel*): a right click closes the open category, and it stays closed while the cursor is on it or points its way, so a category under its actions (one of one action, for example) is reached by direction alone past the categories. The middle or another category ends that. Picking by direction it goes back to the categories. With nothing open it closes the wheel. Also in combat. *Close the wheel* (the default) is the right click as before; the checkbox turned off becomes *Back*.
+- **Right button: Back** (General page, instead of the checkbox *Right-click closes the wheel*): a right click closes the open category, and it stays closed while the cursor is on it or points its way, so a category under its actions (one of one action, for example) is reached by direction alone past the categories. The middle or another category ends that. Picking by direction it goes back to the categories. As the gamepad's back, it never closes the wheel. Also in combat. *Back* is the default for new installs; an existing setting stays (the checkbox on is *Close the wheel*, the right click as before; off is *Back*).
 - **Recommended layout** (Gamepad page): one button sets a layout for both hands: the wheel on LT+LB, the right stick to point, RB to enter, the right stick's press to go back. Its tooltip lists what it sets; a question says what changes and what it costs (a binding taken over, Left trigger becoming one of the game's gamepad modifiers) before anything changes. Nothing is set on its own.
 
 ### Changed
@@ -13,6 +13,8 @@
 - **Past the categories only the direction counts.** A category of one action stays selected as far out as you point its way (before, only while the cursor was on it), also after a quick flick out of the middle, and pointing its way past another category's actions selects it. An item stays selected just past the end of its arc (half an item's width), unless a category of one action is there. In the ring a click past the categories uses what is selected (before, only up to 20 px past the last arc).
 
 ### Fixed
+
+- **The wheel stayed open after a click while its key was held** (seen picking by direction: a left click to show a category's actions, then letting go of the key). The game dropped the key's release after a click on the same button; the clicks now have a button of their own.
 
 - **The gamepad wheel in combat, style Boxes:** with many actions in a category (placed on an ellipse, not evenly apart), the stick could pick the neighbour of the box it pointed at. It now picks the box it points at, as out of combat.
 

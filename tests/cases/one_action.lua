@@ -74,7 +74,7 @@ ringAt(direct.slot * 30, R.BandMiddle(1))
 check("direct: pointing at it past the ring, away from the open items, selects it", CharadesWheel.center.text == "Just roar")
 log = {}
 cursor = { 500 + math.sin(math.rad(direct.slot * 30)) * 300, 400 + math.cos(math.rad(direct.slot * 30)) * 300 }
-secureClick(CharadesSecureWheel, "LeftButton")
+secureClick(CharadesSecureWheelClicks, "LeftButton")
 check("direct: a click past the ring in its direction runs it", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
 -- past the ring at a free place: nothing
 cursor = { 500, 400 }
@@ -105,7 +105,7 @@ check("direct: the group's items close, its bar is back", shownItems == 0 and li
 ringAt(0, R.INNER_MIDDLE)
 ringAt(direct.slot * 30, R.INNER_MIDDLE + 20)
 log = {}
-secureClick(CharadesSecureWheel, "LeftButton")
+secureClick(CharadesSecureWheelClicks, "LeftButton")
 check("direct: a click on it runs its action", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
 -- click to confirm: releasing the key does nothing, a click does
 ns.db.wheelConfirmClick = true
@@ -114,7 +114,7 @@ Charades_Wheel("down")
 ringAt(direct.slot * 30, R.INNER_MIDDLE)
 ringAt(direct.slot * 30, R.INNER_MIDDLE)
 log = {}
-secureClick(CharadesSecureWheel, "LeftButton")
+secureClick(CharadesSecureWheelClicks, "LeftButton")
 check("direct: click to confirm uses it on a click", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
 ns.db.wheelConfirmClick = false
 -- arranging: it moves, a click opens nothing
@@ -174,7 +174,7 @@ ringAt(group.slot * 30, R.INNER_MIDDLE)
 ringAt(group.slot * 30, R.INNER_MIDDLE)
 ringAt(direct.slot * 30, R.ITEM_REACH - 2)
 log = {}
-secureClick(CharadesSecureWheel, "LeftButton")
+secureClick(CharadesSecureWheelClicks, "LeftButton")
 check("direct: an item's edge over a direct neighbour runs the item", last() == "EMOTE:BOW")
 CharadesWheel:Hide()
 -- the right button as Back: the group closes and stays closed, so the neighbour of one action
@@ -187,7 +187,7 @@ ringAt(group.slot * 30, R.INNER_MIDDLE)
 ringAt(group.slot * 30, R.INNER_MIDDLE)
 ringAt(150, R.BandMiddle(1))
 check("back: past the ring the group's items cover the neighbour's direction", CharadesWheel.center.text:find("^G%d") ~= nil)
-secureClick(CharadesSecureWheel, "RightButton")
+secureClick(CharadesSecureWheelClicks, "RightButton")
 ringAt(120, R.BandMiddle(1))
 check("back: the group stays closed pointing its way", CharadesWheel.shown and CharadesWheel.center.text == "")
 ringAt(group.slot * 30, R.INNER_MIDDLE)

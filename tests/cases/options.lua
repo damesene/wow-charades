@@ -511,7 +511,7 @@ pick(generalU.useDropdown, "RELEASE")
 check("Use an item: back to release", ns.db.wheelConfirmClick == false)
 local logCount = #log
 generalU.previewButton.scripts.OnClick(generalU.previewButton)
-check("Preview opens the wheel without arranging", CharadesWheel.shown and not CharadesWheel.arrangeBar.shown and not CharadesSecureWheel.shown)
+check("Preview opens the wheel without arranging", CharadesWheel.shown and not CharadesWheel.arrangeBar.shown and not CharadesSecureWheelClicks.shown)
 CharadesWheelCatcher.scripts.OnMouseDown(CharadesWheelCatcher, "LeftButton")
 check("a click closes the preview without running anything", not CharadesWheel.shown and #log == logCount)
 
