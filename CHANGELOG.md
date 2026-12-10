@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- **The ring was a little blurred at a larger wheel size** (150 % on the General page, or a large UI scale): its textures now have twice the pixels, the same look.
+
 - **The wheel stayed open after a click while its key was held** (seen picking by direction: a left click to show a category's actions, then letting go of the key). The game dropped the key's release after a click on the same button; the clicks now have a button of their own.
 
 - **The gamepad wheel in combat, style Boxes:** with many actions in a category (placed on an ellipse, not evenly apart), the stick could pick the neighbour of the box it pointed at. It now picks the box it points at, as out of combat.

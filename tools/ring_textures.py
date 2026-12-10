@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Draws the textures of the ring wheel (Textures/ring-*.tga).
 
-Each texture is 128 x 128 pixels, one pixel per UI unit at scale 1. A sector texture shows one
+Each texture covers 128 x 128 UI units at scale 1, in RES pixels per unit (256 x 256 pixels), so
+it stays sharp when the wheel size on the General page enlarges it (up to 150 %) or the game's
+UI scale does. A sector texture shows one
 sector of the ring pointing up, centred on the middle of the sector; the wheel turns it into
 place with texture coordinates (WheelRing.lua). Everything stays inside the circle the square
 encloses, so a turned texture never shows its corners. The geometry must match WheelRing.lua.
@@ -13,7 +15,9 @@ import math
 import os
 import struct
 
-SIZE = 128
+SIZE = 128  # UI units the texture covers at scale 1 (WheelRing.lua TEXTURE_SIZE)
+RES = 2  # pixels per UI unit
+PX = SIZE * RES  # pixels along each side
 HUB_R = 50
 INNER_R1, INNER_R2, INNER_SLOT = 54, 128, 30
 # Items stand in arcs of up to 8, one arc further out for each 8 more. The first arc gives each
@@ -92,11 +96,11 @@ def write_tga(name, alpha, shade=None):
     """Pixels with the given alpha (rows top to bottom), white or grey by shade (0..1), 32-bit
     uncompressed."""
     # Rows bottom to top (the TGA default), so no client depends on the origin flag
-    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, SIZE, SIZE, 32, 8)
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, PX, PX, 32, 8)
     body = bytearray()
     for y, row in enumerate(reversed(alpha)):
         for x, value in enumerate(row):
-            grey = 255 if shade is None else int(round(clamp(shade[SIZE - 1 - y][x]) * 255))
+            grey = 255 if shade is None else int(round(clamp(shade[PX - 1 - y][x]) * 255))
             body += bytes((grey, grey, grey, int(round(clamp(value) * 255))))
     with open(os.path.join(OUT, name), "wb") as handle:
         handle.write(header + bytes(body))
@@ -114,21 +118,21 @@ def sector_distance(r1, r2, slot, x, y):
     return min(r - r1, r2 - r, sides), r2 - r
 
 
-SUB = 4  # samples per pixel along each side, so turned textures stay smooth
+SUB = 2  # samples per pixel along each side (4 per UI unit), so turned textures stay smooth
 
 
 def pixels(fn):
     """fn(x, y) for every pixel, averaged over SUB x SUB samples. fn returns an alpha, or
     (alpha, brightness), whose brightness is averaged by alpha."""
     rows = []
-    for py in range(SIZE):
+    for py in range(PX):
         row = []
-        for px in range(SIZE):
+        for px in range(PX):
             alpha, light, pair = 0.0, 0.0, False
             for sy in range(SUB):
                 for sx in range(SUB):
-                    x = px + (sx + 0.5) / SUB - SIZE / 2
-                    y = SIZE / 2 - (py + (sy + 0.5) / SUB)
+                    x = (px + (sx + 0.5) / SUB) / RES - SIZE / 2
+                    y = SIZE / 2 - (py + (sy + 0.5) / SUB) / RES
                     value = fn(x, y)
                     if isinstance(value, tuple):
                         pair = True
