@@ -672,6 +672,59 @@ restore.scripts.OnClick(restore)
 check("gamepad page: Restore previous puts them back", cvars.GamePadEmulateShift == "PADLTRIGGER" and cvars.GamePadEmulateCtrl == "NONE"
     and cvars.GamePadEmulateAlt == "NONE" and ns.db.gamepadModifiersBefore == nil)
 cvars.GamePadEmulateShift, cvars.GamePadEmulateAlt = nil, nil
+-- the recommended layout: a button that says what it sets, and asks first
+local recommended
+for _, w in ipairs(all) do if rawget(w, "parent") == gamepadPage and w.text == "Recommended layout" then recommended = w end end
+local tipLines = {}
+local realAddLine = GameTooltip.AddLine
+GameTooltip.AddLine = function(_, text) tipLines[#tipLines + 1] = text end
+recommended.scripts.OnEnter(recommended)
+GameTooltip.AddLine = realAddLine
+local tip = table.concat(tipLines, "\n")
+check("gamepad page: the recommended layout's tooltip says what it sets", tip:find("LT+LB", 1, true) ~= nil and tip:find("RB", 1, true) ~= nil
+    and tip:find("right stick press", 1, true) ~= nil and tip:find("Stick: right stick", 1, true) ~= nil)
+local savedEnter, savedBack, savedStick = ns.db.gamepadEnter, ns.db.gamepadBack, ns.db.gamepadStick
+local savedCtrl = cvars.GamePadEmulateCtrl
+cvars.GamePadEmulateCtrl = "PADRTRIGGER"
+ns.db.gamepadEnter, ns.db.gamepadBack, ns.db.gamepadStick = "AUTO", "PAD2", "LEFT"
+SetBinding("SHIFT-PADLSHOULDER", "CHARADES_TOGGLE")
+recommended.scripts.OnClick(recommended)
+check("gamepad page: the recommended layout asks first, with what it changes and costs", popup and popup.name == "CHARADES_GAMEPAD_RECOMMENDED"
+    and popup.text:find("Left trigger becomes the game's gamepad Shift", 1, true) ~= nil and popup.text:find("Wheel button: LT+LB", 1, true) ~= nil
+    and popup.text:find("Enter: Right shoulder", 1, true) ~= nil and popup.text:find("Back: Right stick press", 1, true) ~= nil
+    and popup.text:find("Stick: right stick", 1, true) ~= nil and popup.text:find("it will open the wheel instead", 1, true) ~= nil
+    and popup.text:find("RT gives way to LT+LB", 1, true) ~= nil and cvars.GamePadEmulateShift == nil and ns.db.gamepadEnter == "AUTO")
+closePopup()
+check("gamepad page: no means nothing changes", cvars.GamePadEmulateShift == nil and bindings["SHIFT-PADLSHOULDER"] == "CHARADES_TOGGLE"
+    and ns.db.gamepadBack == "PAD2")
+recommended.scripts.OnClick(recommended)
+StaticPopupDialogs[popup.name].OnAccept(nil, popup.data); closePopup()
+check("gamepad page: yes sets the recommended layout", cvars.GamePadEmulateShift == "PADLTRIGGER" and bindings["SHIFT-PADLSHOULDER"] == "CHARADES_WHEEL"
+    and bindings["PADRTRIGGER"] == nil and ns.db.gamepadEnter == "PADRSHOULDER" and ns.db.gamepadBack == "PADRSTICK" and ns.db.gamepadStick == "RIGHT"
+    and overrides["SHIFT-PADLSHOULDER"] ~= nil)
+recommended.scripts.OnClick(recommended)
+local setAlready
+for _, w in ipairs(all) do if type(w.text) == "string" and w.text:find("set already", 1, true) and w.shown ~= false then setAlready = w end end
+check("gamepad page: set already, nothing to ask", popup == nil and setAlready ~= nil)
+-- Left trigger none of the modifiers, all three taken; Right shoulder one of them
+cvars.GamePadEmulateShift, cvars.GamePadEmulateCtrl, cvars.GamePadEmulateAlt = "PADRSHOULDER", "PADRTRIGGER", "PADDUP"
+ns.db.gamepadEnter, ns.db.gamepadBack = "AUTO", "PAD2"
+recommended.scripts.OnClick(recommended)
+check("gamepad page: what it cannot set is said", popup and popup.text:find("The wheel button stays", 1, true) ~= nil
+    and popup.text:find("Enter stays", 1, true) ~= nil and popup.text:find("Wheel button: LT+LB", 1, true) == nil)
+closePopup()
+ns.db.gamepadBack = "PADRSTICK"
+recommended.scripts.OnClick(recommended)
+local cannot
+for _, w in ipairs(all) do if type(w.text) == "string" and w.text:find("^The wheel button stays") then cannot = w end end
+check("gamepad page: only what it cannot set left: said, nothing asked", popup == nil and cannot ~= nil and cannot.text:find("Enter stays", 1, true) ~= nil)
+inCombat = true
+recommended.scripts.OnClick(recommended)
+check("gamepad page: the recommended layout not in combat", popup == nil)
+inCombat = false
+SetBinding("SHIFT-PADLSHOULDER"); SetBinding("PADRTRIGGER", "CHARADES_WHEEL"); ns.UpdateSecureKeys()
+cvars.GamePadEmulateShift, cvars.GamePadEmulateCtrl, cvars.GamePadEmulateAlt = nil, savedCtrl, nil
+ns.db.gamepadEnter, ns.db.gamepadBack, ns.db.gamepadStick = savedEnter, savedBack, savedStick
 -- the button hints: on by default, a preview with the buttons chosen here
 local hintCheck, preview
 for _, w in ipairs(all) do
