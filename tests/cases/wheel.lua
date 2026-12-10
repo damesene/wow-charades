@@ -74,10 +74,29 @@ local before = #log
 catcherW.scripts.OnMouseDown(catcherW, "RightButton")
 check("right-click cancels", not CharadesWheel.shown and not catcherW.shown and #log == before)
 Charades_Wheel("up"); check("release after cancel does nothing", #log == before)
+-- Right button: Back. The open category closes and stays closed while the cursor stays its way;
+-- with nothing open, the wheel closes
 ns.db.wheelRightClickCancels = false
 Charades_Wheel("down"); pointAt("Ahoj"); catcherW.scripts.OnMouseDown(catcherW, "RightButton")
-check("right-click ignored when off", CharadesWheel.shown)
-secureClick(CharadesSecureWheel, "WheelKey"); check("release still runs", last() == "MACRO:/s Ahoj")
+check("right button as Back: the open category closes, the wheel stays", CharadesWheel.shown and CharadesWheel.center.text == "")
+for _, w in ipairs(all) do
+  if rawget(w, "parent") == CharadesWheel and w.shown and rawget(w, "index") == 1 then cursor = { 500 + w.x, 400 + w.y } end
+end
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+check("right button as Back: back on it, it stays closed", CharadesWheel.shown and CharadesWheel.center.text == "")
+before = #log
+secureClick(CharadesSecureWheel, "WheelKey"); check("right button as Back: the release then uses nothing", #log == before and not CharadesWheel.shown)
+Charades_Wheel("down"); pointAt("Ahoj"); secureClick(CharadesSecureWheel, "RightButton")
+check("right button as Back: also as the secure click", CharadesWheel.shown and CharadesWheel.center.text == "")
+at(0, 5)
+at(90, 200)
+check("right button as Back: after the middle, its way opens it again", CharadesWheel.center.text == "Favorites")
+at(0, 5)
+secureClick(CharadesSecureWheel, "RightButton")
+check("right button as Back: with nothing open it closes the wheel", not CharadesWheel.shown)
+Charades_Wheel("down"); at(0, 5); catcherW.scripts.OnMouseDown(catcherW, "RightButton")
+check("right button as Back: so does the right button on the catcher", not CharadesWheel.shown)
+Charades_Wheel("up")
 ns.db.wheelRightClickCancels = true
 -- click to confirm mode
 ns.db.wheelConfirmClick = true

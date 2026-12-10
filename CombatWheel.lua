@@ -29,7 +29,7 @@ local _, ns = ...
 --
 -- The runner's attributes the Lua side reads (Wheel.lua through the functions below, and
 -- CombatCore.lua): "wstate" (open/closed), "wmode" (mouse, pad, or dir: the mouse picking by
--- direction), "wopen" (the open category, 0 none), "wphase" and "wpadopen" (gamepad and dir),
+-- direction), "wopen" (the open category, 0 none), "wshut" (the category closed with Back, 0 none), "wphase" and "wpadopen" (gamepad and dir),
 -- "wpadprev" (their last pick), "wtaken" (a wheel taken over at combat start), "ownkeys"
 -- (CombatCore's key=button list).
 
@@ -140,6 +140,12 @@ else
         end
     end
 end
+-- A category closed with Back (the right button, "SHUT") stays closed while the cursor is on it
+-- or points its way past the categories; any category opening, or the middle, ends that
+if node and node == SHUT then
+    SEL = 0
+    return
+end
 if node then
     if node ~= OPEN then
         local onTheWay = nil
@@ -150,7 +156,7 @@ if node then
         -- A quick flick across a category does not open it (with nothing open there is
         -- nothing to keep); under the open arc's items it opens only after resting
         if rested or (not onTheWay and (not quick or not OPEN)) then
-            OPEN = node
+            OPEN, SHUT = node, nil
         end
     end
     SEL = 0
@@ -160,7 +166,7 @@ if node then
     return
 end
 if d < w.hub then
-    OPEN = nil
+    OPEN, SHUT = nil, nil
     SEL = 0
     return
 end
@@ -190,10 +196,13 @@ else
         end
     end
 end
+if not OPEN and toward and toward == SHUT then
+    return
+end
 -- With nothing open, or a category with no items to keep (one action, or empty), the one in
 -- that direction opens (a quick flick out of the middle skips the categories)
 if toward and toward ~= OPEN and (not OPEN or w.nodes[OPEN].count == 0) then
-    OPEN = toward
+    OPEN, SHUT = toward, nil
 end
 if not OPEN then
     return
@@ -221,7 +230,7 @@ if count > 0 and w.ring then
     local relative = (clock - open.clock + 180) % 360 - 180
     for pass = 0, 1 do
         if pass == 1 and SEL == 0 and toward and w.nodes[toward].direct > 0 then
-            OPEN = toward
+            OPEN, SHUT = toward, nil
             SEL = -1
             return
         end
@@ -262,7 +271,7 @@ elseif count > 0 then
 end
 -- pointing away from the open category's items, at a category of one action: that action
 if SEL == 0 and toward and w.nodes[toward].direct > 0 then
-    OPEN = toward
+    OPEN, SHUT = toward, nil
     SEL = -1
 end
 ]=]
@@ -417,6 +426,8 @@ PRESSED = newtable()
 -- was open, CombatPairs.lua)
 WOPENS = (WOPENS or 0) + 1
 OPEN, SEL, POINTED, STILLX, STILLY, LASTX, LASTY, ARMX, ARMY = WHEEL.openAt, 0, nil, nil, nil, nil, nil, nil, nil
+SHUT = nil
+self:SetAttribute("wshut", 0)
 if button == "WheelPad" or WHEEL.direction then
     -- The gamepad's rules: with the stick, or ("dir") with the cursor's direction from the
     -- wheel's middle, which is at the cursor; its clicks are the enter and back buttons
@@ -483,6 +494,10 @@ PRESSED = newtable()
 OPEN = tonumber(self:GetAttribute("wopen"))
 if OPEN == 0 then
     OPEN = nil
+end
+SHUT = tonumber(self:GetAttribute("wshut"))
+if SHUT == 0 then
+    SHUT = nil
 end
 PHASE, PADOPEN, PREV = self:GetAttribute("wphase"), tonumber(self:GetAttribute("wpadopen")), nil
 if PADOPEN == 0 then
@@ -619,6 +634,9 @@ self:RunAttribute("_point", dx, dy, rested, quick)
 if (OPEN or 0) ~= self:GetAttribute("wopen") then
     self:SetAttribute("wopen", OPEN or 0)
 end
+if (SHUT or 0) ~= self:GetAttribute("wshut") then
+    self:SetAttribute("wshut", SHUT or 0)
+end
 ]=]
 
 local CLOSE_WHEEL = [=[
@@ -676,6 +694,11 @@ if MODE == "dir" then
     elseif button == "WheelRight" then
         as = "WheelPadBack"
     end
+    if as == "WheelPadBack" and PHASE ~= "items" then
+        -- Back with nothing to go back from: the wheel closes
+        self:RunAttribute("_wclose")
+        return nil
+    end
     if as then
         return self:RunAttribute("_padrelease", as, 1)
     end
@@ -686,6 +709,17 @@ if button ~= "WheelKey" and button ~= "WheelClick" and button ~= "WheelRight" th
 end
 if button == "WheelRight" then
     if self:GetAttribute("wrightcancels") then
+        self:RunAttribute("_wclose")
+        return nil
+    end
+    -- Back (Wheel.lua aim.Back): the open category closes and stays closed; with none open,
+    -- the wheel closes
+    self:RunAttribute("_wsample")
+    if OPEN then
+        SHUT, OPEN, SEL = OPEN, nil, 0
+        self:SetAttribute("wopen", 0)
+        self:SetAttribute("wshut", SHUT)
+    else
         self:RunAttribute("_wclose")
     end
     return nil
@@ -840,7 +874,8 @@ function W.Pick(dx, dy)
     end
     local open = tonumber(CharadesCombatRunner:GetAttribute("wopen")) or 0
     open = open > 0 and open or nil
-    env.OPEN, env.SEL = open, 0
+    local shut = tonumber(CharadesCombatRunner:GetAttribute("wshut")) or 0
+    env.OPEN, env.SEL, env.SHUT = open, 0, shut > 0 and shut or nil
     display.point(reader, dx, dy, nil, nil)
     return env.OPEN, env.SEL, open
 end
@@ -1008,6 +1043,7 @@ local function Load(add, runner)
             anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", taken.x, taken.y)
             runner:SetAttribute("wmode", "mouse")
             runner:SetAttribute("wopen", taken.open or 0)
+            runner:SetAttribute("wshut", taken.shut or 0)
         end
         runner:SetAttribute("wstate", "open")
         runner:SetAttribute("wtaken", (runner:GetAttribute("wtaken") or 0) + 1)

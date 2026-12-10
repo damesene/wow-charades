@@ -275,7 +275,8 @@ the enter button opens (gamepad).
 | Picking (gamepad) | As out of combat, with the same hysteresis between two places |
 | Past the categories (mouse) | As out of combat: only the direction counts, by the same snippet (`_point`); a click there in the ring uses what is selected. A test points in every direction from two open categories, ring and boxes, out of combat and in combat |
 | Items around the circle (gamepad, Pick by: Direction), Boxes | Picked by the direction each box really has on its ellipse, as the wheel places it when combat starts (with and without the gamepad's button hints). Changing the button hints or the text size in combat moves the boxes but not what the runner picks until combat ends |
-| Pick by: Direction (mouse) | The gamepad's rules (`_padpoint`, mode "dir"): the runner reads the cursor's direction from the middle on the anchor at each tick and each press, a left click is the enter button, the right button the back button unless it closes the wheel |
+| Pick by: Direction (mouse) | The gamepad's rules (`_padpoint`, mode "dir"): the runner reads the cursor's direction from the middle on the anchor at each tick and each press, a left click is the enter button, the right button the back button unless it closes the wheel (on the categories, back closes the wheel) |
+| Right button: Back (mouse, by place) | The runner keeps the category Back closed in `SHUT` (attribute "wshut", for the wheel shown): `_point` keeps it closed while the cursor is on it or points its way past the categories; the middle or any category opening ends it. Wheel.lua's `aim.shut` is the same rule |
 | Wheel open when combat starts | Goes on in combat (mouse and gamepad) |
 | Recent in the wheel | As it was when combat started |
 | Gamepad sticks | The wheel keeps its stick, the other one works |

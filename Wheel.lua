@@ -647,6 +647,8 @@ end
 
 local function OpenCategory(index)
     openIndex = index
+    -- Any category opening ends what Back closed (aim.Back)
+    aim.shut = nil
     selectedItem = nil
     local source = sources[index]
     for nodeIndex = 1, #sources do
@@ -787,6 +789,9 @@ function aim.Past(dx, dy)
     -- With nothing open, or a category with no items to keep (one action, or empty), the
     -- category in that direction opens (a quick flick out of the middle skips the categories)
     local toward = aim.Toward(dx, dy)
+    if not openIndex and toward and toward == aim.shut then
+        return nil
+    end
     if toward and toward ~= openIndex and (not openIndex or itemCount == 0) then
         OpenCategory(toward)
     end
@@ -934,6 +939,20 @@ local function CloseOpenCategory()
     if openIndex then
         ShowNothingOpen()
     end
+end
+
+-- The right button as Back (General page), picking by place: the open category closes and
+-- stays closed while the cursor is on it or points its way past the categories, so another
+-- category can be reached by direction alone. Another category or the middle ends that. The
+-- secure wheel in combat does the same ("SHUT" in CombatWheel.lua). False: nothing was open.
+function aim.Back()
+    if not openIndex then
+        return false
+    end
+    local shut = openIndex
+    ShowNothingOpen()
+    aim.shut = shut
+    return true
 end
 
 -- Gamepad mode ---------------------------------------------------------------------------
@@ -1290,6 +1309,12 @@ local function OnUpdate()
 
     -- Moving slowly over a category (or resting on it) opens it; a quick flick across does not
     local nodeIndex = NodeUnderCursor(dx, dy)
+    if nodeIndex and nodeIndex == aim.shut then
+        -- Closed with Back: it stays closed while the cursor is on it
+        hoverNode = nil
+        SelectItem(nil)
+        return
+    end
     if nodeIndex then
         if nodeIndex ~= openIndex then
             if hoverNode ~= nodeIndex then
@@ -1326,6 +1351,7 @@ local function OnUpdate()
     -- In the middle (the ring's hub, the boxes' dead zone): nothing open
     if dx * dx + dy * dy < (IsRing() and Ring.HUB_RADIUS or DEAD_ZONE) ^ 2 then
         CloseOpenCategory()
+        aim.shut = nil
         return
     end
 
@@ -1442,7 +1468,8 @@ local function DecideSecureClick(_, mouseButton)
         elseif mouseButton == "LeftButton" then
             return pad.Plan("enter")
         elseif mouseButton == "RightButton" then
-            return ns.db.wheelRightClickCancels and { close = true } or pad.Plan("back")
+            -- Back; with nothing to go back from, it closes the wheel
+            return ns.db.wheelRightClickCancels and { close = true } or pad.Plan("back") or { close = true }
         end
         return nil
     end
@@ -1453,6 +1480,9 @@ local function DecideSecureClick(_, mouseButton)
     elseif mouseButton == "RightButton" then
         if ns.db.wheelRightClickCancels then
             return { close = true }
+        elseif not pad.on then
+            -- Back: the open category closes; with none open, the wheel
+            return openIndex and { shut = true } or { close = true }
         end
     elseif mouseButton == "LeftButton" and not pad.on then
         local item = ItemUnderMouse()
@@ -1472,6 +1502,8 @@ local function FinishSecureClick(_, _, plan, secureVariant)
         pad.ShowPhase("items", plan.enter)
     elseif plan.back then
         pad.ShowPhase("categories")
+    elseif plan.shut then
+        aim.Back()
     elseif plan.arrange then
         ns.ArrangeWheel()
     elseif plan.options then
@@ -1506,7 +1538,15 @@ local function OnWheelMouseDown(mouseButton)
         if ns.db.wheelRightClickCancels then
             CloseWheel(false)
         elseif pad.mouse then
-            pad.OnButton("back")
+            -- Back; with nothing to go back from, it closes the wheel
+            local plan = pad.Plan("back")
+            if plan then
+                FinishSecureClick(nil, nil, plan)
+            else
+                CloseWheel(false)
+            end
+        elseif not pad.on and not aim.Back() then
+            CloseWheel(false)
         end
     elseif mouseButton == "LeftButton" and ns.db.wheelConfirmClick and selectedItem then
         CloseWheel(true)
@@ -2305,6 +2345,7 @@ local function OpenWheel(fromPad, byDirection)
     wheel.arrangeBar:Hide()
     wheel.hint:Hide()
     hoverNode, lastTime, stillSince = nil, nil, nil
+    aim.shut = nil
     pad.on, pad.mouse, pad.phase, pad.pointed, pad.item, pad.pressed, pad.placeCache = false, false, "categories", nil, nil, {}, {}
     pad.upSince = nil
     pad.on = fromPad and ns.Gamepad.StartReading(pad.OnButton, combat.on) or false
@@ -2538,7 +2579,7 @@ function ns.WheelCombatData()
     local taken
     if wheel:IsShown() and not (arranging or previewing or combat.on) then
         local x, y = wheel:GetCenter()
-        taken = { x = x, y = y, open = openIndex, pad = pad.on or nil, mouse = pad.mouse or nil }
+        taken = { x = x, y = y, open = openIndex, shut = aim.shut, pad = pad.on or nil, mouse = pad.mouse or nil }
         if pad.on then
             taken.phase = pad.phase
             taken.open = pad.phase == "items" and openIndex or nil

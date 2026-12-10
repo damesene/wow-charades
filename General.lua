@@ -314,10 +314,16 @@ local function CreateWheelSection(x)
         page.openFavoritesCheck:SetAlpha(on and 1 or 0.45)
         page.openFavoritesCheck.label:SetAlpha(on and 1 or 0.45)
     end)
-    local cancelGet, cancelSet = Setting("wheelRightClickCancels")
-    CreateCheck(x, -470, "Right-click closes the wheel", cancelGet, cancelSet, {
-        "Works wherever the cursor is, also over an item. Escape always closes the wheel.",
-        "Off, picking by direction: a right click goes back to the categories.",
+    -- (saved as wheelRightClickCancels: true closes, false goes back)
+    page.rightDropdown = CreateDropdownRow(x, -470, "Right button", 130, {
+        { key = "CLOSE", text = "Close the wheel" },
+        { key = "BACK", text = "Back" },
+    }, function() return ns.db.wheelRightClickCancels == false and "BACK" or "CLOSE" end, function(key)
+        ns.db.wheelRightClickCancels = key ~= "BACK"
+    end, {
+        "Close the wheel: a right click closes it wherever the cursor is, also over an item.",
+        "Back: a right click closes the open category, so another one can be reached by direction alone (it stays closed until the cursor leaves it or goes to the middle). Picking by direction: back to the categories. With nothing open, it closes the wheel.",
+        "Escape always closes the wheel.",
     })
     page.modifierIconsCheck = CreateCheck(x, -498, "Arrange and Options icons", function() return ns.db.wheelModifierIcons ~= false end, function(value)
         ns.db.wheelModifierIcons = value

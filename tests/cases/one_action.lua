@@ -177,6 +177,27 @@ log = {}
 secureClick(CharadesSecureWheel, "LeftButton")
 check("direct: an item's edge over a direct neighbour runs the item", last() == "EMOTE:BOW")
 CharadesWheel:Hide()
+-- the right button as Back: the group closes and stays closed, so the neighbour of one action
+-- under its items is reached by direction alone past the ring
+ns.db.wheelRightClickCancels = false
+cursor = { 500, 400 }
+Charades_Wheel("down")
+group, direct = node("Group"), node("Just roar")
+ringAt(group.slot * 30, R.INNER_MIDDLE)
+ringAt(group.slot * 30, R.INNER_MIDDLE)
+ringAt(150, R.BandMiddle(1))
+check("back: past the ring the group's items cover the neighbour's direction", CharadesWheel.center.text:find("^G%d") ~= nil)
+secureClick(CharadesSecureWheel, "RightButton")
+ringAt(120, R.BandMiddle(1))
+check("back: the group stays closed pointing its way", CharadesWheel.shown and CharadesWheel.center.text == "")
+ringAt(group.slot * 30, R.INNER_MIDDLE)
+check("back: and on it", CharadesWheel.center.text == "")
+ringAt(150, R.BandMiddle(1))
+check("back: the neighbour's direction past the ring selects it", CharadesWheel.center.text == "Just roar")
+log = {}
+secureClick(CharadesSecureWheel, "WheelKey")
+check("back: releasing the key uses it", last() == "EMOTE:ROAR" and not CharadesWheel.shown)
+ns.db.wheelRightClickCancels = true
 -- just past the end of an arc the item at that end is still selected, unless a category of one
 -- action is in that direction: that one wins
 ns.data.categories[1].items = { { label = "G1", action = "/bow" }, { label = "G2", action = "/wave" }, { label = "G3", action = "/cheer" } }
