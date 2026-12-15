@@ -1166,6 +1166,95 @@ do
   rawset(UIParent, "GetWidth", savedW); rawset(UIParent, "GetHeight", savedH)
   ns.SetWheelStyle("RING")
 end
+-- Another number of category places, and a category's places around the circle with free ones:
+-- the runner points and picks as the screen shows, a free place picks nothing
+do
+  ns.db.wheelCategorySlots = 7
+  ns.data.categories[1].wheelSlots = 8
+  -- (Favorites moved off the top: the runner has it where the screen shows it)
+  ns.data.favoritesWheelAngle = 180
+  ns.CancelSequence()
+  combatStart()
+  -- (changed in combat, the settings wait: the runner has the places of the start of combat)
+  ns.db.wheelCategorySlots = 4
+  ns.data.categories[1].wheelSlots = 3
+  stick(nil)
+  secureHalf(runner, "WheelPad", true)
+  padPress("WheelPadBack")
+  local wrong, talk, favorites = {}, nil, nil
+  for index, n in pairs(frames("node")) do
+    if n.labelText == "Talk" then talk = n end
+    if n.labelText == "Favorites" then favorites = n end
+    stick(nil); stateTick()
+    -- (near the edge of its place: 7 places are 51.4 degrees wide)
+    stick(n.clock + 24); stateTick()
+    if env().POINTED ~= index or CharadesWheel.center.text ~= n.labelText then table.insert(wrong, n.labelText .. ":" .. tostring(env().POINTED)) end
+  end
+  check("combat places: 7 category places, the runner points as the screen shows", ns.WheelRing.INNER_SLOTS == 7 and #wrong == 0, table.concat(wrong, ", "))
+  check("combat places: Favorites moved to the bottom", favorites ~= nil and math.abs(favorites.clock - 180) < 360 / 7 / 2 + 0.001)
+  stick(nil); stateTick()
+  stick(talk.clock); stateTick()
+  padPress("WheelPadEnter")
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  local items = frames("item")
+  check("combat places: Talk's 3 actions in 3 of 8 places (as at the start of combat)", env().PHASE == "items" and items[2].clock == 45 and items[3].clock == 90)
+  stick(nil); stateTick()
+  stick(62); stateTick()
+  check("combat places: half a place from an action picks it, runner and screen alike", env().SEL == 2 and CharadesWheel.center.text == "Bye")
+  stick(nil); stateTick()
+  stick(180); stateTick()
+  check("combat places: a free place picks nothing, runner and screen alike", env().SEL == 0 and CharadesWheel.center.text ~= "Bye"
+    and CharadesWheel.center.text ~= "Hi" and CharadesWheel.center.text ~= "Wave")
+  secureClick(runner, "WheelEscape")
+  combatEnd()
+  ns.db.wheelCategorySlots = 12
+  ns.data.categories[1].wheelSlots = nil
+  ns.data.favoritesWheelAngle = nil
+end
+-- Auto: a category added in combat changes nothing on the screen, the runner has the places of
+-- the start of combat
+do
+  ns.db.wheelCategorySlots = "AUTO"
+  ns.CancelSequence()
+  combatStart()
+  local atStart = ns.WheelRing.INNER_SLOTS
+  table.insert(ns.data.categories, { title = "Added", items = { { label = "Hop", action = "/wave" } } })
+  stick(nil)
+  secureHalf(runner, "WheelPad", true)
+  padPress("WheelPadBack")
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  check("combat places: Auto keeps the places of the start of combat", ns.WheelRing.INNER_SLOTS == atStart)
+  secureClick(runner, "WheelEscape")
+  combatEnd()
+  table.remove(ns.data.categories)
+  ns.db.wheelCategorySlots = 12
+end
+-- 2 places for Talk's 3 actions: the runner, as the screen, never picks the third
+do
+  ns.data.categories[1].wheelSlots = 2
+  ns.CancelSequence()
+  combatStart()
+  stick(nil)
+  secureHalf(runner, "WheelPad", true)
+  padPress("WheelPadBack")
+  local talk
+  for _, n in pairs(frames("node")) do if n.labelText == "Talk" then talk = n end end
+  stick(nil); stateTick()
+  stick(talk.clock); stateTick()
+  padPress("WheelPadEnter")
+  CharadesWheel.scripts.OnUpdate(CharadesWheel)
+  local third, shown = false, 0
+  for _ in pairs(frames("item")) do shown = shown + 1 end
+  for clock = 0, 350, 10 do
+    stick(nil); stateTick()
+    stick(clock); stateTick()
+    if env().SEL == 3 then third = true end
+  end
+  check("combat places: 2 places, the runner and the screen show and pick the first 2", shown == 2 and not third)
+  secureClick(runner, "WheelEscape")
+  combatEnd()
+  ns.data.categories[1].wheelSlots = nil
+end
 SetBinding("PADRTRIGGER"); SetBinding(padBackKey); ns.UpdateSecureKeys()
 
 -- gamepad pairs in combat (WoW Forever, CombatPairs.lua): the runner looks at the gamepad at each

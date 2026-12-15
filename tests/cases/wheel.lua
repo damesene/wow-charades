@@ -448,8 +448,22 @@ catA.wheelAngle = 270; catB.wheelAngle = 180
 for index = 3, #ns.data.categories do ns.data.categories[index].wheelAngle = nil end
 ns.ArrangeWheel()
 local favNode = wheelNode("Favorites")
-favNode.scripts.OnDragStart(favNode); favNode.scripts.OnDragStop(favNode)
-check("Favorites cannot be dragged", not rawget(favNode, "dropAngle"))
+-- Favorites moves like a category; dragged back to the top it is at the top again (not saved)
+dragTo(favNode, 0)
+local favAt = wheelNode("Favorites")
+check("Favorites can be dragged to a free place", ns.data.favoritesWheelAngle == 90 and math.abs(favAt.angle % 360) < 0.01)
+-- (Recent then alone at the top, in the middle)
+ns.db.showRecent = true
+ns.RecordRecent("/wave")
+CharadesWheel:Hide(); ns.ArrangeWheel()
+local recentAlone = wheelNode("Recent")
+check("Favorites moved: Recent alone at the top", recentAlone ~= nil and math.abs(recentAlone.x) < 0.01 and recentAlone.y > 0)
+ns.ClearRecent(); ns.db.showRecent = false
+CharadesWheel:Hide(); ns.ArrangeWheel()
+favAt = wheelNode("Favorites")
+dragTo(favAt, 90)
+check("Favorites dragged back to the top", ns.data.favoritesWheelAngle == nil and math.abs((wheelNode("Favorites").angle % 360) - 90) < 0.01)
+dragTo(wheelNode("Favorites"), 0)
 CharadesWheel.arrangeBar.done.scripts.OnClick(CharadesWheel.arrangeBar.done)
 check("done closes", not CharadesWheel.shown and not CharadesWheel.arrangeBar.shown)
 
@@ -457,6 +471,23 @@ check("done closes", not CharadesWheel.shown and not CharadesWheel.arrangeBar.sh
 cursor = { 500, 400 }
 Charades_Wheel("down")
 check("normal wheel keeps arranged angles", math.abs((wheelNode(catA.title).angle % 360) - 180) < 0.01 and math.abs((wheelNode(catB.title).angle % 360) - 270) < 0.01)
+check("normal wheel keeps Favorites' place", math.abs(wheelNode("Favorites").angle % 360) < 0.01)
+-- its actions fan out beside it, on the right (not to the left as at the top beside Recent)
+CharadesWheel:Hide()
+ns.db.showRecent = true
+ns.RecordRecent("/wave")
+cursor = { 500, 400 }
+Charades_Wheel("down")
+local favoritesItemsRight = true
+cursor = { 500 + wheelNode("Favorites").x, 400 + wheelNode("Favorites").y }
+CharadesWheel.scripts.OnUpdate(CharadesWheel)
+for _, w in ipairs(all) do
+  if rawget(w, "parent") == CharadesWheel and w.shown and rawget(w, "labelText") and not rawget(w, "index") and rawget(w, "x") and w.x <= wheelNode("Favorites").x then favoritesItemsRight = false end
+end
+check("normal wheel: a moved Favorites' actions fan out by its place", CharadesWheel.center.text == "Favorites" and favoritesItemsRight)
+CharadesWheel:Hide()
+ns.ClearRecent(); ns.db.showRecent = false
+Charades_Wheel("down")
 local overlap = false
 local shownNodes = {}
 for _, w in ipairs(all) do if rawget(w, "index") and rawget(w, "style") and w.shown and rawget(w, "x") then shownNodes[#shownNodes + 1] = w end end
@@ -592,13 +623,18 @@ local exported = ns.ExportData(ns.data)
 check("export has wheel angles", exported:find('"wheelAngle": 270', 1, true) ~= nil)
 local imported = ns.ImportData(exported)
 check("import keeps wheel angles", imported and imported.categories[1].wheelAngle == 270 and imported.categories[2].wheelAngle == 180)
-local bad = ns.ImportData((exported:gsub('"wheelAngle": 270', '"wheelAngle": 17')))
+local bad = ns.ImportData((exported:gsub('"wheelAngle": 270', '"wheelAngle": 400')))
 check("import drops a bad angle", bad and bad.categories[1].wheelAngle == nil)
+-- (an angle of a ring with another number of places, not on the 15 degrees of Boxes, stays)
+local odd = ns.ImportData((exported:gsub('"wheelAngle": 270', '"wheelAngle": 51.43')))
+check("import keeps an angle of any number of places", odd and odd.categories[1].wheelAngle == 51.43)
+check("export and import keep Favorites' place", exported:find('"favoritesWheelAngle": 90', 1, true) ~= nil and imported.favoritesWheelAngle == 90)
 
 -- reset, combat, slash command and General page button
 ns.ArrangeWheel()
 CharadesWheel.arrangeBar.reset.scripts.OnClick(CharadesWheel.arrangeBar.reset)
-check("reset puts built-in categories back to their default places", catA.wheelAngle == ns.FindDefaultCategory(catA.defaultId).wheelAngle and catB.wheelAngle == nil)
+check("reset puts built-in categories back to their default places", catA.wheelAngle == ns.FindDefaultCategory(catA.defaultId).wheelAngle and catB.wheelAngle == nil
+  and ns.data.favoritesWheelAngle == nil and math.abs((wheelNode("Favorites").angle % 360) - 90) < 0.01)
 local offGrid = false
 for _, w in ipairs(all) do if rawget(w, "index") and rawget(w, "style") == "normal" and w.shown and rawget(w, "angle") then
   local r = (w.angle % 360) % 15; if r > 0.01 and r < 14.99 then offGrid = true end

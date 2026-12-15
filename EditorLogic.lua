@@ -1223,6 +1223,62 @@ function Logic.FollowSelection()
     end
 end
 
+-- The selected category's places around the whole circle of the gamepad wheel (Favorites': in
+-- the profile): a number, or "AUTO" (saved as nothing)
+-- The ring's category places (12 by default, or "AUTO")
+function Logic.CategoryPlaces()
+    local setting = ns.db.wheelCategorySlots
+    return setting == "AUTO" and "AUTO" or math.max(2, math.min(12, tonumber(setting) or 12))
+end
+
+function Logic.SetCategoryPlaces(key)
+    ns.db.wheelCategorySlots = key
+    -- (the list marks the categories the ring no longer shows; an open preview shows the places)
+    ns.RefreshEditor()
+    ns.RefreshWheelPreview()
+    SetStatus("Saved.")
+end
+
+function Logic.WheelPlaces()
+    local setting
+    if state.category == FAVORITES then
+        setting = ns.data.favoritesWheelSlots
+    else
+        local category = SelectedCategory()
+        setting = category and category.wheelSlots
+    end
+    return tonumber(setting) or "AUTO"
+end
+
+function Logic.SetWheelPlaces(key)
+    local value = key ~= "AUTO" and tonumber(key) or nil
+    if state.category == FAVORITES then
+        ns.data.favoritesWheelSlots = value
+    else
+        local category = SelectedCategory()
+        if not category then
+            return
+        end
+        category.wheelSlots = value
+    end
+    -- (the list marks where the circle ends)
+    ns.RefreshEditor()
+    SetStatus("Saved.")
+end
+
+-- The selected one's places for every category and Favorites
+function Logic.SetWheelPlacesForAll()
+    local key = Logic.WheelPlaces()
+    local value = key ~= "AUTO" and key or nil
+    for _, category in ipairs(ns.data.categories) do
+        category.wheelSlots = value
+    end
+    ns.data.favoritesWheelSlots = value
+    ns.RefreshEditor()
+    SetStatus(value and ("Every category and Favorites: " .. value .. " action slots.")
+        or "Every category and Favorites: Auto action slots, one per action.")
+end
+
 Logic.autosaver = autosaver
 Logic.SetStatus = SetStatus
 Logic.SelectedCategory = SelectedCategory

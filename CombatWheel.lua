@@ -90,8 +90,8 @@ end
 w.nodes = newtable()
 for i = 1, w.count do
     local node = newtable()
-    local direct, slot, clock, x, y, angle, n, fan, list, padClock = strsplit("\031", self:GetAttribute("wnode" .. i) or "")
-    node.padClock = tonumber(padClock) or -1
+    local direct, slot, clock, x, y, angle, n, fan, list, padClock, itemReach = strsplit("\031", self:GetAttribute("wnode" .. i) or "")
+    node.padClock, node.itemReach = tonumber(padClock) or -1, tonumber(itemReach) or 180
     node.direct, node.slot, node.clock = tonumber(direct) or 0, tonumber(slot) or 0, tonumber(clock) or 0
     node.x, node.y, node.angle = tonumber(x) or 0, tonumber(y) or 0, tonumber(angle) or 0
     node.count, node.fan = tonumber(n) or 0, tonumber(fan) or 0
@@ -349,7 +349,8 @@ local items = PHASE == "items"
 local count, reach = 0, w.padReach
 if items then
     count = PADOPEN and w.nodes[PADOPEN] and w.nodes[PADOPEN].count or 0
-    reach = 180
+    -- (half a place when the category has free places around the circle: they pick nothing)
+    reach = PADOPEN and w.nodes[PADOPEN] and w.nodes[PADOPEN].itemReach or 180
 else
     count = w.count
 end
@@ -361,7 +362,8 @@ for i = 1, count do
         -- gamepad's button hints under the wheel)
         local item = w.nodes[PADOPEN].items[i]
         center = MODE == "dir" and item.dirClock or item.padClock
-        if center < 0 then
+        -- (-1: no clock given, evenly apart; -2: not around the circle, past the category's places)
+        if center == -1 then
             center = (i - 1) * 360 / count
         end
     else
@@ -1017,6 +1019,7 @@ local function Load(add, runner)
         runner:SetAttribute("wnode" .. index, table.concat({
             node.direct and add(node.direct) or 0, node.slot, Number(node.clock), Number(node.x), Number(node.y),
             Number(node.angle), node.count, Number(node.fan), table.concat(items, ";"), Number(node.padClock),
+            Number(node.itemReach or 180),
         }, FIELD))
     end
     -- Combat started while the wheel was open with the mouse: the secure wheel goes on with it

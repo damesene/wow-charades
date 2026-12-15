@@ -45,6 +45,7 @@ local SETTING_DEFAULTS = {
     showIcons = true,
     theme = "MODERN", -- look of the wheel and the sequence panel: CLASSIC, BLIZZARD or MODERN (Themes.lua)
     wheelStyle = "RING", -- the wheel's shape: RING (a round wheel, WheelRing.lua) or BOXES (boxes around a ring)
+    wheelCategorySlots = 12, -- the ring's category places: 2 to 12 (the most it shows, with Favorites and Recent), or "AUTO" (as many as the categories)
     panelView = "mine", -- "mine" or "all"
     wheelRightClickCancels = false, -- the right button in the wheel: false Back (General page "Right button"), true closes the wheel
     wheelConfirmClick = false,
@@ -364,13 +365,21 @@ local function PrepareData(data)
             end
         end
     end
-    -- An arranged wheel position must be a whole slot on the ring
-    for _, category in ipairs(data.categories) do
-        local angle = category.wheelAngle
-        if type(angle) ~= "number" or angle < 0 or angle >= 360 or angle % 15 ~= 0 then
-            category.wheelAngle = nil
-        end
+    -- An arranged wheel position is a clock angle (a place of any number of places in the ring);
+    -- places around the whole circle are 2 to 24, or missing for Auto
+    local function Places(value)
+        return type(value) == "number" and value >= 2 and value <= 24 and value % 1 == 0 and value or nil
     end
+    local function Angle(value)
+        return type(value) == "number" and value >= 0 and value < 360 and value or nil
+    end
+    for _, category in ipairs(data.categories) do
+        category.wheelAngle = Angle(category.wheelAngle)
+        category.wheelSlots = Places(category.wheelSlots)
+    end
+    data.favoritesWheelSlots = Places(data.favoritesWheelSlots)
+    data.favoritesWheelAngle = Angle(data.favoritesWheelAngle)
+    data.recentWheelAngle = Angle(data.recentWheelAngle)
     if (data.version or 0) < 4 then
         ApplyDefaultIcons(data)
     end
@@ -501,7 +510,7 @@ function ns.ResetToDefaults()
     ns.ReplaceActiveData(ns.BuildDefaultData())
 end
 
--- Restores title and items of one built-in category, keeps its position and collapsed state
+-- Restores title and items of one built-in category, keeps its place, its places in the wheel and collapsed state
 function ns.ResetCategory(index)
     local category = ns.data.categories[index]
     local default = category and ns.FindDefaultCategory(category.defaultId)
@@ -511,6 +520,7 @@ function ns.ResetCategory(index)
     local restored = CopyDefaultCategory(default)
     restored.collapsed = category.collapsed
     restored.wheelAngle = category.wheelAngle
+    restored.wheelSlots = category.wheelSlots
     ns.data.categories[index] = restored
     return true
 end

@@ -382,6 +382,25 @@ for _, style in ipairs({ "BOXES", "RING" }) do
     letGo(); rest()
   end
 end
+-- Boxes: every category's items keep off the hints, in their own places (one with many places
+-- fills only the top of the circle, a small one on Auto reaches the bottom)
+do
+  ns.SetWheelStyle("BOXES")
+  local savedFavorites = ns.data.favorites
+  ns.data.favorites = { "/cheer", "/roar" }
+  ns.data.categories[1].items = {}
+  for i = 1, 6 do table.insert(ns.data.categories[1].items, { label = "Item " .. i, action = "/wave" }) end
+  ns.data.categories[1].wheelSlots = 24
+  press()
+  local favoritesOff = hint.shown and hintKeepsOff()
+  back()
+  stick(nodeClock("Greetings") or 0); enter()
+  check("hints (BOXES): off the items of every category, whatever their places", favoritesOff and hint.shown and hintKeepsOff())
+  letGo(); rest()
+  ns.data.categories[1].wheelSlots = nil
+  ns.data.favorites = savedFavorites
+  ns.SetWheelStyle("RING")
+end
 check("hints: the badges show the buttons as bound", hint.slots[1].key.text == "LT" and hint.slots[3].key.text == "RT")
 -- the text follows the stick, the place does not move
 press(); back()

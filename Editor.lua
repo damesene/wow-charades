@@ -211,6 +211,10 @@ function ns.CreateEditor()
         ClosePalette()
         Drag.Cancel()
         ns.CloseIconPicker()
+        -- (the places dropdown's list is a frame of its own on top of the screen)
+        if editor.closeDropdown then
+            editor.closeDropdown()
+        end
     end)
     -- What's new at the bottom of the options, next to Close, on every Charades page (hooked
     -- after the page's own scripts, which SetScript would otherwise replace)
@@ -224,7 +228,7 @@ function ns.CreateEditor()
     editor.arrangeButton:SetPoint("TOPLEFT", LEFT_X, -40)
     ns.AddTooltip(editor.arrangeButton, "Arrange in wheel", {
         "Opens the wheel to drag the categories along the ring, for example all to the left.",
-        "Favorites (and Recent) stay at the top. Reset layout spreads them evenly again.",
+        "Favorites moves too; Recent stays beside it. Reset layout puts Favorites at the top and spreads the categories evenly again.",
     })
 
     CreateLabel(editor, "Categories", ns.fonts.gold):SetPoint("TOPLEFT", LEFT_X, -70)
@@ -298,10 +302,55 @@ function ns.CreateEditor()
     editor.newCategoryButton = newButton
     editor.categoryButtons = {}
 
+    -- Slots (the code says places): the ring's for the categories, then the selected category's
+    -- around the whole circle (the gamepad wheel, and the wheel picking by direction)
+    local categorySlots = { { key = "AUTO", text = "Auto" } }
+    for count = 2, ns.WheelRing.MAX_INNER_SLOTS do
+        table.insert(categorySlots, { key = count, text = count .. " slots" })
+    end
+    local actionSlots = { { key = "AUTO", text = "Auto" }, columns = 3 }
+    for count = 2, ns.WheelRing.MAX_CIRCLE do
+        table.insert(actionSlots, { key = count, text = count .. " slots" })
+    end
+    ns.BuildOptionsPage(editor, function(widgets)
+        editor.categoryPlacesDropdown = widgets.Dropdown(96, categorySlots, Logic.CategoryPlaces, Logic.SetCategoryPlaces)
+        editor.placesDropdown = widgets.Dropdown(96, actionSlots, Logic.WheelPlaces, Logic.SetWheelPlaces)
+        editor.closeDropdown = widgets.CloseDropdown
+    end)
+    CreateLabel(editor, "Category slots"):SetPoint("TOPLEFT", LEFT_X, formTop - 44)
+    editor.categoryPlacesDropdown:SetPoint("TOPLEFT", LEFT_X, formTop - 58)
+    ns.AddTooltip(editor.categoryPlacesDropdown, "Category slots", {
+        "How many slots the ring has for categories, counting Favorites and Recent.",
+        "Fewer slots are bigger and easier to hit. Categories past the last slot are not in the wheel.",
+        "Auto: one slot per category.",
+        "Ring style only.",
+    })
+    CreateLabel(editor, "Action slots"):SetPoint("TOPLEFT", LEFT_X, formTop - 88)
+    editor.placesDropdown:SetPoint("TOPLEFT", LEFT_X, formTop - 102)
+    ns.AddTooltip(editor.placesDropdown, "Action slots", {
+        "How many slots this category's actions get around the circle (gamepad wheel, Pick by: Direction).",
+        "Auto: one slot per action.",
+        "A number keeps actions in place: a new one takes the next free slot. Actions past the last slot are not shown around the circle.",
+    })
+    local forAll = CreateTextButton(editor, "Set for all", 98, function()
+        Logic.SetWheelPlacesForAll()
+    end)
+    forAll:SetPoint("LEFT", editor.placesDropdown, "RIGHT", 6, 0)
+    ns.AddTooltip(forAll, "Set for all", { "The same action slots for every category and Favorites." })
+    editor.placesForAllButton = forAll
+
 
     -- Right column: items of the selected category (or favorites)
     editor.listTitle = CreateLabel(editor, "", ns.fonts.gold)
     editor.listTitle:SetPoint("TOPLEFT", RIGHT_X, -44)
+    -- What the wheel leaves out of the list, on a line of its own above the title (beside it, a long
+    -- note ran under the hint and the Restore button on the right)
+    editor.listNote = CreateLabel(editor, "")
+    editor.listNote:SetPoint("BOTTOMLEFT", editor.listTitle, "TOPLEFT", 0, 4)
+    editor.listNote:SetWidth(RIGHT_WIDTH)
+    editor.listNote:SetJustifyH("LEFT")
+    editor.listNote:SetWordWrap(false)
+    editor.listNote:SetTextColor(1, 0.6, 0.2)
     -- Restore sits with the items it brings back; only built-in categories have it
     editor.resetCategoryButton = CreateTextButton(editor, "Restore", 70, Logic.ResetSelectedCategory)
     editor.resetCategoryButton:SetPoint("TOPRIGHT", editor, "TOPLEFT", RIGHT_X + RIGHT_WIDTH, -40)
@@ -521,6 +570,12 @@ function ns.RefreshEditor()
     for _, button in ipairs(editor.categoryButtons) do
         button:SetEnabled(not isFavorites)
     end
+    editor.placesDropdown.Refresh()
+    editor.categoryPlacesDropdown.Refresh()
+    -- (only the ring has category places)
+    local ring = ns.db.wheelStyle ~= "BOXES"
+    editor.categoryPlacesDropdown:SetEnabled(ring)
+    editor.categoryPlacesDropdown:SetAlpha(ring and 1 or 0.45)
     local selectedCategory = Logic.SelectedCategory()
     local restorable = selectedCategory ~= nil and ns.FindDefaultCategory(selectedCategory.defaultId) ~= nil
     editor.resetCategoryButton:SetShown(restorable)
@@ -537,17 +592,28 @@ function ns.RefreshEditor()
     state.itemOffset = ClampOffset(state.itemOffset, #list, ITEM_ROWS)
     -- 1. The wheel's limits: too many items, or a category the wheel has no room for
     local title = isFavorites and "Favorites (order in menu, wheel and key bindings)" or selectedCategory.title
+    local note
     if isFavorites and not ns.WheelShowsFavorites() then
-        title = "Favorites  |cffff9933(not in the wheel: Show Favorites is off on the General page)|r"
+        title = "Favorites"
+        note = "Not in the wheel: Show Favorites is off on the General page"
     end
     if not isFavorites then
         if state.category > ns.WheelCategoryLimit() then
-            title = title .. "  |cffff9933(not in the wheel: it has room for " .. ns.WheelCategoryLimit() .. " categories)|r"
+            note = "Not in the wheel: it has room for " .. ns.WheelCategoryLimit() .. " categories"
         elseif #list > ns.WHEEL_MAX_ITEMS then
-            title = title .. "  |cffff9933(the wheel shows the first " .. ns.WHEEL_MAX_ITEMS .. ")|r"
+            note = "The wheel shows the first " .. ns.WHEEL_MAX_ITEMS
         end
     end
+    -- The places around the circle set: the most it shows (the arcs of picking by place show all)
+    local circlePlaces = tonumber(isFavorites and ns.data.favoritesWheelSlots or (selectedCategory and selectedCategory.wheelSlots))
+    if circlePlaces and circlePlaces >= #list then
+        circlePlaces = nil
+    end
+    if circlePlaces and not note then
+        note = "Around the circle the first " .. circlePlaces .. " (Action slots)"
+    end
     editor.listTitle:SetText(title)
+    editor.listNote:SetText(note or "")
     if #list > ITEM_ROWS then
         editor.scrollInfo:SetText((state.itemOffset + 1) .. "-" .. math.min(#list, state.itemOffset + ITEM_ROWS) .. " of " .. #list)
     else
@@ -594,6 +660,9 @@ function ns.RefreshEditor()
             local caption
             if index == ns.WHEEL_MAX_ITEMS + 1 then
                 caption = "|cffff9933not in the wheel|r"
+                row.divider:SetColorTexture(1, 0.6, 0.2, 0.8)
+            elseif circlePlaces and index == circlePlaces + 1 then
+                caption = "|cffff9933not around the circle|r"
                 row.divider:SetColorTexture(1, 0.6, 0.2, 0.8)
             elseif index > 1 and index <= ns.WHEEL_MAX_ITEMS and (index - 1) % column == 0 then
                 caption = "|cffffd200wheel column " .. ((index - 1) / column + 1) .. "|r"

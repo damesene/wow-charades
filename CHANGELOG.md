@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Category places** (General page, next to *Wheel style*): how many places the ring has for the categories (with Favorites and Recent), 2 to 12. Fewer places are wider and easier to hit. *12 places* is the default (the ring as before); never fewer places than categories (with more, the ring takes as many as it needs). *Auto*: as many places as categories, each as wide as it can be (a new category then moves the others; a number keeps them where they are). Arrange in wheel snaps to the places set. Ring only.
+- **Places around the circle** (the editor, under the category's name, for each category and Favorites): how many places the actions take around the whole circle of the gamepad wheel and of the wheel picking by direction. *Auto* (the default): as many as the actions, each place as wide as it can be. A number (2 to 24): the actions keep their places when you add or remove one; the free places show empty and pointing at one picks nothing. *Set for all* gives every category and Favorites the same. Also in combat, and kept in an export.
+- **Favorites can be moved** in Arrange in wheel, as a category: in the ring drop it on another place (a category there swaps with it), in Boxes on any free spot. It starts at the top as before; dragged back to the top or *Reset layout* puts it there again. Recent stays next to it wherever it is, and *Open on Favorites* opens the wheel with Favorites under the cursor wherever it is. Kept in an export.
+
+### Changed
+
+- **The gamepad wheel's actions fill the circle:** around the whole circle (the gamepad wheel, picking by direction) the ring's places of the actions are as wide as their number allows (before, the sectors of an arc with gaps between them).
+- **The ring's textures of the new places are compressed** (TGA run-length encoding): with them the addon's folder stays at about 29 MB instead of hundreds. The usual ring's textures are unchanged.
+
 ## 1.8.0
 
 ### New

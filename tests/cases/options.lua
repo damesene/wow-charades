@@ -462,7 +462,7 @@ local bigC = { title = "Huge", items = {} }
 for i = 1, 30 do bigC.items[i] = { label = "I" .. i, action = "/wave" .. i } end
 table.insert(ns.data.categories, bigC); ns.RefreshAll()
 categoryRow("Huge").scripts.OnClick(categoryRow("Huge"))
-check("too many items: the wheel note", edU.listTitle.text:find("first 24") ~= nil)
+check("too many items: the wheel note", edU.listNote.text:find("first 24") ~= nil)
 check("long list: scroll bar", edU.itemScrollBar.shown)
 local firstRowLabel = edU.itemRows[1].label.text
 cursor = { 500, -5000 }; edU.itemScrollBar.scripts.OnMouseDown(edU.itemScrollBar)

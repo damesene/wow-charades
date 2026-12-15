@@ -322,7 +322,18 @@ local before = ns.data.categories[1].wheelAngle
 dragged.scripts.OnDragStart(dragged)
 ringAt(0, R.INNER_MIDDLE)
 dragged.scripts.OnDragStop(dragged)
-check("ring: a category cannot take Favorites' place", ns.data.categories[1].wheelAngle == before)
+local favoritesNode
+for _, w in ipairs(all) do if rawget(w, "index") == 1 and rawget(w, "parent") == CharadesWheel and w.shown and rawget(w, "slot") then favoritesNode = w end end
+check("ring: a category dropped on Favorites swaps places with it", ns.data.categories[1].wheelAngle == 0
+  and ns.data.favoritesWheelAngle == R.InnerClock(R.SlotFor(before or 30)) and favoritesNode.slot == R.SlotFor(before or 30))
+-- Favorites dragged back to the top: the category goes back too
+favoritesNode.scripts.OnDragStart(favoritesNode)
+ringAt(0, R.INNER_MIDDLE)
+favoritesNode.scripts.OnDragStop(favoritesNode)
+check("ring: Favorites dragged back to the top, not moved any more", favoritesNode.slot == 0 and ns.data.favoritesWheelAngle == nil
+  and ns.data.categories[1].wheelAngle == R.InnerClock(R.SlotFor(before or 30)))
+ns.data.favoritesWheelAngle, ns.data.categories[1].wheelAngle = nil, before
+CharadesWheel:Hide(); ns.ArrangeWheel()
 dragged.scripts.OnDragStart(dragged)
 ringAt(30, R.INNER_MIDDLE)
 dragged.scripts.OnDragStop(dragged)
@@ -381,7 +392,8 @@ check("ring: Recent dropped on an unarranged category swaps with it", recentNode
 local exported = ns.ExportData(ns.data)
 local imported = ns.ImportData(exported)
 check("ring: Recent's place in export and import", exported:find('"recentWheelAngle": ' .. autoSlot * 30, 1, true) ~= nil and imported.recentWheelAngle == autoSlot * 30)
-check("ring: an odd Recent place is not imported", ns.ImportData((exported:gsub('"recentWheelAngle": %d+', '"recentWheelAngle": 45'))).recentWheelAngle == nil)
+check("ring: a Recent place outside the circle is not imported", ns.ImportData((exported:gsub('"recentWheelAngle": %d+', '"recentWheelAngle": 360'))).recentWheelAngle == nil)
+check("ring: a Recent place of another number of places is imported", ns.ImportData((exported:gsub('"recentWheelAngle": %d+', '"recentWheelAngle": 72'))).recentWheelAngle == 72)
 ns.ResetWheelArrangement()
 check("ring: Reset layout puts Recent back next to Favorites", ns.data.recentWheelAngle == nil)
 ns.db.showRecent = false
