@@ -1,14 +1,18 @@
 local addonName, ns = ...
 
 -- The ring wheel (wheel style "Ring"): a round wheel instead of boxes. A dark hub in the
--- middle, the categories in 12 sectors around it, and the items of the open category in arcs
+-- middle, the categories in sectors around it (12 places, or as many as the General page sets:
+-- 2 to 12, Auto as many as there are categories), and the items of the open category in arcs
 -- of up to 8 sectors outside it, centred over the category; 8 more items make another arc
--- further out. Wheel.lua decides what goes where; this file draws the sectors and finds the
--- one under the cursor.
+-- further out. The gamepad wheel shows the items around the whole circle instead, in as many
+-- places as the category sets (2 to 24). Wheel.lua decides what goes where; this file draws
+-- the sectors and finds the one under the cursor.
 --
--- Each sector is a 128 x 128 texture (Textures/ring-*.tga, drawn by tools/ring_textures.py)
--- showing one sector pointing up; it is put at the sector's middle and turned into place with
--- texture coordinates, which every client supports. The geometry here must match the script.
+-- Each sector is a texture (Textures/ring-*.tga, drawn by tools/ring_textures.py) showing one
+-- sector pointing up; it is put on the sector's axis and turned into place with texture
+-- coordinates, which every client supports. The usual sectors are 128 x 128 units; a wider one
+-- (fewer places) has a larger texture, its size and place in RingTextures.lua, which the script
+-- writes. The geometry here must match the script.
 
 local R = {}
 ns.WheelRing = R
@@ -19,8 +23,13 @@ local BASE = {
     HUB_RADIUS = 50, INNER_RADIUS1 = 54, INNER_RADIUS2 = 128,
     BAND_RADIUS1 = 132, BAND_DEPTH = 62, BAND_GAP = 4, REACH = 4,
 }
-R.INNER_SLOTS = 12
-R.INNER_WIDTH = 360 / R.INNER_SLOTS -- degrees of one category sector
+-- The category places: R.INNER_SLOTS of them now (R.SetInnerSlots), each R.INNER_WIDTH degrees
+R.MIN_PLACES, R.MAX_INNER_SLOTS = 2, 12
+R.INNER_SLOTS = R.MAX_INNER_SLOTS
+R.INNER_WIDTH = 360 / R.INNER_SLOTS
+-- The most places of the gamepad's circle of items (the wheel shows up to 24 items)
+R.MAX_CIRCLE = 24
+local TEXTURES = ns.RingTextures
 -- Item arcs ("bands"): up to BAND_ITEMS sectors each. In the first an item takes FIRST_WIDTH
 -- degrees; further out it is as wide along its arc as there, so it takes fewer degrees.
 R.BANDS, R.BAND_ITEMS = 3, 8
@@ -82,13 +91,22 @@ function R.ClockToMath(clock)
     return (90 - clock) % 360
 end
 
--- The category place (0..11) a clock angle falls in; place 0 is at the top
+-- The category place (0 .. R.INNER_SLOTS - 1) a clock angle falls in; place 0 is at the top
 function R.InnerSlot(clock)
     return math.floor((clock + R.INNER_WIDTH / 2) / R.INNER_WIDTH) % R.INNER_SLOTS
 end
 
 function R.InnerClock(slot)
     return slot * R.INNER_WIDTH
+end
+
+-- The place a saved angle (a place's clock, saved while arranging with any number of places)
+-- stands for now: the nearest, halfway between two the earlier one. exact: whether the angle is
+-- that place's own (a place of the same number of places), not only near it.
+function R.SlotFor(angle)
+    local at = (angle % 360) / R.INNER_WIDTH
+    local slot = math.ceil(at - 0.5)
+    return slot % R.INNER_SLOTS, math.abs(at - slot) < 1e-6
 end
 
 -- Item k of count, around the category at clock center: its arc (1..3), its place in the arc
@@ -101,16 +119,28 @@ function R.ItemPlace(center, count, k)
     return band, place, (center + R.ItemWidth(band) * (place - (inBand + 1) / 2)) % 360
 end
 
--- The gamepad shows a category's items around the whole circle, spread evenly, with the
--- sectors of an arc (no textures of their own: the sectors keep their size, with gaps between
--- them when there are few). The arc is the first one all of them fit in.
-function R.CircleBand(count)
-    for band = 1, R.BANDS do
-        if count <= math.floor(360 / R.ItemWidth(band)) then
-            return band
-        end
-    end
-    return R.BANDS
+-- The gamepad shows a category's items around the whole circle, spread evenly over its places
+-- (as many as the items, or as the category sets: R.CirclePlaces), each place as wide as that
+-- leaves it. The arc is the first one in which as many items of the arcs (R.ItemWidth) fit: a
+-- place is never narrower than an item of the arcs, so its label has room. RingTextures.lua
+-- has it for each number of places (the script uses the same rule; a test checks they agree).
+local function ClampPlaces(places)
+    return math.max(R.MIN_PLACES, math.min(R.MAX_CIRCLE, math.floor(tonumber(places) or R.MIN_PLACES)))
+end
+
+function R.CircleBand(places)
+    return TEXTURES.circle[ClampPlaces(places)].band
+end
+
+-- Degrees of one place of the gamepad's circle
+function R.CircleWidth(places)
+    return 360 / ClampPlaces(places)
+end
+
+-- The places of the gamepad's circle for count items: setting (a category's: a number, or nil
+-- for Auto) or as many as the items, never fewer than the items nor than 2, at most 24
+function R.CirclePlaces(count, setting)
+    return ClampPlaces(math.max(count or 0, tonumber(setting) or 0))
 end
 
 -- The arc a distance from the middle is in: past the last arc counts as the last one
@@ -299,6 +329,8 @@ end
 -- Texture coordinates that show the texture turned by clock degrees (clockwise) in its square.
 -- The corners of the square read outside the texture; its edges are transparent, so nothing
 -- shows there.
+local turned = setmetatable({}, { __mode = "k" }) -- each texture's turn, set again after a load
+
 local function Turn(texture, clock)
     local angle = math.rad(clock)
     local c, s = math.cos(angle), math.sin(angle)
@@ -313,8 +345,19 @@ local function Turn(texture, clock)
     local urx, ury = Corner(0.5, 0.5)
     local lrx, lry = Corner(0.5, -0.5)
     texture:SetTexCoord(ulx, uly, llx, lly, urx, ury, lrx, lry)
+    turned[texture] = clock
 end
 R.Turn = Turn
+
+-- Loads a texture's file. Its turn is set again after: the file may come after the turn (lazy
+-- loading), and a client may reset the coordinates with a new file.
+local function LoadFile(texture)
+    texture:SetTexture(texture.ringFile, "CLAMP", "CLAMP")
+    texture.ringLoaded = texture.ringFile
+    if turned[texture] then
+        Turn(texture, turned[texture])
+    end
+end
 
 local LAYERS = { "shadow", "fill", "grain", "shade", "line", "line2", "inset", "metal", "stripe", "glow" }
 local DRAW_LAYER = {
@@ -323,12 +366,20 @@ local DRAW_LAYER = {
     glow = { "ARTWORK", 1 },
 }
 
-local function Layer(parent, file, drawLayer, sublevel)
+-- A texture's file is loaded when it first shows (Color): a theme shows only some of a sector's
+-- layers, and the large textures of few places take memory only when used
+local function UseFile(texture, file)
+    texture.ringFile = PATH .. file
+    if texture:IsShown() then
+        LoadFile(texture)
+    end
+end
+
+local function Layer(parent, file, drawLayer, sublevel, size)
     local texture = parent:CreateTexture(nil, drawLayer, nil, sublevel)
-    texture:SetSize(TEXTURE_SIZE * R.scale, TEXTURE_SIZE * R.scale)
-    -- Clamped: the turned corners read outside the texture and must see its transparent edge
-    texture:SetTexture(PATH .. file, "CLAMP", "CLAMP")
+    texture:SetSize((size or TEXTURE_SIZE) * R.scale, (size or TEXTURE_SIZE) * R.scale)
     texture:Hide()
+    UseFile(texture, file)
     return texture
 end
 
@@ -338,30 +389,72 @@ local LIP_LAYERS = { "shadow", "fill", "grain", "shade", "line", "line2", "inset
 DRAW_LAYER.lip = { "BORDER", 5 }
 DRAW_LAYER.lip2 = { "BORDER", 5 }
 
--- middle: the distance of the sector's middle at scale 1
-local function CreateSector(parent, name, middle, withLip)
-    local sector = { frame = parent, baseMiddle = middle, middle = middle * R.scale, layers = withLip and LIP_LAYERS or LAYERS }
+-- name: the textures' (Textures/ring-<name>-<layer>); info: { size, middle }, the texture's size
+-- and the distance of its middle from the wheel's centre, at scale 1
+local function CreateSector(parent, name, info, withLip)
+    local sector = { frame = parent, baseMiddle = info.middle, middle = info.middle * R.scale, baseSize = info.size,
+        layers = withLip and LIP_LAYERS or LAYERS }
     for _, layer in ipairs(sector.layers) do
-        sector[layer] = Layer(parent, name .. "-" .. layer, DRAW_LAYER[layer][1], DRAW_LAYER[layer][2])
+        sector[layer] = Layer(parent, name .. "-" .. layer, DRAW_LAYER[layer][1], DRAW_LAYER[layer][2], info.size)
     end
     -- The light of an active sector adds to what is under it
     sector.glow:SetBlendMode("ADD")
     return sector
 end
 
--- The textures of the ring, on frame (the wheel). ring.bands[band][place]
-function R.Create(frame)
-    local ring = { inner = {}, bands = {}, frame = frame }
-    for index = 1, R.INNER_SLOTS do
-        ring.inner[index] = CreateSector(frame, "inner", (BASE.INNER_RADIUS1 + BASE.INNER_RADIUS2) / 2, true)
+-- Another sector shape for a sector (the category places when their number changes)
+local function Reshape(sector, name, info)
+    sector.baseMiddle, sector.middle, sector.baseSize = info.middle, info.middle * R.scale, info.size
+    for _, layer in ipairs(sector.layers) do
+        sector[layer]:SetSize(info.size * R.scale, info.size * R.scale)
+        UseFile(sector[layer], name .. "-" .. layer)
     end
-    for band = 1, R.BANDS do
-        ring.bands[band] = {}
-        for place = 1, R.BAND_ITEMS do
-            ring.bands[band][place] = CreateSector(frame, "band" .. band, R.BandMiddle(band) / R.scale)
+end
+
+local function InnerName(places)
+    return places == R.MAX_INNER_SLOTS and "inner" or "inner" .. places
+end
+
+-- The category places of a ring in the shape of R.INNER_SLOTS places; the ones past them hidden
+local function ShapeInner(ring)
+    if ring.innerSlots == R.INNER_SLOTS then
+        return
+    end
+    ring.innerSlots = R.INNER_SLOTS
+    for index, sector in ipairs(ring.inner) do
+        Reshape(sector, InnerName(R.INNER_SLOTS), TEXTURES.inner[R.INNER_SLOTS])
+        if index > R.INNER_SLOTS then
+            for _, layer in ipairs(sector.layers) do
+                sector[layer]:Hide()
+            end
         end
     end
-    ring.circle = {} -- the gamepad's circle: ring.circle[band][k], made when first needed
+end
+
+-- The number of category places (2..12), for every ring
+function R.SetInnerSlots(places)
+    places = math.max(R.MIN_PLACES, math.min(R.MAX_INNER_SLOTS, math.floor(tonumber(places) or R.MAX_INNER_SLOTS)))
+    R.INNER_SLOTS, R.INNER_WIDTH = places, 360 / places
+    for _, ring in ipairs(rings) do
+        ShapeInner(ring)
+    end
+end
+
+-- The textures of the ring, on frame (the wheel). ring.bands[band][place]
+function R.Create(frame)
+    local ring = { inner = {}, bands = {}, frame = frame, innerSlots = R.MAX_INNER_SLOTS }
+    for index = 1, R.MAX_INNER_SLOTS do
+        ring.inner[index] = CreateSector(frame, "inner", TEXTURES.inner[R.MAX_INNER_SLOTS], true)
+    end
+    ShapeInner(ring)
+    for band = 1, R.BANDS do
+        ring.bands[band] = {}
+        local info = { size = TEXTURE_SIZE, middle = R.BandMiddle(band) / R.scale }
+        for place = 1, R.BAND_ITEMS do
+            ring.bands[band][place] = CreateSector(frame, "band" .. band, info)
+        end
+    end
+    ring.circle = {} -- the gamepad's circle: ring.circle[places][k], made when first needed
     ring.hub = {}
     local hubLayers = {
         shadow = { "BACKGROUND", -4 }, fill = { "BACKGROUND", 4 }, shade = { "BACKGROUND", 5 },
@@ -384,7 +477,6 @@ function R.SetScale(scale)
         return
     end
     ApplyScale(scale)
-    local size = TEXTURE_SIZE * scale
     for _, ring in ipairs(rings) do
         local sectors = {}
         for _, sector in ipairs(ring.inner) do
@@ -395,19 +487,19 @@ function R.SetScale(scale)
                 table.insert(sectors, sector)
             end
         end
-        for _, band in pairs(ring.circle) do
-            for _, sector in ipairs(band) do
+        for _, circle in pairs(ring.circle) do
+            for _, sector in ipairs(circle) do
                 table.insert(sectors, sector)
             end
         end
         for _, sector in ipairs(sectors) do
             sector.middle = sector.baseMiddle * scale
             for _, layer in ipairs(sector.layers) do
-                sector[layer]:SetSize(size, size)
+                sector[layer]:SetSize(sector.baseSize * scale, sector.baseSize * scale)
             end
         end
         for _, texture in pairs(ring.hub) do
-            texture:SetSize(size, size)
+            texture:SetSize(TEXTURE_SIZE * scale, TEXTURE_SIZE * scale)
         end
     end
 end
@@ -434,6 +526,10 @@ end
 
 local function Color(texture, color, alpha)
     if color and (color[4] or 1) * (alpha or 1) > 0 then
+        if texture.ringLoaded ~= texture.ringFile then
+            -- (clamped: the turned corners read outside the texture and must see its transparent edge)
+            LoadFile(texture)
+        end
         texture:SetVertexColor(color[1], color[2], color[3], (color[4] or 1) * (alpha or 1))
         texture:Show()
     else
@@ -541,19 +637,20 @@ function R.HideItems(ring)
             HideSector(sector)
         end
     end
-    for _, band in pairs(ring.circle) do
-        for _, sector in ipairs(band) do
+    for _, circle in pairs(ring.circle) do
+        for _, sector in ipairs(circle) do
             HideSector(sector)
         end
     end
 end
 
--- Sector k of the gamepad's circle in an arc (made on first use, at the current scale)
-function R.CircleSector(ring, band, k)
-    ring.circle[band] = ring.circle[band] or {}
-    local sectors = ring.circle[band]
+-- Place k of the gamepad's circle of this many places (made on first use, at the current scale)
+function R.CircleSector(ring, places, k)
+    places = ClampPlaces(places)
+    ring.circle[places] = ring.circle[places] or {}
+    local sectors = ring.circle[places]
     for index = #sectors + 1, k do
-        sectors[index] = CreateSector(ring.frame, "band" .. band, R.BandMiddle(band) / R.scale)
+        sectors[index] = CreateSector(ring.frame, "circle" .. places, TEXTURES.circle[places])
     end
     return sectors[k]
 end

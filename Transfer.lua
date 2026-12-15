@@ -8,6 +8,7 @@ local FORMAT_VERSION = 3 -- 2: actions may start with conditions (1.2); 3: condi
 local MAX_CATEGORIES, MAX_ITEMS, MAX_FAVORITES = 50, 200, 100
 local MAX_LABEL, MAX_ACTION = 60, ns.MAX_ACTION
 local MAX_ICON = 200
+local MAX_WHEEL_PLACES = 24 -- the most places of a category's items around the whole circle (WheelRing.lua R.MAX_CIRCLE)
 
 -- JSON writer ------------------------------------------------------------------
 
@@ -216,7 +217,7 @@ end
 
 -- Export -------------------------------------------------------------------------
 
-local KEY_ORDER = { "format", "version", "favorites", "recentWheelAngle", "categories", "title", "defaultId", "label", "action", "icon", "iconColor", "collapsed", "wheelAngle", "items" }
+local KEY_ORDER = { "format", "version", "favorites", "favoritesWheelSlots", "favoritesWheelAngle", "recentWheelAngle", "categories", "title", "defaultId", "label", "action", "icon", "iconColor", "collapsed", "wheelAngle", "wheelSlots", "items" }
 
 local function IconValue(icon)
     if type(icon) == "number" or type(icon) == "string" then
@@ -243,6 +244,7 @@ function ns.ExportData(data)
             iconColor = category.iconColor,
             collapsed = category.collapsed and true or nil,
             wheelAngle = category.wheelAngle,
+            wheelSlots = category.wheelSlots,
             items = items,
         })
     end
@@ -251,6 +253,12 @@ function ns.ExportData(data)
     if type(data.recentWheelAngle) == "number" then
         document.recentWheelAngle = data.recentWheelAngle
     end
+    -- Favorites' place, when it was moved from the top
+    if type(data.favoritesWheelAngle) == "number" then
+        document.favoritesWheelAngle = data.favoritesWheelAngle
+    end
+    -- Favorites' places around the whole circle, when not Auto
+    document.favoritesWheelSlots = data.favoritesWheelSlots
     return Encode(document, "", KEY_ORDER)
 end
 
@@ -287,10 +295,19 @@ local function ImportJson(text)
     end
 
     local data = { version = ns.DATA_VERSION, categories = {}, favorites = {} }
-    local recentAngle = tonumber(document.recentWheelAngle)
-    if recentAngle and recentAngle >= 0 and recentAngle < 360 and recentAngle % 30 == 0 then
-        data.recentWheelAngle = recentAngle
+    -- A place in the wheel: degrees like a clock (with any number of places in the ring, not only
+    -- whole ones); places around the whole circle: 2 to 24, missing for Auto
+    local function Angle(value)
+        value = tonumber(value)
+        return value and value >= 0 and value < 360 and value or nil
     end
+    local function Places(value)
+        value = tonumber(value)
+        return value and value >= 2 and value <= MAX_WHEEL_PLACES and value % 1 == 0 and value or nil
+    end
+    data.recentWheelAngle = Angle(document.recentWheelAngle)
+    data.favoritesWheelAngle = Angle(document.favoritesWheelAngle)
+    data.favoritesWheelSlots = Places(document.favoritesWheelSlots)
     -- Exports from 1.1 and 1.2: a "[" that now starts conditions but did not then stays text
     local version = tonumber(document.version) or 1
     local function Action(value)
@@ -321,10 +338,8 @@ local function ImportJson(text)
             if ns.IsIconColor(source.iconColor) then
                 category.iconColor = string.lower(source.iconColor)
             end
-            local angle = tonumber(source.wheelAngle)
-            if angle and angle >= 0 and angle < 360 and angle % 15 == 0 then
-                category.wheelAngle = angle
-            end
+            category.wheelAngle = Angle(source.wheelAngle)
+            category.wheelSlots = Places(source.wheelSlots)
             if type(source.defaultId) == "string" and ns.FindDefaultCategory(source.defaultId) then
                 category.defaultId = source.defaultId
             end

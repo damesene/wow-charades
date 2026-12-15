@@ -73,7 +73,7 @@ end
 -- Dropdown: shows the chosen value; a click opens the list of choices under it, a click on one
 -- picks it, a click anywhere else or Escape closes the list. Own frames instead of the game's
 -- UIDropDownMenu, which taints other addons' secure actions and differs between clients.
--- options: { { key = ..., text = ... }, ... }
+-- options: { { key = ..., text = ... }, ... }; options.columns: a long list in that many columns
 local dropdownCatcher
 local openDropdown
 
@@ -124,7 +124,9 @@ local function CreateDropdown(width, options, get, set, tooltipLines)
     list:SetFrameLevel(100)
     list:SetClampedToScreen(true)
     list:SetPoint("TOPLEFT", dropdown, "BOTTOMLEFT", 0, -2)
-    list:SetSize(width, #options * 20 + 8)
+    local columns = options.columns or 1
+    local perColumn = math.ceil(#options / columns)
+    list:SetSize(width * columns, perColumn * 20 + 8)
     list:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
     list:SetBackdropColor(0.04, 0.04, 0.04, 0.97)
     list:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
@@ -149,7 +151,8 @@ local function CreateDropdown(width, options, get, set, tooltipLines)
     for index, option in ipairs(options) do
         local row = CreateFrame("Button", nil, list)
         row:SetSize(width - 8, 20)
-        row:SetPoint("TOPLEFT", 4, -4 - (index - 1) * 20)
+        local column, place = math.floor((index - 1) / perColumn), (index - 1) % perColumn
+        row:SetPoint("TOPLEFT", 4 + column * width, -4 - place * 20)
         local rowHighlight = row:CreateTexture(nil, "HIGHLIGHT")
         rowHighlight:SetAllPoints()
         rowHighlight:SetColorTexture(1, 1, 1, 0.12)
@@ -223,7 +226,9 @@ local function CreateAppearanceSection(x)
     page.wheelStyleDropdown = CreateDropdownRow(x, -110, "Wheel style", 104, {
         { key = "RING", text = "Ring" },
         { key = "BOXES", text = "Boxes" },
-    }, function() return ns.db.wheelStyle == "BOXES" and "BOXES" or "RING" end, ns.SetWheelStyle, {
+    }, function() return ns.db.wheelStyle == "BOXES" and "BOXES" or "RING" end, function(key)
+        ns.SetWheelStyle(key)
+    end, {
         "Ring (default): a round wheel, categories around the middle and items in arcs of up to 8 outside them.",
         "Boxes: categories and items as boxes around the middle.",
         "Both take their colours from the theme.",
@@ -494,6 +499,7 @@ function ns.BuildOptionsPage(frame, build)
         FieldLabel = CreateFieldLabel,
         Button = CreateButton,
         DropdownRow = CreateDropdownRow,
+        Dropdown = CreateDropdown,
         AddRefresher = function(refresh) table.insert(refreshers, refresh) end,
         Refresh = RefreshWidgets,
         CloseDropdown = CloseDropdown,

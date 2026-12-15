@@ -57,6 +57,9 @@ local openIndex
 local selectedItem
 local innerRadius, outerRadius = 70, 180
 local itemCount = 0
+local itemPlaces = 0 -- the places of the open category's items around the whole circle (0: in arcs)
+local itemFree = false -- some of those places are free (a number of places set, more than the items)
+local layout -- where the nodes are now (ApplyLayout)
 local hoverNode, hoverSince -- the category node under the cursor and since when
 local stillSince, stillX, stillY -- since when and where the cursor has been resting (ring)
 local lastX, lastY, lastTime -- cursor in the previous frame, for its speed
@@ -116,6 +119,98 @@ end
 -- Favorites has a place in the wheel unless turned off on the General page; empty, it is still there
 local function ShowsFavorites()
     return ns.db ~= nil and ns.db.wheelShowFavorites ~= false
+end
+
+-- How many places the ring has (the editor's "Category slots"; a category's "Action slots" for
+-- its items around the whole circle; the code says places)
+local placeRules = {}
+
+-- In combat the secure wheel keeps the places it got when combat started, so the wheel on screen
+-- keeps them too, whatever the settings say meanwhile (Freeze: at the start of combat)
+function placeRules.Freeze()
+    local frozen = { inner = ns.db.wheelCategorySlots, favorites = ns.data.favoritesWheelSlots, categories = {} }
+    for _, category in ipairs(ns.data.categories) do
+        frozen.categories[category] = category.wheelSlots or false
+    end
+    placeRules.frozen = frozen
+end
+
+function placeRules.Frozen()
+    return InCombatLockdown() and placeRules.frozen or nil
+end
+
+-- The category places setting: a number, or "AUTO" (frozen in combat as it was at the start)
+function placeRules.InnerSetting()
+    local frozen = placeRules.Frozen()
+    if frozen then
+        return frozen.inner
+    end
+    return ns.db and ns.db.wheelCategorySlots
+end
+
+-- How many categories the ring takes besides Favorites and Recent: a number of places set is the
+-- most (with 2 set, two places in all), Auto takes up to the 12 places
+function placeRules.InnerLimit(taken)
+    local setting = tonumber(placeRules.InnerSetting())
+    return math.max(0, math.min(setting or Ring.MAX_INNER_SLOTS, Ring.MAX_INNER_SLOTS) - taken)
+end
+
+-- The category places for count categories (with Favorites and Recent): the number set (count
+-- never has more, InnerLimit), or Auto: as many as count
+function placeRules.Inner(count)
+    local frozen = placeRules.Frozen()
+    if frozen and frozen.innerSlots then
+        -- The places the secure wheel got, also on Auto when categories come or go meanwhile (one
+        -- added then has no place until combat ends: the secure wheel does not know it either)
+        return frozen.innerSlots
+    end
+    local setting = placeRules.InnerSetting()
+    if setting == "AUTO" then
+        return count
+    end
+    return math.max(tonumber(setting) or Ring.MAX_INNER_SLOTS, count)
+end
+
+-- The number of places a source's items take around the whole circle, nil for Auto (as many as
+-- its items): a category's own, Favorites' in the profile; Recent always Auto
+function placeRules.ItemSetting(source)
+    local frozen = placeRules.Frozen()
+    if source.category then
+        if frozen then
+            return frozen.categories[source.category] or nil
+        end
+        return source.category.wheelSlots
+    end
+    if source.style == "favorite" then
+        if frozen then
+            return frozen.favorites
+        end
+        return ns.data and ns.data.favoritesWheelSlots
+    end
+    return nil
+end
+
+-- Whether a source's items leave free places around the circle: only when a number of places is
+-- set and it is more than the items (Auto never does, also for one item, which gets the texture
+-- of 2 places with nothing in the other)
+-- How many of count items show around the whole circle: a number of places set is the most (the
+-- others show only in the arcs of the mouse picking by place)
+function placeRules.CircleCount(count, setting)
+    return math.min(count, tonumber(setting) or count)
+end
+
+function placeRules.HasFree(count, setting)
+    return count > 0 and (tonumber(setting) or 0) > count
+end
+
+-- How far from an item's direction the stick (or the mouse picking by direction) still picks it:
+-- with free places in the ring half a place, so pointing at a free one picks nothing; otherwise
+-- the nearest counts
+function placeRules.ItemReach(free, around)
+    if IsRing() and free then
+        return Ring.CircleWidth(around) / 2
+    end
+    return 180
 end
 
 -- The wheel opens with Favorites under the cursor (and open), otherwise with the cursor in the middle
@@ -295,7 +390,7 @@ end
 -- screens are, the smallest where no box touches another or a category, and of those the one
 -- whose boxes are the most evenly apart in direction; the stick picks by the direction each box
 -- really has. Nothing fits: the largest ellipse the screen allows.
-function pad.CirclePlaces(clocks, band)
+function pad.CirclePlaces(clocks, band, around)
     local places = {}
     if band then
         for k, clock in ipairs(clocks) do
@@ -304,7 +399,10 @@ function pad.CirclePlaces(clocks, band)
         return places
     end
     -- Kept while the wheel is open: the categories do not move, and the search takes a moment
-    local cached = pad.placeCache[#clocks]
+    -- (around: the number of places the clocks are of, by default as many as the clocks)
+    around = around or #clocks
+    local key = #clocks .. ":" .. around
+    local cached = pad.placeCache[key]
     if cached then
         return cached
     end
@@ -369,12 +467,12 @@ function pad.CirclePlaces(clocks, band)
             end
         end
         -- As evenly apart as a circle: no ellipse does better
-        if bestGap and bestGap >= 360 / #clocks - 0.5 then
+        if bestGap and bestGap >= 360 / around - 0.5 then
             break
         end
     end
-    pad.placeCache[#clocks] = best or Ellipse(maxX, maxY)
-    return pad.placeCache[#clocks]
+    pad.placeCache[key] = best or Ellipse(maxX, maxY)
+    return pad.placeCache[key]
 end
 
 local function AngleDistance(a, b)
@@ -533,7 +631,7 @@ end
 
 local function ResizeWheel()
     if IsRing() then
-        local size = Ring.Size(itemCount, aim.Circle() and itemCount > 0 and Ring.CircleBand(itemCount) or nil)
+        local size = Ring.Size(itemCount, itemPlaces > 0 and itemCount > 0 and Ring.CircleBand(itemPlaces) or nil)
         wheel:SetSize(size, size)
         return
     end
@@ -634,11 +732,11 @@ function combat.MouseSlots(index, count)
         end
         return slots
     end
-    -- With Recent at the top, Favorites fans to the left and Recent to the right (Recent alone
-    -- at the top fans out straight)
+    -- With Recent at the top beside Favorites, Favorites fans to the left and Recent to the right
+    -- (Recent alone at the top fans out straight; a moved Favorites fans by where it is)
     local source = sources[index]
     local side
-    if sources[1].style == "favorite" and sources[#sources].style == "recent" then
+    if sources[1].style == "favorite" and sources[#sources].style == "recent" and not layout.favoritesMoved then
         if source.style == "favorite" then
             side = "left"
         elseif source.style == "recent" then
@@ -664,18 +762,24 @@ local function OpenCategory(index)
 
     local slots = {}
     outerRadius = innerRadius
+    itemPlaces, itemFree = 0, false
     if aim.Circle() then
         -- The gamepad: around the whole circle, the first item at the top (only the direction
-        -- of the stick counts, so every direction is as easy to reach)
-        local band = IsRing() and count > 0 and Ring.CircleBand(count)
+        -- of the stick counts, so every direction is as easy to reach), in the category's places
+        -- (as many items as those places)
+        local setting = placeRules.ItemSetting(source)
+        count = placeRules.CircleCount(count, setting)
+        local around = Ring.CirclePlaces(count, setting)
+        itemPlaces, itemFree = around, placeRules.HasFree(count, setting)
+        local band = IsRing() and count > 0 and Ring.CircleBand(around)
         local clocks = {}
         for k = 1, count do
-            clocks[k] = ns.Gamepad.CircleClock(k, count)
+            clocks[k] = ns.Gamepad.CircleClock(k, around)
         end
-        local places = pad.CirclePlaces(clocks, band)
+        local places = pad.CirclePlaces(clocks, band, around)
         for k = 1, count do
             local place = places[k]
-            slots[k] = { angle = place.angle, radius = place.radius, clock = place.clock, band = band, place = k, circle = true }
+            slots[k] = { angle = place.angle, radius = place.radius, clock = place.clock, band = band, place = k, circle = around }
             outerRadius = math.max(outerRadius, band and innerRadius or place.radius)
         end
     else
@@ -698,7 +802,7 @@ local function OpenCategory(index)
             local slot = slots[itemIndex]
             item.clock, item.band, item.place = slot.clock or false, slot.band or false, slot.place or false
             if IsRing() then
-                item.sector = slot.circle and Ring.CircleSector(ring, slot.band, slot.place) or ring.bands[slot.band][slot.place]
+                item.sector = slot.circle and Ring.CircleSector(ring, slot.circle, slot.place) or ring.bands[slot.band][slot.place]
             else
                 item.sector = false
             end
@@ -707,7 +811,7 @@ local function OpenCategory(index)
             Place(item, slot.angle, slot.radius)
             if IsRing() then
                 local r1, r2 = Ring.BandRadii(slot.band)
-                LayoutRingContent(item, r1, r2, Ring.ItemWidth(slot.band))
+                LayoutRingContent(item, r1, r2, slot.circle and Ring.CircleWidth(slot.circle) or Ring.ItemWidth(slot.band))
             else
                 item.label:Show()
             end
@@ -928,7 +1032,7 @@ local function ShowNothingOpen()
         items[index].sector = false
         items[index]:Hide()
     end
-    itemCount = 0
+    itemCount, itemPlaces, itemFree = 0, 0, false
     openIndex = nil
     for index = 1, #sources do
         ApplyStyle(nodes[index], false)
@@ -1060,7 +1164,7 @@ function pad.Update()
         for k = 1, itemCount do
             clocks[k] = items[k].clock
         end
-        pad.item = ns.Gamepad.PickNearest(clock, clocks, pad.item, 180, ns.Gamepad.HYSTERESIS)
+        pad.item = ns.Gamepad.PickNearest(clock, clocks, pad.item, placeRules.ItemReach(itemFree, itemPlaces), ns.Gamepad.HYSTERESIS)
         SelectItem(pad.item and items[pad.item] or nil)
         return
     end
@@ -1138,14 +1242,20 @@ end
 -- How far the wheel's content can reach above and below its middle while it is open: the
 -- largest category's items decide, so the hints stay put whichever category is pointed at
 function pad.Extents()
-    local most = 0
+    -- Each category's items in its places (circles: count and places of each)
+    local circles, most, band = {}, 0, nil
     for _, source in ipairs(sources) do
-        if not source.direct then
-            most = math.max(most, math.min(#source.entries, MAX_ITEMS))
+        local setting = placeRules.ItemSetting(source)
+        local count = placeRules.CircleCount(source.direct and 0 or math.min(#source.entries, MAX_ITEMS), setting)
+        if count > 0 then
+            local around = Ring.CirclePlaces(count, setting)
+            table.insert(circles, { count = count, around = around })
+            most = math.max(most, count)
+            band = math.max(band or 1, Ring.CircleBand(around))
         end
     end
     if IsRing() then
-        local radius = Ring.Size(most, most > 0 and Ring.CircleBand(most) or nil) / 2
+        local radius = Ring.Size(most, band) / 2
         return radius, -radius
     end
     local top, bottom = innerRadius, -innerRadius
@@ -1155,12 +1265,12 @@ function pad.Extents()
             top, bottom = math.max(top, node.y + NODE_HEIGHT / 2), math.min(bottom, node.y - NODE_HEIGHT / 2)
         end
     end
-    if most > 0 then
+    for _, circle in ipairs(circles) do
         local clocks = {}
-        for k = 1, most do
-            clocks[k] = ns.Gamepad.CircleClock(k, most)
+        for k = 1, circle.count do
+            clocks[k] = ns.Gamepad.CircleClock(k, circle.around)
         end
-        for _, place in ipairs(pad.CirclePlaces(clocks)) do
+        for _, place in ipairs(pad.CirclePlaces(clocks, nil, circle.around)) do
             top, bottom = math.max(top, place.y + ITEM_HEIGHT / 2), math.min(bottom, place.y - ITEM_HEIGHT / 2)
         end
     end
@@ -1633,14 +1743,16 @@ local function PlaceBoxLip(box)
     end
 end
 
--- Where each node sits at this radius; onlySaved leaves out categories placed automatically
+-- Where each node sits at this radius; onlySaved leaves out categories placed automatically.
+-- Favorites stays at the top (beside Recent) unless it was moved (layout.favoritesMoved).
 local function Positions(layout, radius, onlySaved)
     local positions = {}
+    local pair = layout.hasFavorites and not layout.favoritesMoved
     for index = 1, layout.count do
-        if index == 1 and layout.hasFavorites then
+        if index == 1 and pair then
             positions[index] = { x = layout.hasRecent and -PAIR_OFFSET or 0, y = radius }
         elseif layout.hasRecent and index == layout.count then
-            positions[index] = { x = layout.hasFavorites and PAIR_OFFSET or 0, y = radius }
+            positions[index] = { x = pair and PAIR_OFFSET or 0, y = radius }
         elseif layout.angles[index] and (not onlySaved or layout.saved[index]) then
             local angle = math.rad(layout.angles[index])
             positions[index] = { x = math.cos(angle) * radius, y = math.sin(angle) * radius }
@@ -1691,18 +1803,39 @@ local function ComputeLayout()
     layout.angles, layout.saved = {}, {}
     local hasRecent = layout.hasRecent
 
-    -- The even spread of Favorites and the categories, on the same SLOT grid that dragging snaps
-    -- to, so Reset layout and dragging use the same positions (at most 14 nodes are 25 degrees
-    -- or more apart, so no two land on the same slot). Recent alone at the top (no Favorites)
-    -- takes the first place of the spread.
-    local shift = (hasRecent and not layout.hasFavorites) and 1 or 0
-    local spread = ringCount + shift
-    local even, fit = {}, {}
-    for index = 1, spread do
-        fit[index] = math.floor((90 - (index - 1) * 360 / spread) / SLOT + 0.5) * SLOT
+    -- Favorites moved from the top: at its place if that is free (of Recent, alone at the top
+    -- then), otherwise back at the top
+    local favoritesAngle = layout.hasFavorites and ns.data.favoritesWheelAngle
+    if type(favoritesAngle) == "number" then
+        layout.favoritesMoved = true
+        local angle = ClockToMath(favoritesAngle)
+        if AngleIsFree(layout, MAX_RADIUS, angle, 1) then
+            layout.angles[1], layout.saved[1] = angle, true
+        else
+            layout.favoritesMoved = false
+        end
+    end
+
+    -- The even spread of Favorites (at the top) and the categories, on the same SLOT grid that
+    -- dragging snaps to, so Reset layout and dragging use the same positions (at most 14 nodes
+    -- are 25 degrees or more apart, so no two land on the same slot). Recent alone at the top
+    -- (no Favorites there) takes the first place of the spread; a moved Favorites takes none.
+    local order = {}
+    if hasRecent and not (layout.hasFavorites and not layout.favoritesMoved) then
+        table.insert(order, false)
     end
     for index = 1, ringCount do
-        even[index] = fit[index + shift]
+        if not (index == 1 and layout.favoritesMoved) then
+            table.insert(order, index)
+        end
+    end
+    local spread = #order
+    local even, fit = {}, {}
+    for position = 1, spread do
+        fit[position] = math.floor((90 - (position - 1) * 360 / spread) / SLOT + 0.5) * SLOT
+        if order[position] then
+            even[order[position]] = fit[position]
+        end
     end
     -- The wheel size spreads the boxes further apart or closer (never so close that they overlap)
     local radius = math.max(RING_MIN_RADIUS * WheelScale(), spread > 1 and FitRadius(fit, NODE_WIDTH, NODE_HEIGHT, 70, true) or 70)
@@ -1764,14 +1897,24 @@ end
 local function ComputeRingLayout()
     local layout, ringCount = NewLayout()
     local count, hasRecent = layout.count, layout.hasRecent
+    -- (Recent turned on counts before it has its first item, as the category limit counts it, so
+    -- the categories do not move when it appears)
+    Ring.SetInnerSlots(placeRules.Inner(count + ((ns.db.showRecent and not hasRecent) and 1 or 0)))
     layout.slots, layout.saved, layout.radius = {}, {}, Ring.INNER_MIDDLE
     local used = {}
     local function Take(index, slot)
         layout.slots[index] = slot
         used[slot] = index
     end
+    -- Favorites first: at its place when it was moved, otherwise at the top
+    local favoritesSlot = 0
     if layout.hasFavorites then
-        Take(1, 0)
+        local moved = ns.data.favoritesWheelAngle
+        if type(moved) == "number" then
+            favoritesSlot = Ring.SlotFor(moved)
+            layout.saved[1] = true
+        end
+        Take(1, favoritesSlot)
     end
     local function NextFree(slot)
         for step = 0, Ring.INNER_SLOTS - 1 do
@@ -1811,15 +1954,15 @@ local function ComputeRingLayout()
         end
     end
     for _, entry in ipairs(arranged) do
-        local slot = math.ceil(entry.angle / Ring.INNER_WIDTH - 0.5) % Ring.INNER_SLOTS
-        if layout.hasFavorites and slot == 0 then
+        local slot = Ring.SlotFor(entry.angle)
+        if layout.hasFavorites and slot == favoritesSlot then
             table.insert(displaced, entry)
         else
             Arrange(entry, slot)
         end
     end
     for _, entry in ipairs(displaced) do
-        Arrange(entry, 0)
+        Arrange(entry, favoritesSlot)
     end
     for _, index in ipairs(pending) do
         local wanted = (index - 1) * 360 / ringCount
@@ -1838,16 +1981,22 @@ local function ComputeRingLayout()
     end
     if hasRecent then
         local own = ns.data and ns.data.recentWheelAngle
-        local wanted = {}
-        if type(own) == "number" and own % Ring.INNER_WIDTH == 0 then
-            table.insert(wanted, (own / Ring.INNER_WIDTH) % Ring.INNER_SLOTS)
+        local ownSlot, exact
+        if type(own) == "number" then
+            ownSlot, exact = Ring.SlotFor(own)
         end
-        -- Without Favorites the top place is Recent's first choice, as in Boxes
+        local wanted = {}
+        if exact then
+            table.insert(wanted, ownSlot)
+        end
+        -- Without Favorites the top place is Recent's first choice, as in Boxes; otherwise beside
+        -- Favorites, wherever it is
         if not layout.hasFavorites then
             table.insert(wanted, 0)
         end
-        table.insert(wanted, 1)
-        table.insert(wanted, Ring.INNER_SLOTS - 1)
+        local besideRight = (favoritesSlot + 1) % Ring.INNER_SLOTS
+        table.insert(wanted, besideRight)
+        table.insert(wanted, (favoritesSlot - 1) % Ring.INNER_SLOTS)
         local slot
         for _, candidate in ipairs(wanted) do
             if not used[candidate] then
@@ -1859,7 +2008,7 @@ local function ComputeRingLayout()
             local bestDistance
             for candidate = 0, Ring.INNER_SLOTS - 1 do
                 if not used[candidate] then
-                    local distance = AngleDistance(Ring.InnerClock(candidate), Ring.InnerClock(1))
+                    local distance = AngleDistance(Ring.InnerClock(candidate), Ring.InnerClock(besideRight))
                     if not bestDistance or distance < bestDistance then
                         slot, bestDistance = candidate, distance
                     end
@@ -1869,13 +2018,11 @@ local function ComputeRingLayout()
         if slot then
             Take(count, slot)
             -- Only a place it was given counts as arranged; a fallback place is not kept
-            layout.saved[count] = type(own) == "number" and slot == (own / Ring.INNER_WIDTH) % Ring.INNER_SLOTS
+            layout.saved[count] = exact and slot == ownSlot or false
         end
     end
     return layout
 end
-
-local layout
 
 local function ApplyLayout()
     -- The items around the whole circle keep clear of the categories where they are now
@@ -1934,7 +2081,7 @@ local function PlaceRingArrangeButtons()
     local above = false
     if aim.Circle() and itemCount > 0 then
         -- Items around the whole circle (arranging a wheel that picks by direction): below them
-        local _, outer = Ring.BandRadii(Ring.CircleBand(itemCount))
+        local _, outer = Ring.BandRadii(Ring.CircleBand(itemPlaces))
         y = outer + 10
     else
         for k = 1, itemCount do
@@ -2004,6 +2151,14 @@ function RefreshRing()
                 pad.on and pad.phase == "categories" and pad.PREVIEW_ALPHA or nil)
         end
     end
+    -- The circle's free places (a category set to more places than it has items)
+    if itemCount > 0 and itemFree then
+        for k = itemCount + 1, itemPlaces do
+            local sector = Ring.CircleSector(ring, itemPlaces, k)
+            Ring.PlaceSector(sector, ns.Gamepad.CircleClock(k, itemPlaces))
+            Ring.PaintSector(sector, Ring.EmptyLook(), pad.on and pad.phase == "categories" and pad.PREVIEW_ALPHA or nil)
+        end
+    end
 end
 
 -- Arranging --------------------------------------------------------------
@@ -2014,7 +2169,7 @@ local function HideItems()
     for index = 1, MAX_ITEMS do
         items[index]:Hide()
     end
-    itemCount = 0
+    itemCount, itemPlaces, itemFree = 0, 0, false
     outerRadius = innerRadius
     openIndex = nil
     selectedItem = nil
@@ -2028,11 +2183,14 @@ local function CursorAngle()
     return math.deg(math.atan2(cursorY / scale - centerY, cursorX / scale - centerX))
 end
 
--- Where a ring node's place is kept: its category's wheelAngle, or Recent's in the profile
+-- Where a node's place is kept: its category's wheelAngle, Favorites' or Recent's in the profile
 local function RingPlace(index)
     local source = sources[index]
     if source and source.category then
         return source.category.wheelAngle
+    end
+    if source and source.style == "favorite" then
+        return ns.data and ns.data.favoritesWheelAngle
     end
     return ns.data and ns.data.recentWheelAngle
 end
@@ -2041,6 +2199,9 @@ local function SetRingPlace(index, clock)
     local source = sources[index]
     if source and source.category then
         source.category.wheelAngle = clock
+    elseif source and source.style == "favorite" and ns.data then
+        -- (at the top it is not moved: its usual place, the same in both styles)
+        ns.data.favoritesWheelAngle = clock ~= 0 and clock or nil
     elseif source and source.style == "recent" and ns.data then
         ns.data.recentWheelAngle = clock
     end
@@ -2048,10 +2209,10 @@ end
 
 function UpdateDrag()
     if IsRing() then
-        -- Onto one of the 12 places, not Favorites' (free when Favorites is off). Whatever
-        -- stands there (a category or Recent) swaps places with the dragged one.
+        -- Onto one of the places. Whatever stands there (a category, Favorites or Recent) swaps
+        -- places with the dragged one.
         local slot = Ring.InnerSlot(Ring.Polar(CursorOffset()))
-        if slot == dragNode.lastSlot or (slot == 0 and layout.hasFavorites) or not dragNode.startAngles then
+        if slot == dragNode.lastSlot or not dragNode.startAngles then
             return
         end
         dragNode.lastSlot = slot
@@ -2088,11 +2249,23 @@ function UpdateDrag()
     if angle == dragNode.dropAngle then
         return
     end
-    -- Only the top pair and arranged categories block a slot. The others move out of the way
-    -- right away, so what you see while dragging is what you get when you drop.
-    if AngleIsFree(layout, layout.radius, angle, dragNode.index, true) then
+    -- Favorites back at the top: beside Recent again, as it was before it moved
+    if sources[dragNode.index].style == "favorite" and angle == 90 then
         dragNode.dropAngle = angle
-        sources[dragNode.index].category.wheelAngle = MathToClock(angle)
+        ns.data.favoritesWheelAngle = nil
+        ApplyLayout()
+        ApplyStyle(dragNode, true)
+        return
+    end
+    -- Only the top pair and arranged categories block a slot. The others move out of the way
+    -- right away, so what you see while dragging is what you get when you drop. (Favorites: also
+    -- where the layout will keep it, clear of Recent alone at the top, ComputeLayout)
+    local favoritesFits = sources[dragNode.index].style ~= "favorite"
+        or AngleIsFree({ count = layout.count, hasFavorites = true, hasRecent = layout.hasRecent, favoritesMoved = true,
+            angles = {}, saved = {} }, MAX_RADIUS, angle, dragNode.index)
+    if favoritesFits and AngleIsFree(layout, layout.radius, angle, dragNode.index, true) then
+        dragNode.dropAngle = angle
+        SetRingPlace(dragNode.index, MathToClock(angle))
         ApplyLayout()
         ApplyStyle(dragNode, true)
     end
@@ -2113,8 +2286,8 @@ local function StartDrag(node)
         return
     end
     CloseArrangeItems()
-    -- Categories move; in the ring Recent moves too
-    if not (source and (source.category or (IsRing() and source.style == "recent"))) then
+    -- Categories and Favorites move; in the ring Recent moves too
+    if not (source and (source.category or source.style == "favorite" or (IsRing() and source.style == "recent"))) then
         return
     end
     dragNode = node
@@ -2125,7 +2298,7 @@ local function StartDrag(node)
         -- whatever the dragged one passed on the way
         node.startSlot, node.lastSlot = node.slot, node.slot
         node.startAngles, node.startPlaces, node.startOccupants = {}, {}, {}
-        for index = layout.first, layout.count do
+        for index = 1, layout.count do
             node.startAngles[index] = RingPlace(index) or false
             node.startPlaces[index] = layout.saved[index] and layout.slots[index] or false
             if layout.slots[index] then
@@ -2149,7 +2322,7 @@ local function StopDrag(node)
     if node.dropSlot then
         SetRingPlace(node.index, Ring.InnerClock(node.dropSlot))
     elseif node.dropAngle then
-        sources[node.index].category.wheelAngle = MathToClock(node.dropAngle)
+        SetRingPlace(node.index, MathToClock(node.dropAngle))
     end
     ApplyLayout()
 end
@@ -2225,8 +2398,9 @@ local function ResetArrangement()
         local default = ns.FindDefaultCategory(category.defaultId)
         category.wheelAngle = default and default.wheelAngle or nil
     end
-    -- Recent back next to Favorites in the ring
+    -- Favorites back at the top, Recent back next to it in the ring
     if ns.data then
+        ns.data.favoritesWheelAngle = nil
         ns.data.recentWheelAngle = nil
     end
     ns.ResetSequencePanelPosition()
@@ -2452,6 +2626,13 @@ local function OptionsWindow()
 end
 
 -- Opens the wheel in the middle of the screen just to look at it; any click or Escape closes it
+-- A setting changed while the preview is open: it shows the wheel again as it is now
+function ns.RefreshWheelPreview()
+    if previewing and wheel and wheel:IsShown() then
+        ns.PreviewWheel()
+    end
+end
+
 function ns.PreviewWheel()
     if not wheel or not ns.data then
         return
@@ -2491,14 +2672,14 @@ end
 
 -- What the editor shows about the wheel's limits
 ns.WHEEL_MAX_ITEMS = MAX_ITEMS
--- The ring's 12 places hold the categories and what is shown of Favorites and Recent (Recent
+-- The ring's 12 places at most hold the categories and what is shown of Favorites and Recent (Recent
 -- counts when turned on, also before it has its first item, so no category vanishes then)
 function ns.WheelCategoryLimit()
     if not IsRing() then
         return ns.WHEEL_MAX_CATEGORIES
     end
     local taken = (ShowsFavorites() and 1 or 0) + (ns.db.showRecent and 1 or 0)
-    return Ring.INNER_SLOTS - taken
+    return placeRules.InnerLimit(taken)
 end
 
 -- Whether Favorites has a place in the wheel (the editor fades it otherwise)
@@ -2572,24 +2753,24 @@ function ns.ResetWheelArrangement()
     ResetArrangement()
 end
 
--- The clocks of count items around the whole circle, as the wheel places them with reserve kept
--- for the button hints. cache: kept by the caller while the categories stay where they are (the
--- search takes a moment, and only the count and the reserve change its result then).
-function combat.CircleClocks(count, reserve, cache)
-    local key = count .. ":" .. reserve
+-- The clocks of count items in around places of the whole circle, as the wheel places them with
+-- reserve kept for the button hints. cache: kept by the caller while the categories stay where
+-- they are (the search takes a moment, and only these change its result then).
+function combat.CircleClocks(count, around, reserve, cache)
+    local key = count .. ":" .. around .. ":" .. reserve
     if cache[key] then
         return cache[key]
     end
     local clocks = {}
     for k = 1, count do
-        clocks[k] = ns.Gamepad.CircleClock(k, count)
+        clocks[k] = ns.Gamepad.CircleClock(k, around)
     end
     if count == 0 or IsRing() then
         return clocks
     end
     local saved = pad.hintReserve
     pad.hintReserve, pad.placeCache = reserve, {}
-    for k, place in ipairs(pad.CirclePlaces(clocks)) do
+    for k, place in ipairs(pad.CirclePlaces(clocks, nil, around)) do
         clocks[k] = place.clock
     end
     pad.hintReserve, pad.placeCache = saved, {}
@@ -2620,8 +2801,11 @@ function ns.WheelCombatData()
     ApplyWheelStyle()
     arranging = false
     pad.on, pad.mouse = false, false
+    placeRules.Freeze()
     BuildSources()
     ApplyLayout()
+    -- (the number of places itself: Auto would give another when categories come or go)
+    placeRules.frozen.innerSlots = IsRing() and Ring.INNER_SLOTS or nil
     local data = {
         ring = IsRing(),
         direction = aim.ByDirection(),
@@ -2663,18 +2847,24 @@ function ns.WheelCombatData()
             break
         end
         local count = source.direct and 0 or math.min(#source.entries, MAX_ITEMS)
+        local setting = placeRules.ItemSetting(source)
+        -- (around the circle as many as its places; the mouse picking by place shows them all)
+        local circleCount = placeRules.CircleCount(count, setting)
+        local around = Ring.CirclePlaces(circleCount, setting)
         local entry = { direct = source.direct, slot = node.slot or 0, clock = node.clock or 0, x = node.x, y = node.y,
-            angle = node.angle or 0, count = count, items = {}, padClock = padClocks[index] or -1 }
+            angle = node.angle or 0, count = count, items = {}, padClock = padClocks[index] or -1,
+            itemReach = placeRules.ItemReach(placeRules.HasFree(circleCount, setting), around) }
         if IsRing() then
             entry.fan = math.min(count, Ring.BAND_ITEMS) * Ring.ItemWidth(1) / 2
         end
         -- Around the whole circle, where the gamepad wheel (with its hints) and the wheel that
         -- picks by direction (without) show them: in Boxes not evenly apart
-        local itemPadClocks, itemDirClocks = combat.CircleClocks(count, hintReserve, circles), combat.CircleClocks(count, 0, circles)
+        -- (-2: not around the circle, past its places)
+        local itemPadClocks, itemDirClocks = combat.CircleClocks(circleCount, around, hintReserve, circles), combat.CircleClocks(circleCount, around, 0, circles)
         for k, slot in ipairs(combat.MouseSlots(index, count)) do
             local radians = math.rad(slot.angle)
             entry.items[k] = { action = source.entries[k].action, x = math.cos(radians) * slot.radius,
-                y = math.sin(radians) * slot.radius, angle = slot.angle, padClock = itemPadClocks[k], dirClock = itemDirClocks[k] }
+                y = math.sin(radians) * slot.radius, angle = slot.angle, padClock = itemPadClocks[k] or -2, dirClock = itemDirClocks[k] or -2 }
         end
         table.insert(data.nodes, entry)
     end
@@ -2994,6 +3184,14 @@ function ns.CreateWheel()
             CloseWheel(false)
         end
         ReleaseSecureCatcher()
+        -- The places of this combat, when the secure wheel did not take them already (it has no
+        -- key and loads nothing)
+        if not placeRules.frozen then
+            placeRules.Freeze()
+        end
+    end)
+    ns.OnCombatEnd(function()
+        placeRules.frozen = nil
     end)
 
     ns.wheel = wheel

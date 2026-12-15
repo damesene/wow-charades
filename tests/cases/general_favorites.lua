@@ -31,6 +31,25 @@ check("favorites option: the Favorites node under the cursor", CharadesWheel.cx 
 CharadesWheel:Hide()
 ns.data.favorites = { "/wave", "/bow" }
 
+-- Favorites moved to the bottom: the wheel opens with it under the cursor, open; Recent beside it
+-- (five categories: free places, so Recent can be beside it)
+local allCategories = ns.data.categories
+ns.data.categories = { allCategories[1], allCategories[2], allCategories[3], allCategories[4], allCategories[5] }
+ns.data.favoritesWheelAngle = 180
+ns.db.showRecent = true
+ns.RecordRecent("/wave")
+cursor = { 300, 200 }
+Charades_Wheel("down")
+local moved = shownNodes()
+check("favorites option: moved Favorites at its place, under the cursor, open", moved["Favorites"].slot == 6
+  and CharadesWheel.cx == 300 - moved["Favorites"].x and CharadesWheel.cy == 200 - moved["Favorites"].y and CharadesWheel.center.text == "Favorites")
+check("favorites option: Recent beside the moved Favorites", moved["Recent"] ~= nil and moved["Recent"].slot == 7)
+CharadesWheel:Hide()
+ns.ClearRecent()
+ns.db.showRecent = false
+ns.data.favoritesWheelAngle = nil
+ns.data.categories = allCategories
+
 -- Open on Favorites off: the middle under the cursor, nothing open
 ns.db.wheelOpenFavorites = false
 cursor = { 300, 200 }
