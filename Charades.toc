@@ -29,6 +29,7 @@ GamepadPairs.lua
 CombatPairs.lua
 GamepadHints.lua
 GamepadIndicator.lua
+RingTextures.lua
 WheelRing.lua
 Wheel.lua
 SequencePanel.lua
