@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
 
 ### New
 
-- **Category places** (General page, next to *Wheel style*): how many places the ring has for the categories (with Favorites and Recent), 2 to 12. Fewer places are wider and easier to hit. *12 places* is the default (the ring as before); never fewer places than categories (with more, the ring takes as many as it needs). *Auto*: as many places as categories, each as wide as it can be (a new category then moves the others; a number keeps them where they are). Arrange in wheel snaps to the places set. Ring only.
-- **Places around the circle** (the editor, under the category's name, for each category and Favorites): how many places the actions take around the whole circle of the gamepad wheel and of the wheel picking by direction. *Auto* (the default): as many as the actions, each place as wide as it can be. A number (2 to 24): the actions keep their places when you add or remove one; the free places show empty and pointing at one picks nothing. *Set for all* gives every category and Favorites the same. Also in combat, and kept in an export.
+- **Category slots** (the editor, under the categories): how many slots the ring has for the categories (with Favorites and Recent), 2 to 12. Fewer slots are bigger and easier to hit. *12 slots* is the default (the ring as before). The ring shows no more than the number set: with 2 slots and five categories only two show, and the editor marks the others as not in the wheel. *Auto*: one slot per category, each as big as it can be (a new category then moves the others; a number keeps them where they are). Arrange in wheel snaps to the slots set. Ring only.
+- **Action slots** (the editor, under *Category slots*, for each category and Favorites): how many slots the actions get around the whole circle of the gamepad wheel and of the wheel picking by direction. *Auto* (the default): one slot per action, each as big as it can be. A number (2 to 24): the most actions shown around the circle (the editor marks where it ends; the arcs of the wheel picking by place still show them all); a new action takes the next free slot and the others keep theirs; the free slots show empty and pointing at one picks nothing. *Set for all* gives every category and Favorites the same. Also in combat, and kept in an export.
 - **Favorites can be moved** in Arrange in wheel, as a category: in the ring drop it on another place (a category there swaps with it), in Boxes on any free spot. It starts at the top as before; dragged back to the top or *Reset layout* puts it there again. Recent stays next to it wherever it is, and *Open on Favorites* opens the wheel with Favorites under the cursor wherever it is. Kept in an export.
 
 ### Changed
